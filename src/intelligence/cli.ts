@@ -2,9 +2,20 @@
  * Meme Radar v0 — CLI entry.
  *
  * Usage:
- *   npm run radar            # ranked table (max 8 tokens) + state/intelligence.json
+ *   npm run radar            # ranked table (max 8 tokens) + state/intelligence.json + history commit
  *   npm run radar -- --json  # JSON snapshot on stdout instead of the table
  *   npm run radar -- --limit 3
+ *   npm run radar -- --run-id radar-...  # explicit runId (re-run = verify-only retry)
+ *
+ * The radar script runs through scripts/run-radar-locked.sh (flock),
+ * which sets S1_LOCK_HELD=cycle and holds the history lock. The
+ * history commit (runCycle) refuses to run without that guard, so
+ * there is no CLI path that writes history without the lock.
+ * The history dir is always <cwd>/state/history (the dir the wrapper
+ * locks). There is no --history-dir CLI flag: the history dir is
+ * test-only (RadarCommandOptions.historyDir, used by the integration
+ * tests), never a production override — so the CLI can never be
+ * directed to a history dir the wrapper does not lock (F-4).
  *
  * Transport (in order):
  *   1. COINGECKO_API_KEY set → EnvKeyTransport (operator/CI path).
@@ -13,20 +24,30 @@
  *      an env var, an argument, or a log on this path.
  * No Demo fallback, no mock data. Missing key/helper → exit 1.
  *
- * Exit codes: 0 = radar produced (even with screened-out tokens);
- * 1 = fatal (no key/helper, ping failed, discovery failed, zero
- * scored tokens, invalid snapshot). Errors print ONE fixed FATAL line
- * to stderr — never a response body, never a key.
+ * Exit codes: 0 = radar produced and committed (or an already-committed
+ * runId verified); 1 = fatal (no key/helper, ping failed, discovery
+ * failed, zero scored tokens, invalid snapshot, history commit failed,
+ * retry aborted). Errors print ONE fixed FATAL line to stderr — never
+ * a response body, never a key.
  */
 import * as path from 'path';
+import { randomBytes } from 'crypto';
 import {
   CoinGeckoClient,
   CoinGeckoError,
   EnvKeyTransport,
   HelperTransport,
 } from './coingecko';
-import { runRadar, MAX_TOKENS } from './radar';
-import { writeSnapshot } from './snapshot';
+import { runRadar, buildCyclePayload, MAX_TOKENS } from './radar';
+import {
+  runCycle,
+  retryCycle,
+  findCycle,
+  readStaging,
+  requireLockGuard,
+  resolveHistoryDir,
+  CyclePayload,
+} from './history';
 import { RadarSnapshot, ScoredToken } from './types';
 
 export const DEFAULT_HELPER_PATH =
@@ -36,10 +57,12 @@ export interface CliArgs {
   json: boolean;
   limit: number;
   help: boolean;
+  /** Explicit runId (re-run with the same runId = verify-only retry). Null = generate one. */
+  runId: string | null;
 }
 
 export function parseArgs(argv: string[]): CliArgs {
-  const args: CliArgs = { json: false, limit: MAX_TOKENS, help: false };
+  const args: CliArgs = { json: false, limit: MAX_TOKENS, help: false, runId: null };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') args.json = true;
@@ -48,9 +71,26 @@ export function parseArgs(argv: string[]): CliArgs {
       const n = Number(argv[i + 1]);
       if (Number.isFinite(n)) args.limit = Math.max(1, Math.min(Math.floor(n), MAX_TOKENS));
       i++;
+    } else if (a === '--run-id' && i + 1 < argv.length) {
+      args.runId = argv[i + 1];
+      i++;
     }
+    // NOTE (F-4): there is intentionally no --history-dir flag. The
+    // history dir is always <cwd>/state/history (the dir the flock
+    // wrapper locks). A --history-dir flag would let the CLI write to
+    // a dir the wrapper does not lock. Tests pass the dir via
+    // RadarCommandOptions.historyDir instead.
   }
   return args;
+}
+
+/**
+ * Generates a runId for a cycle: radar-<startedAt UTC ISO ms>-<6 hex>.
+ * The 6 hex chars are random (3 bytes). Two cycles started in the
+ * same millisecond still get distinct runIds.
+ */
+export function generateRunId(startedAt: string): string {
+  return `radar-${startedAt}-${randomBytes(3).toString('hex')}`;
 }
 
 export function buildClient(): CoinGeckoClient {
@@ -119,13 +159,142 @@ function printTable(snapshot: RadarSnapshot): void {
   console.log(lines.join('\n'));
 }
 
+export interface RadarCommandOptions {
+  /**
+   * Override the history dir (TEST-ONLY — the integration tests pass a
+   * temp dir here). The CLI never sets this: production always uses
+   * <cwd>/state/history, the dir the flock wrapper locks (F-4).
+   */
+  historyDir?: string;
+  /** Override the snapshot path (default: <cwd>/state/intelligence.json). */
+  snapshotPath?: string;
+  /** Override the cycle start (testing only; default: now). */
+  nowMs?: number;
+}
+
+/**
+ * Runs one radar cycle and commits it to history. Exported for tests
+ * (inject a stub client + a temp history dir).
+ *
+ * Flow:
+ *  1. Determine the runId (explicit --run-id, else generated).
+ *  2. Fail fast without the lock guard (F-3): requireLockGuard('cycle')
+ *     runs BEFORE any API call, so a direct CLI invocation without the
+ *     flock wrapper fails before consuming API quota.
+ *  3. If a cycle with this runId is already committed OR staging exists
+ *     for it (F-1) → retry/verification path (retryCycle). For
+ *     uncommitted staging this resumes ONLY from the staged payload
+ *     (no re-fetch, no payload change, no duplicate cycle record).
+ *     Exit 0 if verified/resumed, 1 if aborted.
+ *  4. Otherwise run the radar, build the payload, commit via runCycle
+ *     (which requires the S1_LOCK_HELD=cycle guard — set by the flock
+ *     wrapper). Print the table/JSON. Exit 0.
+ *  5. If the radar fails → commit a failed cycle record (no snapshot)
+ *     and exit 1. The failed record captures the error; a later run
+ *     uses a NEW runId.
+ */
+export async function runRadarCommand(
+  client: CoinGeckoClient,
+  args: CliArgs,
+  opts: RadarCommandOptions = {},
+): Promise<number> {
+  // F-3: fail fast without the lock guard, BEFORE any API call (no
+  // ping, no fetch). A direct CLI invocation without the flock wrapper
+  // must not consume API quota before failing.
+  try {
+    requireLockGuard('cycle');
+  } catch (err) {
+    console.error(`FATAL: ${(err as Error).message}`);
+    return 1;
+  }
+  const stateDir = path.join(process.cwd(), 'state');
+  // F-4: the history dir is the test-only opts override or the default
+  // <cwd>/state/history (the dir the flock wrapper locks). There is no
+  // CLI flag for it, so the CLI can never be directed to a history dir
+  // the wrapper does not lock.
+  const historyDir = opts.historyDir ?? resolveHistoryDir(stateDir);
+  const snapshotPath = opts.snapshotPath ?? path.join(stateDir, 'intelligence.json');
+  const nowMs = opts.nowMs ?? Date.now();
+  const startedAt = new Date(nowMs).toISOString();
+  const runId = args.runId ?? generateRunId(startedAt);
+
+  // F-1: committed cycle OR staging exists → retry/verification path.
+  // retryCycle handles all three cases: committed (verify-only),
+  // uncommitted + staging (resume from the staged payload, never
+  // re-fetch), uncommitted + no staging (abort — payload lost).
+  // Checking staging here (not just the cycle record) is what makes
+  // the crash-after-staging case recoverable instead of a staging
+  // mismatch on re-fetch.
+  const existing = findCycle(historyDir, runId);
+  const staged = readStaging(historyDir, runId);
+  if (existing !== null || staged !== null) {
+    try {
+      const outcome = retryCycle(historyDir, runId, { snapshotPath });
+      if (outcome.outcome === 'aborted') {
+        console.error(`FATAL: retry ${runId} aborted: ${outcome.reason}`);
+        return 1;
+      }
+      console.log(`Cycle ${runId} already committed — ${outcome.outcome} (status ${outcome.status}).`);
+      return 0;
+    } catch (err) {
+      console.error(`FATAL: ${(err as Error).message}`);
+      return 1;
+    }
+  }
+
+  // Fresh cycle: run the radar, then commit.
+  try {
+    await client.ping();
+    const run = await runRadar(client, { limit: args.limit, nowMs });
+    const payload = buildCyclePayload(run, runId);
+    const result = runCycle(historyDir, payload, { snapshotPath });
+    if (args.json) {
+      console.log(JSON.stringify(run.snapshot, null, 2));
+    } else {
+      printTable(run.snapshot);
+    }
+    console.log(`\nSnapshot: ${result.snapshotPath}`);
+    console.log(`History: ${result.filePath} (cycle ${result.runId}, ${result.status})`);
+    return 0;
+  } catch (err) {
+    // The radar failed — record a failed cycle (no snapshot) so the
+    // attempt is auditable, then exit 1. A later run uses a NEW runId.
+    const message = err instanceof CoinGeckoError
+      ? `${err.message}${err.status !== null ? ` (status ${err.status})` : ''}`
+      : (err as Error).message;
+    try {
+      const failedPayload: CyclePayload = {
+        runId,
+        startedAt,
+        generatedAt: new Date().toISOString(),
+        observations: [],
+        scores: [],
+        scoredMints: [],
+        orphanMints: [],
+        failedMints: [],
+        errors: [`radar-failed: ${message}`],
+        screenedOut: [],
+        snapshot: null,
+      };
+      runCycle(historyDir, failedPayload, { snapshotPath });
+      console.error(`FATAL: ${message} (failed cycle ${runId} recorded)`);
+    } catch {
+      // The failed-cycle commit itself failed (e.g. no lock guard, or
+      // the runId was already committed). Report the original error.
+      console.error(`FATAL: ${message}`);
+    }
+    return 1;
+  }
+}
+
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(
       'Meme Radar v0 — ranked memecoin list from CoinGecko Pro (live data only).\n' +
-        'Usage: npm run radar [-- --json] [--limit N (1-8, default 8)]\n' +
-        'Auth: COINGECKO_API_KEY env var, else the connector helper (COINGECKO_HELPER or the default path).',
+        'Usage: npm run radar [-- --json] [--limit N (1-8, default 8)] [--run-id ID]\n' +
+        'Auth: COINGECKO_API_KEY env var, else the connector helper (COINGECKO_HELPER or the default path).\n' +
+        'History: every cycle commits to <cwd>/state/history (flock lock via scripts/run-radar-locked.sh).',
     );
     return 0;
   }
@@ -136,26 +305,7 @@ async function main(): Promise<number> {
     console.error(`FATAL: ${(err as Error).message}`);
     return 1;
   }
-  try {
-    await client.ping();
-    const snapshot = await runRadar(client, { limit: args.limit });
-    const stateDir = path.join(process.cwd(), 'state');
-    const filePath = writeSnapshot(stateDir, snapshot);
-    if (args.json) {
-      console.log(JSON.stringify(snapshot, null, 2));
-    } else {
-      printTable(snapshot);
-    }
-    console.log(`\nSnapshot: ${filePath}`);
-    return 0;
-  } catch (err) {
-    if (err instanceof CoinGeckoError) {
-      console.error(`FATAL: ${err.message}${err.status !== null ? ` (status ${err.status})` : ''}`);
-    } else {
-      console.error(`FATAL: ${(err as Error).message}`);
-    }
-    return 1;
-  }
+  return runRadarCommand(client, args);
 }
 
 if (require.main === module) {

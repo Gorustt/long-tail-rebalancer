@@ -547,7 +547,7 @@ function stubRoutes(): Map<string, unknown> {
 
 test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH RISK), C screened out', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
-  const snap = await runRadar(client, { nowMs: NOW });
+  const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
   assert.equal(snap.version, 1);
   assert.equal(snap.source, 'coingecko-pro');
   assert.equal(snap.mode, 'live');
@@ -589,7 +589,7 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
 
 test('pipeline (stub): evidence carries source + timestamp; missing lists the v0 NOT_COMPUTABLE reasons', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
-  const snap = await runRadar(client, { nowMs: NOW });
+  const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
   const a = snap.tokens[0];
   const m = a.components.find((c) => c.key === 'M');
   assert.ok(m?.evidence.some((e) => e.includes('price_change h24=108.1%')));
@@ -611,7 +611,7 @@ test('pipeline (stub): evidence carries source + timestamp; missing lists the v0
 
 test('pipeline (stub): --limit 1 returns only the top token', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
-  const snap = await runRadar(client, { nowMs: NOW, limit: 1 });
+  const { snapshot: snap } = await runRadar(client, { nowMs: NOW, limit: 1 });
   assert.equal(snap.tokens.length, 1);
   assert.equal(snap.tokens[0].symbol, 'AAA');
 });
@@ -624,7 +624,7 @@ test('pipeline (stub): discovery failure throws (no mock fallback)', async () =>
 // ------------------------------------------------------- snapshot check
 test('validateSnapshot: rejects bad version, bad advice, >8 tokens, out-of-range composite, score on NOT_COMPUTABLE, secret-like string', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
-  const snap = await runRadar(client, { nowMs: NOW });
+  const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
   assert.deepEqual(validateSnapshot(snap), { ok: true, errors: [] });
   const badVersion = { ...snap, version: 2 };
   assert.equal(validateSnapshot(badVersion).ok, false);

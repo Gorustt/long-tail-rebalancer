@@ -26,6 +26,15 @@ import {
   TrendingCandidate,
 } from './fetch';
 import {
+  CyclePayload,
+  HISTORY_CHAIN_ID,
+  HISTORY_SCHEMA_VERSION,
+  HistoryComponentResult,
+  ObservationRecord,
+  SCORER_VERSION,
+  ScoreRecord,
+} from './history';
+import {
   ComponentResult,
   RadarSnapshot,
   ScoredToken,
@@ -66,6 +75,23 @@ interface TokenDatasets {
   ohlcv: Awaited<ReturnType<typeof fetchPoolOhlcv>>['data'] | null;
   ohlcvFetchedAt: string | null;
   fetchErrors: string[];
+  /**
+   * Discovery (trending_pools) receipt time + endpoint. The discovery
+   * pool is the fallback when the per-token pools fetch fails (or
+   * returns no pools); in that case the observation's pool data came
+   * from trending_pools, so the provenance must record it (F-2).
+   * Null only if the discovery info was not passed (defensive — in
+   * runRadar it is always set, since discovery always precedes the
+   * per-token fetches).
+   */
+  discoveryFetchedAt: string | null;
+  discoverySource: string | null;
+  /**
+   * When this token's data assembly completed (after its last fetch
+   * returned). This is the observation's observedAt — the moment the
+   * observation was assembled — never the cycle start time.
+   */
+  assembledAt: string | null;
 }
 
 function largestPool(pools: PoolData[]): PoolData | null {
@@ -87,6 +113,7 @@ function oldestPool(pools: PoolData[]): PoolData | null {
 async function fetchOneToken(
   client: CoinGeckoClient,
   candidate: TrendingCandidate,
+  discovery: { source: string; fetchedAt: string } | null,
 ): Promise<TokenDatasets> {
   const ds: TokenDatasets = {
     candidate,
@@ -101,6 +128,9 @@ async function fetchOneToken(
     ohlcv: null,
     ohlcvFetchedAt: null,
     fetchErrors: [],
+    discoveryFetchedAt: discovery?.fetchedAt ?? null,
+    discoverySource: discovery?.source ?? null,
+    assembledAt: null,
   };
   const note = (label: string, err: unknown): void => {
     if (err instanceof CoinGeckoError) {
@@ -152,13 +182,55 @@ async function fetchOneToken(
   } else {
     ds.fetchErrors.push('pool ohlcv skipped (no pool address)');
   }
+  // Assembly completes here (after the last fetch returned). This is
+  // the observation's observedAt — never the cycle start time.
+  ds.assembledAt = new Date().toISOString();
   return ds;
+}
+
+/**
+ * History observation input for one scored token: the facts plus the
+ * per-source provenance (actual fetch times) and the assembly time.
+ * Built by scoreOneToken; consumed by buildCyclePayload.
+ *
+ * Provenance lists ONLY the sources whose fetch succeeded and whose
+ * data was actually used. A failed source is not in the provenance —
+ * its failure is recorded in the score record's missing[] instead.
+ * timeSource is 'receipt' for every CoinGecko onchain call: the
+ * responses carry no per-value timestamp, so the receipt time (when
+ * the call returned) is the fetch time.
+ */
+export interface RadarObservation {
+  mint: string;
+  facts: ScoredToken['facts'];
+  provenance: Array<{ endpoint: string; fetchedAt: string; timeSource: 'api' | 'receipt' }>;
+  observedAt: string;
+}
+
+/**
+ * One radar cycle: the ranked snapshot (as before) plus the data the
+ * history needs to commit the cycle. `scored` and `observations`
+ * cover ALL scored tokens (before the limit slice); the snapshot
+ * carries only the ranked top N. `failedMints`/`errors` are empty
+ * for a successful run — per-token fetch failures are handled by
+ * screening (screenedOut) or recorded in the token's missing[].
+ */
+export interface RadarRun {
+  snapshot: RadarSnapshot;
+  startedAt: string;
+  generatedAt: string;
+  observations: RadarObservation[];
+  scored: ScoredToken[];
+  screenedOut: ScreenedOut[];
+  failedMints: string[];
+  errors: string[];
 }
 
 function scoreOneToken(ds: TokenDatasets, nowMs: number): {
   scored: ScoredToken | null;
   screened: ScreenedOut | null;
   adviceInput: AdviceInput | null;
+  observation: RadarObservation | null;
 } {
   const { candidate } = ds;
   const nowIso = new Date(nowMs).toISOString();
@@ -207,6 +279,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
       scored: null,
       screened: { mint: candidate.mint, symbol: candidate.symbol, reasons: screen.reasons },
       adviceInput: null,
+      observation: null,
     };
   }
   if (ds.fetchErrors.length > 0 && token === null && ds.pools.length === 0) {
@@ -214,6 +287,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
       scored: null,
       screened: { mint: candidate.mint, symbol: candidate.symbol, reasons: ds.fetchErrors },
       adviceInput: null,
+      observation: null,
     };
   }
 
@@ -298,6 +372,12 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
     ...components.flatMap((c) => c.missing),
     ...ds.fetchErrors,
   ];
+  // F-2: if the discovery pool is used as the fallback but its receipt
+  // time is unavailable, the provenance cannot record trending_pools.
+  // Never fabricate a timestamp — record the limitation instead.
+  if (ds.pools.length === 0 && !ds.discoveryFetchedAt) {
+    missing.push('provenance incomplete: discovery pool used but trending_pools timestamp unavailable.');
+  }
   if (totalReserveUsd === null && screenReserve !== null) {
     missing.push('total_reserve_in_usd missing on token — screening reserve taken from largest pool.');
   }
@@ -340,7 +420,9 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
       poolCount: poolCount ?? 0,
       mcLiqRatio,
     },
-    fetchedAt: nowIso,
+    // Assembly time (after the last fetch returned) — never the cycle
+    // start. The per-source fetch times live in the provenance.
+    fetchedAt: ds.assembledAt ?? nowIso,
   };
   // Attach the advice inputs for the second pass (duplicate detection
   // re-classifies with symbolDuplicate=true, same other inputs).
@@ -368,7 +450,33 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
     poolAgeSeconds,
   };
   scored.advice = classifyAdvice(adviceInput);
-  return { scored, screened: null, adviceInput };
+  // History observation: per-source provenance from the ACTUAL fetch
+  // times (never the cycle start). Only sources whose fetch succeeded
+  // and whose data was used are listed; a failed source is recorded
+  // in the score record's missing[] instead.
+  const provenance: RadarObservation['provenance'] = [];
+  // F-2: discovery fallback. When the per-token pools fetch failed (or
+  // returned no pools), the pool data came from the discovery pool
+  // (trending_pools) — so trending_pools is a source that was actually
+  // used and must be recorded, with its own receipt time. It is listed
+  // FIRST (discovery precedes every per-token fetch). The pools
+  // endpoint is NOT listed here when its fetch failed (poolsFetchedAt
+  // is null) — the two sources are never conflated.
+  if (ds.pools.length === 0 && ds.discoveryFetchedAt && ds.discoverySource) {
+    provenance.push({ endpoint: ds.discoverySource, fetchedAt: ds.discoveryFetchedAt, timeSource: 'receipt' });
+  }
+  if (ds.tokenFetchedAt) provenance.push({ endpoint: tokenSrc, fetchedAt: ds.tokenFetchedAt, timeSource: 'receipt' });
+  if (ds.poolsFetchedAt) provenance.push({ endpoint: poolsSrc, fetchedAt: ds.poolsFetchedAt, timeSource: 'receipt' });
+  if (ds.holdersFetchedAt) provenance.push({ endpoint: holdersSrc, fetchedAt: ds.holdersFetchedAt, timeSource: 'receipt' });
+  if (ds.chartFetchedAt) provenance.push({ endpoint: chartSrc, fetchedAt: ds.chartFetchedAt, timeSource: 'receipt' });
+  if (ds.ohlcvFetchedAt) provenance.push({ endpoint: ohlcvSrc, fetchedAt: ds.ohlcvFetchedAt, timeSource: 'receipt' });
+  const observation: RadarObservation = {
+    mint: candidate.mint,
+    facts: scored.facts,
+    provenance,
+    observedAt: ds.assembledAt ?? nowIso,
+  };
+  return { scored, screened: null, adviceInput, observation };
 }
 
 export interface RadarOptions {
@@ -379,7 +487,7 @@ export interface RadarOptions {
 export async function runRadar(
   client: CoinGeckoClient,
   opts: RadarOptions = {},
-): Promise<RadarSnapshot> {
+): Promise<RadarRun> {
   const limit = Math.max(1, Math.min(opts.limit ?? MAX_TOKENS, MAX_TOKENS));
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
@@ -390,24 +498,30 @@ export async function runRadar(
     if (!seen.has(c.mint)) seen.set(c.mint, c);
   }
   const candidates = [...seen.values()];
+  // Discovery receipt time + endpoint (F-2): passed to every token so
+  // the provenance can record trending_pools when the discovery pool
+  // is used as the fallback.
+  const discovery = { source: trending.source, fetchedAt: trending.fetchedAt };
 
   // Fetch per-token data, 4 at a time (gentle on the API).
   const datasets: TokenDatasets[] = [];
   for (let i = 0; i < candidates.length; i += 4) {
     const batch = candidates.slice(i, i + 4);
-    const results = await Promise.all(batch.map((c) => fetchOneToken(client, c)));
+    const results = await Promise.all(batch.map((c) => fetchOneToken(client, c, discovery)));
     datasets.push(...results);
   }
 
   const scored: ScoredToken[] = [];
+  const observations: RadarObservation[] = [];
   const screenedOut: ScreenedOut[] = [];
   const adviceInputs = new Map<string, AdviceInput>();
   for (const ds of datasets) {
-    const { scored: s, screened, adviceInput } = scoreOneToken(ds, nowMs);
+    const { scored: s, screened, adviceInput, observation } = scoreOneToken(ds, nowMs);
     if (s) {
       scored.push(s);
       if (adviceInput) adviceInputs.set(s.mint, adviceInput);
     }
+    if (observation) observations.push(observation);
     if (screened) screenedOut.push(screened);
   }
   if (scored.length === 0) {
@@ -427,7 +541,7 @@ export async function runRadar(
   }
 
   const ranked = rankTokens(scored).slice(0, limit);
-  return {
+  const snapshot: RadarSnapshot = {
     version: 1,
     generatedAt: nowIso,
     source: 'coingecko-pro',
@@ -441,5 +555,92 @@ export async function runRadar(
       scored: ranked.length,
       apiCalls: client.callCount,
     },
+  };
+  return {
+    snapshot,
+    startedAt: nowIso,
+    generatedAt: nowIso,
+    observations,
+    scored,
+    screenedOut,
+    failedMints: [],
+    errors: [],
+  };
+}
+
+/**
+ * Builds the history CyclePayload for one radar cycle. Maps the scored
+ * tokens (the FULL list, before the limit slice) to observation +
+ * score records. The status is derived by the history (complete when
+ * failedMints and errors are both empty). Screened-out tokens are
+ * recorded (mint + reasons) but carry no observation/score rows.
+ * The snapshot in the payload is the ranked snapshot (top N).
+ */
+export function buildCyclePayload(run: RadarRun, runId: string): CyclePayload {
+  const obsByMint = new Map(run.observations.map((o) => [o.mint, o]));
+  const observations: ObservationRecord[] = [];
+  const scores: ScoreRecord[] = [];
+  for (const t of run.scored) {
+    const obs = obsByMint.get(t.mint);
+    if (!obs) {
+      throw new Error(`buildCyclePayload: scored token ${t.mint} has no observation (internal inconsistency)`);
+    }
+    observations.push({
+      recordType: 'observation',
+      schemaVersion: HISTORY_SCHEMA_VERSION,
+      runId,
+      chainId: HISTORY_CHAIN_ID,
+      mint: t.mint,
+      startedAt: run.startedAt,
+      observedAt: obs.observedAt,
+      facts: obs.facts,
+      provenance: obs.provenance,
+    });
+    const components: HistoryComponentResult[] = t.components.map((c) => ({
+      key: c.key,
+      name: c.name,
+      weight: c.weight,
+      status: c.status,
+      score: c.score,
+      band: c.band,
+      missing: c.missing,
+    }));
+    scores.push({
+      recordType: 'score',
+      schemaVersion: HISTORY_SCHEMA_VERSION,
+      scorerVersion: SCORER_VERSION,
+      runId,
+      chainId: HISTORY_CHAIN_ID,
+      mint: t.mint,
+      startedAt: run.startedAt,
+      observedAt: obs.observedAt,
+      symbol: t.symbol,
+      name: t.name,
+      lifecycle: t.lifecycle,
+      primaryPool: t.primaryPool,
+      oldestPool: t.oldestPool,
+      components,
+      composite: t.composite,
+      coveragePct: t.coveragePct,
+      scoreStatus: t.scoreStatus,
+      confidencePct: t.confidencePct,
+      confidenceBand: t.confidenceBand,
+      advice: t.advice,
+      flags: t.flags,
+      missing: t.missing,
+    });
+  }
+  return {
+    runId,
+    startedAt: run.startedAt,
+    generatedAt: run.generatedAt,
+    observations,
+    scores,
+    scoredMints: run.scored.map((t) => t.mint),
+    orphanMints: [],
+    failedMints: run.failedMints,
+    errors: run.errors,
+    screenedOut: run.screenedOut.map((s) => ({ mint: s.mint, reasons: s.reasons })),
+    snapshot: run.snapshot,
   };
 }
