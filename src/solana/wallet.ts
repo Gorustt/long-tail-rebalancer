@@ -7,6 +7,7 @@
  */
 import { Connection, Keypair, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import bs58 from 'bs58';
+import { logWarnLine } from '../agent/log';
 
 export const USDC_MINT_DEVNET = '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'; // USDC devnet
 export const USDC_MINT_MAINNET = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
@@ -62,7 +63,7 @@ export async function getSplBalance(
       // mainnet a broken mint is a configuration emergency: fail loudly
       // instead of ever treating a holding as 0.
       if (cluster === 'devnet') {
-        console.warn(
+        logWarnLine(
           `[wallet] Mint ${mint} is not a valid token mint on devnet — ` +
             `no tokens of it can be held there; balance treated as 0.`,
         );

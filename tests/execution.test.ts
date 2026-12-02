@@ -5,8 +5,8 @@
  *  - dry-run never sends (no /swap POST, no sendTransaction call),
  *  - the live path reaches "ready to send" with a valid built tx and
  *    confirms it (confirmed / failed / timeout each recorded distinctly),
- *  - the binary refuses a non-mock run without a keypair, and mock runs
- *    stay hermetic (no state.json written).
+ *  - the binary refuses a non-mock run without a keypair or public key,
+ *    and mock runs stay hermetic (no state.json written).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -247,9 +247,9 @@ function runBinary(args: string[], extraEnv: Record<string, string | undefined>)
   return { code: res.status, out: `${res.stdout ?? ''}\n${res.stderr ?? ''}` };
 }
 
-test('binary: non-mock dry-run without a keypair FAILS LOUDLY (no silent mock fallback)', () => {
+test('binary: non-mock dry-run without a keypair or public key FAILS LOUDLY (no silent mock fallback)', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-nokey-'));
-  const { code, out } = runBinary(['--dry-run'], { STATE_DIR: tmp, WALLET_SECRET_KEY: undefined });
+  const { code, out } = runBinary(['--dry-run'], { STATE_DIR: tmp, WALLET_SECRET_KEY: undefined, WALLET_PUBLIC_KEY: undefined });
   assert.notEqual(code, 0, 'must exit non-zero');
   assert.match(out, /refusing to fall back to mock/i);
 });

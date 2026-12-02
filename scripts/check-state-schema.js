@@ -62,7 +62,7 @@ function checkKeys(obj, allowed, where) {
 }
 function scanStrings(value, where) {
   if (typeof value === 'string') {
-    if (SECRET_RE.test(value)) fail(`${where}: secret-looking value ${JSON.stringify(value.slice(0, 40))}`);
+    if (SECRET_RE.test(value)) fail(`${where}: secret-looking value (value withheld — inspect the file locally)`);
     return;
   }
   if (Array.isArray(value)) value.forEach((v, i) => scanStrings(v, `${where}[${i}]`));

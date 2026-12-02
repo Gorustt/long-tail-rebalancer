@@ -2,17 +2,26 @@
  * Agent loop — one cycle per invocation (GitHub Actions cron calls it
  * every 5 minutes).
  *
- * Cycle: load policy + persisted state -> resolve live context (keypair
- * required unless --mock) -> fetch CoinGecko prices (live Demo endpoints;
- * a failed fetch FAILS the cycle, never falls back to mock prices) ->
- * read real balances from RPC -> circuit breaker (Demo price-drop
- * signals) -> rebalance/DCA decision (DCA anchored in state, never
- * "due now" on first sight) -> execute (dry-run default) -> confirm
- * (live only) -> log + state.json + Telegram alert.
+ * Cycle: load policy + persisted state -> resolve live context
+ * (signing keypair, or read-only public address — no signer, dry-run
+ * forced; neither without --mock refuses to run) -> fetch CoinGecko
+ * prices (live Demo endpoints; a failed fetch FAILS the cycle, never
+ * falls back to mock prices) -> read real balances from RPC -> circuit
+ * breaker (Demo price-drop signals) -> rebalance/DCA decision (DCA
+ * anchored in state, never "due now" on first sight) -> execute
+ * (dry-run default) -> confirm (live only) -> log + state.json +
+ * Telegram alert.
  *
- * Fail-closed rules (fixes 2026-12-01):
- *  - No WALLET_SECRET_KEY and no --mock: refuse to run. Mock holdings
- *    are used ONLY in explicit --mock mode.
+ * Fail-closed rules (fixes 2026-12-01; read-only mode Tahap 0B):
+ *  - No WALLET_PUBLIC_KEY, no WALLET_SECRET_KEY, no --mock: refuse to
+ *    run. Mock holdings are used ONLY in explicit --mock mode.
+ *  - Invalid WALLET_PUBLIC_KEY: refuse to run (fail-safe). Both wallet
+ *    env vars set at once: refuse to run (ambiguous).
+ *  - Read-only mode (WALLET_PUBLIC_KEY, no signer) FORCES dry-run even
+ *    when EXECUTION_MODE=live is requested; no transaction can be
+ *    signed or sent from it.
+ *  - An RPC error reading balances fails the cycle — never a fake
+ *    zero balance. Stale/unavailable balance data is never valid.
  *  - No price data: no decision, never a guess on mock prices.
  *  - DCA fires only on its persisted schedule; a missing state file
  *    anchors the schedule instead of firing.
@@ -24,6 +33,8 @@
  * Usage:
  *   node dist/agent/index.js --dry-run [--mock]
  *   node dist/agent/index.js            (live; needs WALLET_SECRET_KEY)
+ *   WALLET_PUBLIC_KEY=<address> node dist/agent/index.js
+ *     (read-only: real balances via RPC, no signer, dry-run forced)
  *
  * --mock uses a deterministic demo portfolio + mock prices so the loop
  * can be verified with no network and no wallet. Mock runs keep their
@@ -49,8 +60,16 @@ import { executeTrade } from '../actions/rebalance';
 import { checkSmartMoney } from '../signals/smart-money';
 import { collectBreakerSignals } from '../signals/breaker';
 import { loadHoldings } from './holdings';
-import { resolveLiveContext } from './context';
+import { effectiveExecutionMode, resolveLiveContext } from './context';
+import { formatFatal, installGlobalHandlers, isSanitizedLog, logErrorLine, logLine } from './log';
 import { formatDecisionAlert, sendTelegram } from '../notify/telegram';
+
+// Install FIRST: the runtime's default uncaught-exception /
+// unhandled-rejection / warning printers bypass the logger and would
+// dump raw errors to stderr. Installed here, before any other work.
+// index.ts is only ever run as a binary (no test imports it), so
+// these handlers only affect the cycle process.
+installGlobalHandlers();
 
 /** Minimal .env loader (no dependency). */
 function loadEnv(): void {
@@ -81,7 +100,12 @@ const MOCK_BREAKER_SIGNALS: BreakerSignals[] = [
 async function main(): Promise<void> {
   loadEnv();
   const args = new Set(process.argv.slice(2));
-  const dryRun = args.has('--dry-run') || process.env.EXECUTION_MODE !== 'live';
+  const requestedMode = args.has('--dry-run') || process.env.EXECUTION_MODE !== 'live' ? 'dry-run' : 'live';
+  // SANITIZED_LOG=1 (set by CI): the console summary prints only a
+  // sanitized technical summary — no wallet address, balances,
+  // holdings, or trade amounts. Local runs (unset) keep the full
+  // summary for debugging. The decision log file is unaffected.
+  const sanitizedLog = isSanitizedLog();
   const mock = args.has('--mock');
   const stateDir = process.env.STATE_DIR || 'state';
   const policyPath = process.env.POLICY_PATH || 'config/policy.json';
@@ -93,6 +117,9 @@ async function main(): Promise<void> {
   // --- 0. Live context + persisted state. Mock runs are hermetic:
   // in-memory state only, never read/write state/state.json. ---
   const live = resolveLiveContext({ cluster, mock, rpcUrl: process.env.SOLANA_RPC_URL });
+  // Read-only mode (public address, no signer) can never execute: force
+  // dry-run even if EXECUTION_MODE=live was requested.
+  const dryRun = effectiveExecutionMode(live, requestedMode) === 'dry-run';
   const { state: agentState, stateKnown } = mock
     ? { state: defaultState(), stateKnown: false }
     : loadAgentState(stateDir);
@@ -127,11 +154,13 @@ async function main(): Promise<void> {
   }
 
   // --- 2. Holdings. Mock mode only: deterministic demo portfolio.
-  // Every other mode reads REAL balances from RPC (refuses without a
-  // keypair — see resolveLiveContext). ---
+  // Every other mode reads REAL balances from RPC for the resolved
+  // wallet address (keypair public key, or the read-only public
+  // address — no signer involved). An RPC error fails the cycle here,
+  // never a fake zero balance. ---
   const holdings: Holding[] = mock
     ? MOCK_HOLDINGS.map((h) => ({ ...h, priceUsd: prices[h.symbol] ?? h.priceUsd }))
-    : await loadHoldings(live!.connection, live!.keypair.publicKey, cluster, prices, policy);
+    : await loadHoldings(live!.connection, live!.publicKey, cluster, prices, policy);
   const valued = valueHoldings(policy, holdings);
   const totalUsd = valued.reduce((s, h) => s + h.valueUsd, 0);
 
@@ -219,26 +248,33 @@ async function main(): Promise<void> {
     saveAgentState(stateDir, agentState);
   }
 
-  const summary = [
-    `Decision: ${combined.kind} (${dryRun ? 'dry-run' : 'LIVE'})`,
-    `Prices: ${priceSource}`,
-    `Total: $${totalUsd.toFixed(2)}`,
-    ...valued.map(
-      (h) => `  ${h.symbol}: ${h.amount} @ $${h.priceUsd} = $${h.valueUsd.toFixed(2)} (${h.currentPct.toFixed(1)}% vs target ${h.targetPct}%, drift ${h.driftPct.toFixed(2)}pp)`,
-    ),
-    `Reason: ${combined.reasonParts.join(' ')}`,
-    ...(combined.dcaHalted ? [`  DCA halted this cycle (breaker tripped).`] : []),
-    ...results.map(
-      (r) => `  Trade ${r.trade.from} -> ${r.trade.to} $${r.trade.amountUsd}: ${r.status}${r.quote ? ` (quoted out ${r.quote.outAmount}, impact ${r.quote.priceImpactPct}%)` : ''}${r.txSignature ? ` tx=${r.txSignature}` : ''}${r.error ? ` ERROR: ${r.error}` : ''}`,
-    ),
-    `Smart money: ${smartMoney.note}`,
-    `Log: ${log.path}`,
-  ].join('\n');
-  console.log(summary);
+  const summary = sanitizedLog
+    ? [
+        `Decision: ${combined.kind} (${dryRun ? 'dry-run' : 'LIVE'})`,
+        `Prices: ${priceSource}`,
+        `Trades planned: ${results.length}`,
+        `txSignatures: ${txSignatures.length}`,
+      ].join('\n')
+    : [
+        `Decision: ${combined.kind} (${dryRun ? 'dry-run' : 'LIVE'})`,
+        `Prices: ${priceSource}`,
+        `Total: $${totalUsd.toFixed(2)}`,
+        ...valued.map(
+          (h) => `  ${h.symbol}: ${h.amount} @ $${h.priceUsd} = $${h.valueUsd.toFixed(2)} (${h.currentPct.toFixed(1)}% vs target ${h.targetPct}%, drift ${h.driftPct.toFixed(2)}pp)`,
+        ),
+        `Reason: ${combined.reasonParts.join(' ')}`,
+        ...(combined.dcaHalted ? [`  DCA halted this cycle (breaker tripped).`] : []),
+        ...results.map(
+          (r) => `  Trade ${r.trade.from} -> ${r.trade.to} $${r.trade.amountUsd}: ${r.status}${r.quote ? ` (quoted out ${r.quote.outAmount}, impact ${r.quote.priceImpactPct}%)` : ''}${r.txSignature ? ` tx=${r.txSignature}` : ''}${r.error ? ` ERROR: ${r.error}` : ''}`,
+        ),
+        `Smart money: ${smartMoney.note}`,
+        `Log: ${log.path}`,
+      ].join('\n');
+  logLine(summary);
   await sendTelegram(formatDecisionAlert(combined.kind, combined.reasonParts.join(' '), combined.trades, txSignatures));
 }
 
 main().catch((err) => {
-  console.error(err);
+  logErrorLine(formatFatal(err));
   process.exit(1);
 });

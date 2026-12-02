@@ -121,16 +121,19 @@ test('resolveLiveContext: --mock needs no wallet', () => {
   assert.equal(resolveLiveContext({ cluster: 'devnet', mock: true }), null);
 });
 
-test('resolveLiveContext: non-mock without WALLET_SECRET_KEY throws (fail loudly)', () => {
-  const prev = process.env.WALLET_SECRET_KEY;
+test('resolveLiveContext: non-mock without WALLET_PUBLIC_KEY or WALLET_SECRET_KEY throws (fail loudly)', () => {
+  const prevSecret = process.env.WALLET_SECRET_KEY;
+  const prevPublic = process.env.WALLET_PUBLIC_KEY;
   delete process.env.WALLET_SECRET_KEY;
+  delete process.env.WALLET_PUBLIC_KEY;
   try {
     assert.throws(
       () => resolveLiveContext({ cluster: 'devnet', mock: false }),
       /refusing to fall back to mock/i,
     );
   } finally {
-    if (prev !== undefined) process.env.WALLET_SECRET_KEY = prev;
+    if (prevSecret !== undefined) process.env.WALLET_SECRET_KEY = prevSecret;
+    if (prevPublic !== undefined) process.env.WALLET_PUBLIC_KEY = prevPublic;
   }
 });
 
@@ -141,7 +144,10 @@ test('resolveLiveContext: non-mock with a keypair returns connection + keypair',
   try {
     const ctx = resolveLiveContext({ cluster: 'devnet', mock: false });
     assert.ok(ctx);
+    assert.equal(ctx.readOnly, false);
+    assert.ok(ctx.keypair);
     assert.equal(ctx.keypair.publicKey.toBase58(), kp.publicKey.toBase58());
+    assert.equal(ctx.publicKey.toBase58(), kp.publicKey.toBase58());
     assert.ok(ctx.connection.rpcEndpoint.includes('devnet'));
   } finally {
     if (prev !== undefined) process.env.WALLET_SECRET_KEY = prev;

@@ -40,8 +40,9 @@ FOUND=0
 while IFS= read -r -d '' file; do
   matches=$(grep -I -n -E "$PATTERN" "$file" 2>/dev/null | grep -v -F '${{ secrets.' || true)
   if [ -n "$matches" ]; then
-    echo "SECRET FOUND in $file:"
-    echo "$matches" | cut -c1-160
+    # NEVER print the matched text — it may contain the secret itself.
+    # File + line numbers only; the operator inspects the file locally.
+    echo "SECRET FOUND in $file (lines: $(echo "$matches" | cut -d: -f1 | tr '\n' ' '))"
     FOUND=1
   fi
 done < <(find . -type f \
