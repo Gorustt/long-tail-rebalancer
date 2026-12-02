@@ -1,0 +1,26 @@
+{
+  "dependencies": {
+    "@solana/web3.js": "^1.98.0",
+    "bs58": "^6.0.0"
+  },
+  "description": "Autonomous Solana portfolio rebalancer + DCA agent with a rug-pull circuit breaker, powered by CoinGecko API data. Long Tail hackathon (CoinGecko API x Superteam), AI Agents track.",
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "name": "long-tail-rebalancer",
+  "scripts": {
+    "backtest": "node dist/scripts/backtest.js",
+    "build": "tsc -p tsconfig.json",
+    "dry-run": "node dist/src/agent/index.js --dry-run",
+    "start": "node dist/src/agent/index.js",
+    "test": "node --test dist/tests/*.test.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "type": "commonjs",
+  "version": "0.1.0"
+}
