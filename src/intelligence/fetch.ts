@@ -1,0 +1,293 @@
+/**
+ * Meme Radar v0 — CoinGecko fetchers (typed, defensive parsers).
+ *
+ * Response shapes were verified live 2026-12-02 (Pro API, Analyst key):
+ *  - trending_pools: JSON:API {data: [pool], included: [token]};
+ *    price changes are STRINGS; base token id is "solana_<mint>".
+ *  - tokens/{addr}: attributes carry price/mcap/fdv/total_reserve/
+ *    volume h24; price_change_percentage is NULL on the token object
+ *    (momentum uses the POOL object's h1/h24 instead).
+ *  - tokens/{addr}/pools: same pool attributes as trending_pools.
+ *  - top_holders: {data: {attributes: {last_updated_at, holders:
+ *    [{rank, address, label, amount, percentage, value}]}}};
+ *    percentages are STRINGS; `label` ("Wallet 3") is CoinGecko's
+ *    own label — never a risk classification, never used for scoring.
+ *  - holders_chart: token_holders_list = [[ISO timestamp, count], …].
+ *  - pools/{pool}/ohlcv/day: ohlcv_list = [[unix ts, o, h, l, c, v], …]
+ *    in descending time order.
+ *
+ * Parsers accept only the verified shapes. An unrecognized shape yields
+ * missing data (recorded with a reason) — never a fabricated value.
+ * Transport failures (4xx/5xx after retries) throw CoinGeckoError and
+ * are handled per-token by the pipeline.
+ */
+import { CoinGeckoClient } from './coingecko';
+
+export interface PoolData {
+  address: string | null;
+  name: string | null;
+  createdAt: string | null;
+  reserveUsd: number | null;
+  marketCapUsd: number | null;
+  fdvUsd: number | null;
+  priceChangeH1: number | null;
+  priceChangeH24: number | null;
+  volumeH24: number | null;
+  uniqueTradersH24: number | null;
+  buysH24: number | null;
+  sellsH24: number | null;
+}
+
+export interface TrendingCandidate {
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  /** The trending pool this token was discovered from. */
+  discoveryPool: PoolData;
+}
+
+export interface TokenData {
+  address: string | null;
+  name: string | null;
+  symbol: string | null;
+  priceUsd: number | null;
+  marketCapUsd: number | null;
+  fdvUsd: number | null;
+  totalReserveUsd: number | null;
+  volumeH24: number | null;
+}
+
+export interface TopHoldersData {
+  holders: { address: string; percentage: number }[];
+  lastUpdatedAt: string | null;
+}
+
+export interface HoldersChartData {
+  points: { timestamp: string; count: number }[];
+}
+
+export interface OhlcvCandle {
+  ts: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+export interface OhlcvData {
+  candles: OhlcvCandle[];
+}
+
+export interface Fetched<T> {
+  data: T;
+  fetchedAt: string;
+  source: string;
+}
+
+/** Parse a number or a numeric string; anything else → null. */
+export function num(v: unknown): number | null {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function str(v: unknown): string | null {
+  return typeof v === 'string' && v.length > 0 ? v : null;
+}
+
+function iso(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : v;
+}
+
+function asRecord(v: unknown): Record<string, unknown> | null {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : null;
+}
+
+export function parsePoolAttributes(a: unknown): PoolData {
+  const r = asRecord(a) ?? {};
+  const pc = asRecord(r.price_change_percentage) ?? {};
+  const tx = asRecord(r.transactions) ?? {};
+  const h24 = asRecord(tx.h24) ?? {};
+  const vol = asRecord(r.volume_usd) ?? {};
+  return {
+    address: str(r.address),
+    name: str(r.name),
+    createdAt: iso(r.pool_created_at),
+    reserveUsd: num(r.reserve_in_usd),
+    marketCapUsd: num(r.market_cap_usd),
+    fdvUsd: num(r.fdv_usd),
+    priceChangeH1: num(pc.h1),
+    priceChangeH24: num(pc.h24),
+    volumeH24: num(vol.h24),
+    uniqueTradersH24: num(h24.unique_traders),
+    buysH24: num(h24.buys),
+    sellsH24: num(h24.sells),
+  };
+}
+
+function mintFromTokenId(id: unknown): string | null {
+  if (typeof id !== 'string') return null;
+  return id.startsWith('solana_') ? id.slice('solana_'.length) : id;
+}
+
+export async function fetchTrendingPools(
+  client: CoinGeckoClient,
+): Promise<Fetched<TrendingCandidate[]>> {
+  const source = '/onchain/networks/solana/trending_pools';
+  const body = await client.get(source, { include: 'base_token', page: '1' });
+  const fetchedAt = new Date().toISOString();
+  const root = asRecord(body);
+  const items = Array.isArray(root?.data) ? (root.data as unknown[]) : [];
+  const included = Array.isArray(root?.included) ? (root.included as unknown[]) : [];
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const inc of included) {
+    const rec = asRecord(inc);
+    if (rec && typeof rec.id === 'string') byId.set(rec.id, rec);
+  }
+  const out: TrendingCandidate[] = [];
+  for (const item of items) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const pool = parsePoolAttributes(rec.attributes);
+    const rel = asRecord(rec.relationships) ?? {};
+    const base = asRecord(asRecord(rel.base_token)?.data) ?? {};
+    const mint = mintFromTokenId(base.id);
+    if (!mint || !pool.address) continue;
+    const incAttrs = asRecord(byId.get(base.id as string)?.attributes) ?? {};
+    let symbol = str(incAttrs.symbol);
+    let name = str(incAttrs.name);
+    if (!symbol && pool.name) {
+      // Fallback only: pool name is "SYMBOL / QUOTE".
+      const first = pool.name.split(' / ')[0]?.trim();
+      if (first) symbol = first;
+    }
+    if (!name) name = symbol;
+    out.push({ mint, symbol, name, discoveryPool: pool });
+  }
+  return { data: out, fetchedAt, source };
+}
+
+export async function fetchToken(
+  client: CoinGeckoClient,
+  mint: string,
+): Promise<Fetched<TokenData>> {
+  const source = `/onchain/networks/solana/tokens/${mint}`;
+  const body = await client.get(source);
+  const fetchedAt = new Date().toISOString();
+  const attrs = asRecord(asRecord(body)?.data) !== null
+    ? asRecord((asRecord(body)?.data as Record<string, unknown>).attributes)
+    : null;
+  const a = attrs ?? {};
+  const vol = asRecord(a.volume_usd) ?? {};
+  return {
+    data: {
+      address: str(a.address),
+      name: str(a.name),
+      symbol: str(a.symbol),
+      priceUsd: num(a.price_usd),
+      marketCapUsd: num(a.market_cap_usd),
+      fdvUsd: num(a.fdv_usd),
+      totalReserveUsd: num(a.total_reserve_in_usd),
+      volumeH24: num(vol.h24),
+    },
+    fetchedAt,
+    source,
+  };
+}
+
+export async function fetchTokenPools(
+  client: CoinGeckoClient,
+  mint: string,
+): Promise<Fetched<PoolData[]>> {
+  const source = `/onchain/networks/solana/tokens/${mint}/pools`;
+  const body = await client.get(source);
+  const fetchedAt = new Date().toISOString();
+  const items = Array.isArray(asRecord(body)?.data)
+    ? (asRecord(body)?.data as unknown[])
+    : [];
+  const pools = items
+    .map((it) => parsePoolAttributes(asRecord(it)?.attributes))
+    .filter((p) => p.address !== null);
+  return { data: pools, fetchedAt, source };
+}
+
+export async function fetchTopHolders(
+  client: CoinGeckoClient,
+  mint: string,
+): Promise<Fetched<TopHoldersData>> {
+  const source = `/onchain/networks/solana/tokens/${mint}/top_holders`;
+  const body = await client.get(source);
+  const fetchedAt = new Date().toISOString();
+  const attrs = asRecord(asRecord(asRecord(body)?.data)?.attributes) ?? {};
+  const raw = Array.isArray(attrs.holders) ? (attrs.holders as unknown[]) : [];
+  const holders: { address: string; percentage: number }[] = [];
+  for (const h of raw) {
+    const rec = asRecord(h);
+    if (!rec) continue;
+    const address = str(rec.address);
+    const percentage = num(rec.percentage);
+    if (address && percentage !== null) holders.push({ address, percentage });
+  }
+  return {
+    data: { holders, lastUpdatedAt: iso(attrs.last_updated_at) },
+    fetchedAt,
+    source,
+  };
+}
+
+export async function fetchHoldersChart(
+  client: CoinGeckoClient,
+  mint: string,
+  days = 7,
+): Promise<Fetched<HoldersChartData>> {
+  const source = `/onchain/networks/solana/tokens/${mint}/holders_chart`;
+  const body = await client.get(source, { days: String(days) });
+  const fetchedAt = new Date().toISOString();
+  const attrs = asRecord(asRecord(asRecord(body)?.data)?.attributes) ?? {};
+  const raw = Array.isArray(attrs.token_holders_list)
+    ? (attrs.token_holders_list as unknown[])
+    : [];
+  const points: { timestamp: string; count: number }[] = [];
+  for (const p of raw) {
+    if (!Array.isArray(p) || p.length < 2) continue;
+    const timestamp = iso(p[0]);
+    const count = num(p[1]);
+    if (timestamp && count !== null) points.push({ timestamp, count });
+  }
+  points.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+  return { data: { points }, fetchedAt, source };
+}
+
+export async function fetchPoolOhlcv(
+  client: CoinGeckoClient,
+  poolAddress: string,
+): Promise<Fetched<OhlcvData>> {
+  const source = `/onchain/networks/solana/pools/${poolAddress}/ohlcv/day`;
+  const body = await client.get(source, { aggregate: '1', limit: '5' });
+  const fetchedAt = new Date().toISOString();
+  const attrs = asRecord(asRecord(asRecord(body)?.data)?.attributes) ?? {};
+  const raw = Array.isArray(attrs.ohlcv_list) ? (attrs.ohlcv_list as unknown[]) : [];
+  const candles: OhlcvCandle[] = [];
+  for (const c of raw) {
+    if (!Array.isArray(c) || c.length < 6) continue;
+    const ts = num(c[0]);
+    const open = num(c[1]);
+    const high = num(c[2]);
+    const low = num(c[3]);
+    const close = num(c[4]);
+    const volume = num(c[5]);
+    if (ts !== null && open !== null && high !== null && low !== null && close !== null && volume !== null) {
+      candles.push({ ts, open, high, low, close, volume });
+    }
+  }
+  candles.sort((a, b) => b.ts - a.ts);
+  return { data: { candles }, fetchedAt, source };
+}
