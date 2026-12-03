@@ -3,30 +3,148 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>Long Tail Rebalancer — Dashboard</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header>
-  <h1>Long Tail Rebalancer</h1>
-  <p>Autonomous Solana portfolio agent · prices by <a href="https://www.coingecko.com/">CoinGecko</a> · AI Agents track, Long Tail hackathon</p>
-  <p id="meta">Loading…</p>
-</header>
-<main>
-  <section>
-    <h2>Holdings</h2>
-    <table id="holdings"><thead><tr><th>Asset</th><th>Amount</th><th>Price</th><th>Value</th><th>Now</th><th>Target</th><th>Drift</th></tr></thead><tbody></tbody></table>
-  </section>
-  <section>
-    <h2>Circuit breaker</h2>
-    <ul id="breaker"></ul>
-  </section>
-  <section>
-    <h2>Decision log</h2>
-    <pre id="log">Loading…</pre>
-  </section>
-</main>
-<footer><p>Data: CoinGecko API. Demo on Solana devnet — dry-run by default, no real funds. Attribution: price data provided by CoinGecko.</p></footer>
+<div class="shell">
+  <aside class="sidebar" aria-label="Guardian navigation">
+    <div class="brand">
+      <svg class="brand-mark" width="44" height="44" viewBox="0 0 48 48" role="img" aria-label="Guardian placeholder logo">
+        <path d="M24 3 L41 9 V24 C41 35 34 43 24 47 C14 43 7 35 7 24 V9 Z" fill="#cbece3" stroke="#1a7a3a" stroke-width="2.5" stroke-linejoin="round"/>
+        <text x="24" y="32" text-anchor="middle" font-size="21" font-weight="700" fill="#14532d" font-family="system-ui, sans-serif">G</text>
+      </svg>
+      <span class="brand-wordmark"><strong>GUARDIAN</strong><span>TOKEN RADAR</span></span>
+    </div>
+    <nav class="nav" aria-label="Sections">
+      <a href="#section-chat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 17l-3 4v-4"/></svg> AI Chat</a>
+      <a href="#section-radar" class="active" aria-current="page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z" stroke-linejoin="round"/></svg> Token Radar</a>
+      <span class="nav-disabled" title="Not available in this phase"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l3 8M16 7.5l-3 8M8.5 6h7"/></svg> Strategies <span class="soon">soon</span></span>
+      <span class="nav-disabled" title="Not available in this phase"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg> Trade <span class="soon">soon</span></span>
+      <a href="#section-holdings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/></svg> Portfolio/Wallet</a>
+      <a href="#section-log"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 10h6M9 14h6"/></svg> Decision Log</a>
+    </nav>
+    <div class="nav-bottom">
+      <span class="nav-disabled" title="Not available in this phase"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" stroke-dasharray="3 2.4"/></svg> Settings <span class="soon">soon</span></span>
+      <span class="avatar" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg></span>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="topbar">
+      <span class="pair-pill" title="Pair switching — not available in this phase">SOL/USD <span aria-hidden="true">⌄</span></span>
+      <span class="topbar-spacer" aria-hidden="true"></span>
+      <span class="pill-warn" id="radar-pill">ILLUSTRATIVE SNAPSHOT — NOT LIVE FEED</span>
+      <a class="pill-attrib" href="https://www.coingecko.com/">Data by CoinGecko API</a>
+    </div>
+    <section id="section-radar" class="radar-view" aria-labelledby="radar-h1">
+      <div class="filter-row" role="group" aria-label="Radar filters">
+        <div class="filter-group">
+          <span class="filter-label">Signal Tier</span>
+          <span class="tier-options">
+            <button type="button" class="tier-btn active" data-tier="all" aria-pressed="true">All</button>
+            <button type="button" class="tier-btn" data-tier="high-yield" disabled title="Not available in v0">High-Yield</button>
+            <button type="button" class="tier-btn" data-tier="guardian-protected" disabled title="Not available in v0">Guardian Protected</button>
+            <span class="chev" aria-hidden="true">⌄</span>
+          </span>
+        </div>
+        <div class="filter-group">
+          <label class="filter-label" for="score-filter">Score Filter</label>
+          <select id="score-filter">
+            <option value="composite" selected>Composite</option>
+            <option value="M">M</option>
+            <option value="L">L</option>
+            <option value="H">H</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <span class="filter-label">Risk State</span>
+          <span class="risk-options">
+            <button type="button" class="risk-btn" data-risk="low" aria-pressed="false">Low</button>
+            <button type="button" class="risk-btn" data-risk="medium" aria-pressed="false">Medium</button>
+            <button type="button" class="risk-btn" data-risk="high" aria-pressed="false">High Risk</button>
+            <span class="chev" aria-hidden="true">⌄</span>
+          </span>
+        </div>
+        <div class="filter-group search-group">
+          <label class="visually-hidden" for="radar-search">Search by token, contract, or catalyst</label>
+          <span class="search-wrap">
+            <input type="search" id="radar-search" placeholder="Search by token, contract, or catalyst..." aria-label="Search by token, contract, or catalyst">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          </span>
+        </div>
+      </div>
+      <div class="radar-head">
+        <div>
+          <h1 id="radar-h1">Token Radar</h1>
+          <p class="subtitle" id="radar-meta">Loading…</p>
+        </div>
+        <div class="stat-cards" role="group" aria-label="Radar summary">
+          <div class="stat-card stat-green">
+            <span class="stat-line"><span class="stat-label">Active Assets</span> <span class="stat-value" id="stat-active">—</span></span>
+            <span class="stat-sub">—</span>
+          </div>
+          <div class="stat-card stat-pale">
+            <span class="stat-line"><span class="stat-label">Alerts</span> <span class="stat-value" id="stat-alerts">—</span></span>
+            <span class="stat-sub">—</span>
+          </div>
+          <div class="stat-card stat-yellow">
+            <span class="stat-line"><span class="stat-label">High-Risk flagged</span> <span class="stat-value" id="stat-flagged">—</span></span>
+            <span class="stat-sub">AI Confidence Avg <span id="stat-conf-avg">—</span></span>
+          </div>
+        </div>
+      </div>
+      <div class="radar-card">
+        <table id="radar-table">
+          <thead><tr><th>Asset</th><th>Composite Score</th><th>M/L/H Risk</th><th>Volume (24h)</th><th>Trend (7d)</th><th>Confidence</th><th>Catalyst / Evidence Rationale</th><th>Actions</th></tr></thead>
+          <tbody id="radar"></tbody>
+        </table>
+        <p class="attrib" id="radar-counts"></p>
+      </div>
+    </section>
+    <section id="section-holdings">
+      <h2>Holdings</h2>
+      <p id="meta">Loading…</p>
+      <p class="attrib">Prices: Data by <a href="https://www.coingecko.com/">CoinGecko</a> API</p>
+      <table id="holdings"><thead><tr><th>Asset</th><th>Amount</th><th>Price</th><th>Value</th><th>Now</th><th>Target</th><th>Drift</th></tr></thead><tbody></tbody></table>
+    </section>
+    <section id="section-breaker">
+      <h2>Circuit breaker</h2>
+      <p class="attrib">Signals: Data by <a href="https://www.coingecko.com/">CoinGecko</a> API</p>
+      <ul id="breaker"></ul>
+    </section>
+    <section id="section-log">
+      <h2>Decision log</h2>
+      <p class="attrib">Price inputs: Data by <a href="https://www.coingecko.com/">CoinGecko</a> API</p>
+      <pre id="log">Loading…</pre>
+    </section>
+    <section id="section-chat">
+      <h2>AI Chat (mock)</h2>
+      <p>Mock demo assistant — answers from local files only, no live AI.</p>
+      <input id="chat-q" type="text" placeholder="Ask about your portfolio, last decision, radar, breaker, or safeguards…" aria-label="Ask the mock assistant">
+      <button id="chat-send" type="button">Ask</button>
+      <pre id="chat-out">Ask about your portfolio, last decision, radar top tokens, breaker status, or safeguards.</pre>
+    </section>
+    <section id="section-faq">
+      <h2>FAQ</h2>
+      <dl>
+        <dt>What is this?</dt>
+        <dd>An autonomous Solana portfolio rebalancer + DCA agent (Long Tail hackathon, AI Agents track). It plans rebalances and a daily DCA, and a circuit breaker watches for sharp price drops.</dd>
+        <dt>Is it trading real money?</dt>
+        <dd>No — dry-run only, LIVE_MAINNET OFF. Trades are planned, never sent, and no real funds are used.</dd>
+        <dt>What happens when the circuit breaker trips?</dt>
+        <dd>It produces a recommendedExit; execution needs an explicit owner EXIT_APPROVED. The breaker never auto-sells.</dd>
+        <dt>Where does price data come from?</dt>
+        <dd>CoinGecko API — see the attribution notes on this page.</dd>
+        <dt>What is the P-5 risk score status?</dt>
+        <dd>Full P-5 is Stage 2 (not enforced yet). MVP trades are gated by basic size, slippage, and balance checks only.</dd>
+        <dt>What is Token Radar?</dt>
+        <dd>Read-only signals from the last radar snapshot; no new live radar runs are made from this page.</dd>
+      </dl>
+    </section>
+    <footer><p>Data by <a href="https://www.coingecko.com/">CoinGecko</a> API. Demo on Solana devnet — dry-run by default, no real funds.</p></footer>
+  </main>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

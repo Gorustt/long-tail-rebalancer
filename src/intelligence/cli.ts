@@ -20,9 +20,11 @@
  * Transport (in order):
  *   1. COINGECKO_API_KEY set → EnvKeyTransport (operator/CI path).
  *   2. Otherwise → HelperTransport via the registered connector helper
- *      (COINGECKO_HELPER or the default path). The key never appears in
+ *      (COINGECKO_HELPER). There is no machine-specific default path:
+ *      the helper must be given explicitly. The key never appears in
  *      an env var, an argument, or a log on this path.
- * No Demo fallback, no mock data. Missing key/helper → exit 1.
+ * No Demo fallback, no mock data. Missing key/helper → exit 1 with a
+ * FATAL line naming the missing variable.
  *
  * Exit codes: 0 = radar produced and committed (or an already-committed
  * runId verified); 1 = fatal (no key/helper, ping failed, discovery
@@ -31,6 +33,7 @@
  * a response body, never a key.
  */
 import * as path from 'path';
+import { existsSync } from 'fs';
 import { randomBytes } from 'crypto';
 import {
   CoinGeckoClient,
@@ -49,9 +52,6 @@ import {
   CyclePayload,
 } from './history';
 import { RadarSnapshot, ScoredToken } from './types';
-
-export const DEFAULT_HELPER_PATH =
-  '/home/hatch/workspace/custom-connectors/custom.coingecko/bin/coingecko.py';
 
 export interface CliArgs {
   json: boolean;
@@ -98,7 +98,20 @@ export function buildClient(): CoinGeckoClient {
   if (envKey && envKey.trim().length > 0) {
     return new CoinGeckoClient(new EnvKeyTransport(envKey));
   }
-  const helperPath = process.env.COINGECKO_HELPER ?? DEFAULT_HELPER_PATH;
+  // No machine-specific default: the helper must be given explicitly
+  // via COINGECKO_HELPER. (A hardcoded default path only exists on one
+  // developer machine, so it cannot work anywhere else.)
+  const helperPath = process.env.COINGECKO_HELPER;
+  if (!helperPath || helperPath.trim().length === 0) {
+    throw new Error(
+      'No CoinGecko credentials: set COINGECKO_API_KEY (Pro key) or COINGECKO_HELPER (path to the coingecko.py helper). No Demo fallback, no mock data.',
+    );
+  }
+  if (!existsSync(helperPath)) {
+    throw new Error(
+      `CoinGecko helper not found at COINGECKO_HELPER=${helperPath} — check the path. No Demo fallback, no mock data.`,
+    );
+  }
   return new CoinGeckoClient(new HelperTransport(helperPath));
 }
 
@@ -293,7 +306,7 @@ async function main(): Promise<number> {
     console.log(
       'Meme Radar v0 — ranked memecoin list from CoinGecko Pro (live data only).\n' +
         'Usage: npm run radar [-- --json] [--limit N (1-8, default 8)] [--run-id ID]\n' +
-        'Auth: COINGECKO_API_KEY env var, else the connector helper (COINGECKO_HELPER or the default path).\n' +
+        'Auth: COINGECKO_API_KEY env var, else the connector helper (COINGECKO_HELPER path).\n' +
         'History: every cycle commits to <cwd>/state/history (flock lock via scripts/run-radar-locked.sh).',
     );
     return 0;
