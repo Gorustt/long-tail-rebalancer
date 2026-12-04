@@ -41,21 +41,35 @@ trending list is also baseline (b) in the outcome evaluator
 **Trending-light coverage (owner 2026-12-05, mandatory):** every
 top-10 trending mint the full path did not score (dropped by the
 4 NEW / 4 TRENDING slot cap, or screened out by the v0 screen) is
-scored anyway from the `trending_pools` response + Solana RPC only —
-zero extra CoinGecko calls. The same locked scorers
-(`scoreSafety` / `scoreOpportunity` / `classifyAdvice`, same
-p2-v2 config) run; the v0 screen is recorded in `missing[]`
-("scored anyway: trending rank N") instead of applied. Honest
-gaps lower confidence, never the score: top-holder / top-10 /
-holder-count / holder-growth / early-buyer concentration are
-NOT_COMPUTABLE (no holder fetch), `uniqueBuyers` is null (the h24
-buyer count would saturate the trades-page scale), volume/tx
-trends are null (h24 volume is not the latest-trades volume).
-Liquidity trend + price/liquidity peaks DO use snapshot history.
-A light token is screened only when price AND reserve AND volume
-are all null, or it has no pool address. Light rows carry
-`scoring: 'light'`; a light-scored mint is removed from
-`screenedOut` (never both). Snapshot cap is 18 rows (8 full
+scored anyway from the `trending_pools` response + Solana RPC —
+and, since the 2026-12-05 light-scoring fix, **promoted to a full
+assessment** with 3 extra CoinGecko calls per token
+(`top_holders`, `holders_chart` 7d, one page of pool `trades`) plus
+one `trades/range` call only when the pool is young (age < 10 min
+at the cycle, same gate/clamp as the full path). CoinGecko
+`top_holders` was chosen over RPC `getTokenLargestAccounts`:
+the RPC call 429'd on the public endpoint (13.8 s, probed live
+2026-12-05) and returns amounts, not percentages. The same locked
+scorers (`scoreSafety` / `scoreOpportunity` / `classifyAdvice`,
+same p2-v2 config) run; the v0 screen is recorded in `missing[]`
+("scored anyway: trending rank N") instead of applied. The
+promotion covers every Safety/Opportunity preset input; the two
+residuals cap, never inflate, and touch only the v0
+composite/advice: M keeps `candle: null` (band capped at 70), L
+keeps the single discovery-pool reserve (−10). A token is marked
+`scoring: 'full'` **iff every promotion fetch succeeded** (plus the
+early range when its gate fired); any failure leaves it `'light'`
+with the failure recorded in `missing[]`. When the quota guard
+decision is `'cache-only'` the promotion client is withheld (the
+guard budget wins) and the token stays light with its 0-call
+values. Honest gaps lower confidence, never the score:
+`uniqueBuyers` is null (the h24 buyer count would saturate the
+trades-page scale), volume/tx trends are null (h24 volume is not
+the latest-trades volume). Liquidity trend + price/liquidity peaks
+DO use snapshot history. A light token is screened only when price
+AND reserve AND volume are all null, or it has no pool address.
+Light rows carry `scoring: 'light'`; a light-scored mint is removed
+from `screenedOut` (never both). Snapshot cap is 18 rows (8 full
 slots + 10 trending ranks).
 
 **Holder concentration (owner 2026-12-05):** the Safety top-1 /

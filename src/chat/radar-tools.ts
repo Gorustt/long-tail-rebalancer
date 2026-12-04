@@ -275,32 +275,47 @@ function todayAndYesterday(): string[] {
  * instead), so the token's data is fetched before the provider is
  * called and handed to it with the question.
  */
-export function findTokenInQuestion(stateDir: string, question: string): { mint: string; symbol: string | null } | null {
+export function findTokenInQuestion(
+  stateDir: string,
+  question: string,
+): { mint: string; symbol: string | null; strong: boolean } | null {
   const mintMatch = question.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/g) ?? [];
   for (const candidate of mintMatch) {
-    if (isValidMint(candidate)) return { mint: candidate, symbol: null };
+    if (isValidMint(candidate)) return { mint: candidate, symbol: null, strong: true };
   }
-  const symbols = new Map<string, { mint: string; symbol: string | null }>();
-  const addSymbol = (symbol: string | null, mint: string): void => {
+  // A symbol is STRONG when the Guardian scored or flagged the token
+  // (snapshot or flag log) and WEAK when the token was only ever seen
+  // in the universe log. The distinction matters because the universe
+  // holds every pool the discovery step saw — including tokens whose
+  // symbol is an ordinary English word ('right', 'wind', 'moon').
+  // A weak match must never hijack a list question: "What's trending
+  // on Solana right now?" contains the word 'right', and grounding
+  // that question on the 'right' token dropped the trending list
+  // the user actually asked for (live 2026-12-05). See
+  // prefetchGrounding in engine.ts, which lets an explicit list
+  // intent win over a weak match. First source wins per symbol, so
+  // a strong source is never demoted by a later weak one.
+  const symbols = new Map<string, { mint: string; symbol: string | null; strong: boolean }>();
+  const addSymbol = (symbol: string | null, mint: string, strong: boolean): void => {
     if (symbol === null || symbol.trim().length < 2) return;
     const key = symbol.toLowerCase();
-    if (!symbols.has(key)) symbols.set(key, { mint, symbol });
+    if (!symbols.has(key)) symbols.set(key, { mint, symbol, strong });
   };
   try {
     const snapshot = readSnapshot(stateDir);
-    for (const t of snapshot.tokens) addSymbol(t.symbol, t.mint);
+    for (const t of snapshot.tokens) addSymbol(t.symbol, t.mint, true);
   } catch {
     // No snapshot — the logs below may still know the token.
   }
   const nowMs = Date.now();
-  for (const f of readFlagRows(stateDir, nowMs - 48 * 3_600_000, nowMs)) addSymbol(f.symbol, f.mint);
+  for (const f of readFlagRows(stateDir, nowMs - 48 * 3_600_000, nowMs)) addSymbol(f.symbol, f.mint, true);
   for (const day of todayAndYesterday()) {
-    for (const r of readJsonlFile<UniverseRow>(dayFile(stateDir, 'universe', day))) addSymbol(r.symbol, r.mint);
+    for (const r of readJsonlFile<UniverseRow>(dayFile(stateDir, 'universe', day))) addSymbol(r.symbol, r.mint, false);
   }
   if (symbols.size === 0) return null;
   // Whole-word match, earliest position in the question wins;
   // on a tie the longer symbol wins ('BB84' before 'BB').
-  let best: { index: number; length: number; found: { mint: string; symbol: string | null } } | null = null;
+  let best: { index: number; length: number; found: { mint: string; symbol: string | null; strong: boolean } } | null = null;
   for (const [key, found] of symbols) {
     const re = new RegExp(`\\b${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
     const m = re.exec(question);
@@ -573,6 +588,8 @@ export interface TrendingTokenOutput {
   opportunity: number | null;
   opportunityConfidence: number | null;
   lowConfidence: boolean;
+  /** 'full' = the full signal set, 'light' = holder / early-buyer signals missing (owner 2026-12-05). */
+  scoring: 'full' | 'light';
 }
 
 async function getTrendingCall(input: Record<string, unknown>, ctx: RadarToolContext): Promise<unknown> {
@@ -615,6 +632,7 @@ async function getTrendingCall(input: Record<string, unknown>, ctx: RadarToolCon
       opportunity: scored?.opportunity?.score ?? null,
       opportunityConfidence: scored?.opportunity?.confidence ?? null,
       lowConfidence: safConf === null || safConf < LOW_CONFIDENCE_MAX,
+      scoring: scored?.scoring ?? 'full',
     };
   });
   return { asOf: latestTs, tokens };
@@ -629,6 +647,8 @@ export interface RadarListEntry {
   opportunityConfidence: number | null;
   lowConfidence: boolean;
   reason?: string;
+  /** 'full' = the full signal set, 'light' = holder / early-buyer signals missing (owner 2026-12-05). */
+  scoring: 'full' | 'light';
 }
 
 async function getRadarCall(input: Record<string, unknown>, ctx: RadarToolContext): Promise<unknown> {
@@ -651,6 +671,7 @@ async function getRadarCall(input: Record<string, unknown>, ctx: RadarToolContex
       opportunity: opp,
       opportunityConfidence: token.opportunity?.confidence ?? null,
       lowConfidence: saf === null || safConf === null || safConf < LOW_CONFIDENCE_MAX,
+      scoring: token.scoring ?? 'full',
     };
     const dangers = token.safety?.dangers ?? [];
     if (saf !== null && saf >= p.safetyMin && dangers.length === 0) {
@@ -693,6 +714,8 @@ export interface FlagHistoryEntry {
   safetyConfidence: number | null;
   opportunity: number | null;
   opportunityConfidence: number | null;
+  /** 'full' = the full signal set, 'light' = holder / early-buyer signals missing (owner 2026-12-05). */
+  scoring: 'full' | 'light';
   outcome: {
     status: OutcomeRow['status'];
     checkpoint: string | null;
@@ -738,6 +761,7 @@ async function getFlagHistoryCall(input: Record<string, unknown>, ctx: RadarTool
         safetyConfidence: f.safetyConfidence,
         opportunity: f.opportunity,
         opportunityConfidence: f.opportunityConfidence,
+        scoring: f.scoring ?? 'full',
         outcome:
           o === null
             ? null

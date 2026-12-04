@@ -381,3 +381,31 @@ test('checkpoints: PENDING at +24h is finalised to EXPIRED', async () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('metrics: light flags are excluded from the main (full) metrics and reported separately', () => {
+  const flags: FlagRow[] = [
+    flag({ flagId: 'f1', preset: 'degen', safetyConfidence: 90 }),
+    flag({ flagId: 'f2', preset: 'degen', safetyConfidence: 30, scoring: 'light' }),
+    flag({ flagId: 'f3', preset: 'degen', safetyConfidence: 30, scoring: 'light' }),
+  ];
+  const outcomes = new Map<string, OutcomeResult>([
+    ['f1', { status: 'RUN', leadTimeMin: 20, peakMultiple: 2.5, late: false, runAtMin: 30, rugAtMin: null, reason: '' }],
+    ['f2', { status: 'RUG', leadTimeMin: null, peakMultiple: 0.1, late: false, runAtMin: null, rugAtMin: 30, reason: '' }],
+    ['f3', { status: 'RUG', leadTimeMin: null, peakMultiple: 0.1, late: false, runAtMin: null, rugAtMin: 45, reason: '' }],
+  ]);
+  // Main metrics (default): only the full flag counts — the two
+  // light Degen flags that RUGged do not touch the precision.
+  const main = computePresetMetrics('degen', flags, outcomes);
+  assert.equal(main.nFlags, 1);
+  assert.equal(main.precision, 100);
+  const lowMain = main.byConfidence.find((b) => b.bucket === 'low');
+  assert.equal(lowMain?.n, 0, 'no low-confidence flag in the main metrics');
+  // Light metrics (separate): the two light flags, both RUGged.
+  const light = computePresetMetrics('degen', flags, outcomes, { scoring: 'light' });
+  assert.equal(light.nFlags, 2);
+  assert.equal(light.nResolved, 2);
+  assert.equal(light.precision, 0);
+  const lowLight = light.byConfidence.find((b) => b.bucket === 'low');
+  assert.equal(lowLight?.n, 2);
+  assert.equal(lowLight?.precision, 0);
+});

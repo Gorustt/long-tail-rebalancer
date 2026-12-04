@@ -613,7 +613,7 @@ function stubRoutes(): Map<string, unknown> {
   return routes;
 }
 
-test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH RISK), C light-scored (trending, reserve $5k)', async () => {
+test('pipeline (stub): A ranks first (75.0, INVESTIGATE), C second (41.9, HIGH_RISK, promoted full), B third (32.7, HIGH_RISK)', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
   const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
   assert.equal(snap.version, 1);
@@ -623,15 +623,15 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
     discoveredPools: 4,
     distinctTokens: 3,
     // C is no longer screened out: it is top-10 trending (rank 4),
-    // so the trending-coverage rule scores it light instead.
+    // so the trending-coverage rule scores it instead.
     screenedOut: 0,
     scored: 3,
     // MVP-P0-1: runRadar now makes one extra discovery call
     // (fetchNewPools page 1, empty in this fixture) — 16 → 17.
     // P2-4: +1 latest-trades call per token (3 tokens) — 17 → 20.
-    // Trending-light adds 0 calls (trending response + RPC only;
-    // no RPC in this stub, so no Safety either).
-    apiCalls: 20,
+    // Promotion (owner 2026-12-05): +3 calls for the light token
+    // (top_holders + holders_chart + pool trades) — 20 → 23.
+    apiCalls: 23,
     discoveredPoolsTrending: 4,
     discoveredPoolsNew: 0,
     droppedCandidates: 0,
@@ -640,7 +640,7 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
     discoveryWarnings: [],
   });
   assert.equal(snap.tokens.length, 3);
-  const [a, b] = snap.tokens;
+  const [a, c, b] = snap.tokens;
   // A: M 55 (one positive), L 100, H 65 → (55×15+100×20+65×20)/55 = 75.0
   assert.equal(a.symbol, 'AAA');
   assert.equal(a.composite, 75);
@@ -662,23 +662,28 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
   assert.deepEqual(b.flags, ['SINGLE_POOL']);
   // C: the full path screened it out (reserve $5,000 < $10,000), but
   // it is top-10 trending (rank 4), so the trending-coverage rule
-  // scores it light from the trending response (no RPC in this stub,
-  // so no Safety). M 70 (both positive, candle capped), L 0
-  // (reserve < 10k) → (70×15 + 0×20)/35 = 30.0. Opportunity:
-  // age 10 (> 168h) + buySellRatio 50/90 + trending
-  // → (10×15 + 68.5×10 + 100×5)/30 = 44.5, confidence 30/100.
-  const c = snap.tokens[2];
+  // scores it — and the promotion (owner 2026-12-05) fetches
+  // top_holders + holders_chart + pool trades, so C is scored
+  // 'full' (no RPC in this stub, so no Safety). M 70 (both
+  // positive, candle capped), L 0 (reserve < 10k), H 62.8
+  // (top-10 31.5%) → (70×15 + 0×20 + 62.8×20)/55 = 41.9.
+  // Opportunity: age 10 + holderGrowth 60 (1,000→1,100) +
+  // uniqueBuyers 0 (3 buyers) + buySellRatio 100 (3 buys / 1 sell)
+  // + trending 100 → (10×15 + 60×20 + 0×15 + 100×10 + 100×5)/65
+  // = 43.8, confidence 65/100.
   assert.equal(c.symbol, 'CCC');
-  assert.equal(c.scoring, 'light');
-  assert.equal(c.composite, 30);
-  assert.equal(c.coveragePct, 38.9);
-  assert.equal(c.confidencePct, 50);
+  assert.equal(c.scoring, 'full');
+  assert.equal(c.composite, 41.9);
+  assert.equal(c.coveragePct, 61.1);
+  assert.equal(c.confidencePct, 60);
   assert.equal(c.confidenceBand, 'LOW_CONFIDENCE');
   assert.equal(c.advice, 'HIGH_RISK');
   assert.ok(c.flags.includes('TRENDING_LIGHT'));
+  assert.ok(c.flags.includes('SINGLE_POOL'));
+  assert.ok(c.missing.some((m) => m.includes('promoted to full')));
   assert.ok(c.missing.some((m) => m.includes('v0 screen would fail')));
-  assert.equal(c.opportunity?.score, 44.5);
-  assert.equal(c.opportunity?.confidence, 30);
+  assert.equal(c.opportunity?.score, 43.8);
+  assert.equal(c.opportunity?.confidence, 65);
   assert.equal(c.safety, undefined);
   assert.equal(snap.screenedOut.length, 0);
   // Snapshot validates.
@@ -702,7 +707,8 @@ test('pipeline (stub): evidence carries source + timestamp; missing lists the v0
     assert.equal(c?.score, null);
     assert.ok((c?.missing.length ?? 0) > 0);
   }
-  const b = snap.tokens[1];
+  const b = snap.tokens.find((t) => t.symbol === 'BBB');
+  assert.ok(b !== undefined);
   const bm = b.components.find((c) => c.key === 'M');
   assert.match((bm?.missing ?? []).join(' '), /candle close<=open/);
 });
@@ -710,7 +716,12 @@ test('pipeline (stub): evidence carries source + timestamp; missing lists the v0
 test('pipeline (stub): candle evidence cites the OHLCV endpoint, not the token pools endpoint (F-11)', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
   const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
-  for (const [token, pool] of [[snap.tokens[0], 'PoolA1'], [snap.tokens[1], 'PoolB1']] as const) {
+  // Looked up by symbol: the ranking order changed when the light
+  // token was promoted (owner 2026-12-05) — A and B are no longer
+  // indices 0 and 1.
+  const bySymbol = new Map(snap.tokens.map((t) => [t.symbol, t]));
+  for (const [token, pool] of [[bySymbol.get('AAA'), 'PoolA1'], [bySymbol.get('BBB'), 'PoolB1']] as const) {
+    assert.ok(token !== undefined);
     const m = token.components.find((c) => c.key === 'M');
     const candleLines = (m?.evidence ?? []).filter((e) => e.includes('candle'));
     assert.equal(candleLines.length, 1, `${token.symbol}: exactly one candle evidence line`);
@@ -747,7 +758,10 @@ test('pipeline (stub): exactly one holder_trend_7d row per token, sourced from h
 test('pipeline (stub): scores unchanged by the F-11 provenance fix', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
   const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
-  const [a, b] = snap.tokens;
+  const bySymbol = new Map(snap.tokens.map((t) => [t.symbol, t]));
+  const a = bySymbol.get('AAA');
+  const b = bySymbol.get('BBB');
+  assert.ok(a !== undefined && b !== undefined);
   // Same expected values as before the fix (ranking test above).
   assert.equal(a.composite, 75);
   assert.equal(a.coveragePct, 61.1);
@@ -1067,9 +1081,9 @@ test('T5: allocation MVP-P0-1-SLOT — 12 new + 7 trending → 4 newest new + 4 
   // mint asc) — with identical fixture values the four NEW tokens tie
   // and fall back to mint order. The SELECTION order is proven by the
   // fetched paths above; here only the selected SET matters — plus
-  // the 3 remaining trending tokens (T05–T07), scored LIGHT (they
-  // never got a fetch slot, but they are top-10 trending, so the
-  // trending-coverage rule scores them from the trending response).
+  // the 3 remaining trending tokens (T05–T07), scored via the
+  // trending-coverage rule and PROMOTED to full by the stub's
+  // holder/chart/trades routes (owner 2026-12-05).
   assert.deepEqual(
     [...run.snapshot.tokens.map((t) => t.mint)].sort(),
     [
@@ -1079,11 +1093,13 @@ test('T5: allocation MVP-P0-1-SLOT — 12 new + 7 trending → 4 newest new + 4 
     ].sort(),
   );
   const light = run.snapshot.tokens.filter((t) => t.scoring === 'light');
+  assert.deepEqual(light, []);
+  const promoted = run.snapshot.tokens.filter((t) => t.scoring === 'full' && t.flags.includes('TRENDING_LIGHT'));
   assert.deepEqual(
-    light.map((t) => t.mint).sort(),
+    promoted.map((t) => t.mint).sort(),
     [n('T5T005'), n('T5T006'), n('T5T007')].sort(),
   );
-  assert.ok(light.every((t) => t.flags.includes('TRENDING_LIGHT')));
+  assert.ok(promoted.every((t) => t.missing.some((m) => m.includes('promoted to full'))));
   assert.deepEqual(validateSnapshot(run.snapshot), { ok: true, errors: [] });
   const dropped = run.snapshot.droppedCandidates ?? [];
   assert.equal(dropped.length, 11);
@@ -1104,8 +1120,9 @@ test('T5: allocation MVP-P0-1-SLOT — 12 new + 7 trending → 4 newest new + 4 
     // 2 discovery calls + 8 tokens × 6 calls (P2-4 adds latest trades)
     // + 4 first-5-min range calls (the 4 selected NEW tokens were
     // created 10:26-10:29, i.e. < 10 min old at the 10:30 run).
-    // Trending-light adds 0 calls.
-    apiCalls: 54,
+    // Promotion (owner 2026-12-05): +3 calls per promoted token
+    // (top_holders + holders_chart + pool trades) × 3 tokens.
+    apiCalls: 63,
     discoveredPoolsTrending: 7,
     discoveredPoolsNew: 12,
     droppedCandidates: 11,
@@ -2208,10 +2225,11 @@ test('T55: run succeeds → delta recorded exactly once (store used increases by
     const code = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard });
     assert.equal(code, 0);
     // Baseline stub: ping 1 + /key 1 + trending 1 + new_pools 1 +
-    // per-token 18 (A/B/C × 6, P2-4 adds latest trades) = 22 calls;
+    // per-token 18 (A/B/C × 6, P2-4 adds latest trades) + promotion
+    // 3 (C: top_holders + holders_chart + pool trades) = 25 calls;
     // callsBefore was 0.
-    assert.equal(client.callCount, 22, 'call delta is 22');
-    assert.equal(await usedOf(storeFile), 22, 'store used increased by exactly the delta (once, not twice)');
+    assert.equal(client.callCount, 25, 'call delta is 25');
+    assert.equal(await usedOf(storeFile), 25, 'store used increased by exactly the delta (once, not twice)');
   } finally {
     restore();
   }
@@ -2347,14 +2365,14 @@ test('T59: exactly-once across exit paths — guard absent → no recording; ret
       const guard = guardForClient(client, storeFile);
       const code1 = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard });
       assert.equal(code1, 0);
-      assert.equal(await usedOf(storeFile), 22, 'first run: delta recorded once');
+      assert.equal(await usedOf(storeFile), 25, 'first run: delta recorded once');
       // Second run with the same runId takes the retry path (already
       // committed) — it never reaches the accounting finally.
       const client2 = new CoinGeckoClient(new StubTransport(commandRoutes({ used: 100, limit: 500_000 })));
       const guard2 = guardForClient(client2, storeFile);
       const code2 = await runRadarCommand(client2, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard2 });
       assert.equal(code2, 0, 'retry path verifies the committed cycle');
-      assert.equal(await usedOf(storeFile), 22, 'retry path: no second recording');
+      assert.equal(await usedOf(storeFile), 25, 'retry path: no second recording');
     } finally {
       restore();
     }

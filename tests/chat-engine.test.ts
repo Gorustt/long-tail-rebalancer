@@ -8,7 +8,16 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { ACTION_REFUSAL, answerQuestion, isActionRequest } from '../src/chat/engine';
+import {
+  ACTION_REFUSAL,
+  answerQuestion,
+  composeAnswer,
+  formatWib,
+  isActionRequest,
+  renderFlagHistory,
+  renderRadarList,
+  renderTrendingList,
+} from '../src/chat/engine';
 import { ChatProviderError, type ChatMessage, type ChatProvider } from '../src/chat/provider';
 import { defaultState, saveAgentState } from '../src/agent/state';
 import { DecisionLog, type LogEntry } from '../src/agent/decision-log';
@@ -184,4 +193,76 @@ test('provider failure falls back to rules with a note', async () => {
   assert.equal(result.engine, 'rules');
   assert.match(result.note ?? '', /AI provider unavailable \(http\)/);
   assert.match(result.answer, /1039\.5/);
+});
+
+test('formatWib converts an ISO timestamp to WIB (UTC+7)', () => {
+  assert.equal(formatWib('2026-12-04T18:25:13.000Z'), '2026-12-05 01:25 WIB');
+  assert.equal(formatWib('2026-12-05T00:00:00.000Z'), '2026-12-05 07:00 WIB');
+  assert.equal(formatWib('not-a-date'), 'not-a-date');
+});
+
+test('renderTrendingList renders the engine list with scores and the (light) tag', () => {
+  const text = renderTrendingList({
+    asOf: '2026-12-05T03:40:00.000Z',
+    tokens: [
+      { symbol: 'QI', safety: 100, safetyConfidence: 66.7, opportunity: 60.3, opportunityConfidence: 66.7, lowConfidence: false, scoring: 'full' },
+      { symbol: 'Jesus', safety: 100, safetyConfidence: 50, opportunity: 57.8, opportunityConfidence: 50, lowConfidence: false, scoring: 'light' },
+      { symbol: 'ZEC', safety: 40, safetyConfidence: 50, opportunity: 50, opportunityConfidence: 30, lowConfidence: false, scoring: 'light' },
+    ],
+  });
+  assert.ok(text !== null);
+  assert.match(text, /The top 3 trending tokens on Solana/);
+  assert.match(text, /1\. QI: Safety 100 \(confidence 66\.7\), Opportunity 60\.3 \(confidence 66\.7\)/);
+  // The light tag is visible, so a provisional score is never
+  // mistaken for a full one (the 2026-12-05 Jesus/SQI problem).
+  assert.match(text, /2\. Jesus \(light\): Safety 100 \(confidence 50\), Opportunity 57\.8 \(confidence 50\)/);
+  assert.match(text, /3\. ZEC \(light\): Safety 40 \(confidence 50\)/);
+  assert.equal(renderTrendingList({ tokens: 'nope' }), null);
+});
+
+test('renderRadarList renders passing and blocked with the block reason', () => {
+  const text = renderRadarList({
+    preset: 'balanced',
+    thresholds: { safetyMin: 70, opportunityMin: 60 },
+    passing: [
+      { symbol: 'QI', safety: 100, safetyConfidence: 66.7, opportunity: 60.3, opportunityConfidence: 66.7, lowConfidence: false, scoring: 'full' },
+    ],
+    blocked: [
+      { symbol: 'BB84', safety: 80, safetyConfidence: 50, opportunity: 70.8, opportunityConfidence: 66.7, lowConfidence: false, scoring: 'full', reason: 'safety 80 < 85' },
+    ],
+  });
+  assert.ok(text !== null);
+  assert.match(text, /Tokens passing the Balanced preset \(Safety ≥ 70 , Opportunity ≥ 60\)/);
+  assert.match(text, /- QI: Safety 100 \(confidence 66\.7\), Opportunity 60\.3 \(confidence 66\.7\)/);
+  assert.match(text, /Blocked \(met the Opportunity minimum but failed Safety/);
+  assert.match(text, /- BB84: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\) — safety 80 < 85/);
+  assert.equal(renderRadarList({ preset: 'balanced', passing: [] }), null);
+});
+
+test('renderFlagHistory cites the flag time in WIB and the current snapshot', () => {
+  const text = renderFlagHistory(
+    {
+      symbol: 'BB84',
+      flags: [
+        { ts: '2026-12-04T18:25:13.000Z', kind: 'flag', preset: 'balanced', safety: 80, safetyConfidence: 50, opportunity: 70.8, reason: 'opportunity 70.8 >= 60, safety 80 >= 70' },
+        { ts: '2026-12-04T18:25:13.000Z', kind: 'block', preset: 'safe', safety: 80, safetyConfidence: 50, opportunity: 70.8, reason: 'safety 80 < 85' },
+      ],
+    },
+    { safety: { score: 80 }, opportunity: { score: 61.6 } },
+  );
+  assert.ok(text !== null);
+  assert.match(text, /Flag history for BB84 \(times are WIB/);
+  assert.match(text, /- 2026-12-05 01:25 WIB — Balanced flagged: Safety 80, Opportunity 70\.8\./);
+  assert.match(text, /- 2026-12-05 01:25 WIB — Safe BLOCKED: Safety 80, Opportunity 70\.8\./);
+  assert.match(text, /Current snapshot: Safety 80, Opportunity 61\.6\./);
+  assert.match(text, /Opportunity 70\.8 at 01:25 WIB, now 61\.6/);
+  assert.equal(renderFlagHistory({ flags: [] }, null), null);
+});
+
+test('composeAnswer puts the rendered list first, then the model text, then the footer', () => {
+  const out = composeAnswer('1. QI: Safety 100, Opportunity 60.3', 'QI leads the list.');
+  assert.ok(out.startsWith('1. QI: Safety 100, Opportunity 60.3\n\nQI leads the list.'));
+  assert.match(out, /Simulation only · not financial advice · Data by CoinGecko API/);
+  const plain = composeAnswer(null, 'Just text.');
+  assert.ok(plain.startsWith('Just text.'));
 });

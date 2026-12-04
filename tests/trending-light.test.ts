@@ -195,3 +195,192 @@ test('light: history fills the liquidity trend + peaks (reserve and price are th
   assert.equal(scored.opportunity?.confidence, 40);
   assert.equal(scored.opportunity?.fading, false);
 });
+
+// ------------------------------------------------------------ promotion
+// (owner 2026-12-05): with a CoinGecko client the light path fetches
+// top_holders + holders_chart + pool trades (+ the early range for a
+// young token) and can score the token 'full'.
+
+import { CoinGeckoClient, CoinGeckoTransport } from '../src/intelligence/coingecko';
+
+class FakeTransport implements CoinGeckoTransport {
+  constructor(private readonly routes: Map<string, unknown>) {}
+  async get(path: string, _params: Record<string, string> = {}): Promise<{ status: number; body: unknown }> {
+    const body = this.routes.get(path);
+    if (body === undefined) throw new Error(`fake: no route for ${path}`);
+    return { status: 200, body };
+  }
+}
+
+function promotionRoutes(opts: { early?: boolean } = {}): Map<string, unknown> {
+  const routes = new Map<string, unknown>();
+  routes.set(`/onchain/networks/solana/tokens/${MINT}/top_holders`, {
+    data: {
+      attributes: {
+        last_updated_at: new Date(NOW).toISOString(),
+        holders: [
+          { address: 'Holder1', percentage: '8' },
+          { address: 'Holder2', percentage: '5' },
+          { address: 'Holder3', percentage: '4' },
+          { address: 'Holder4', percentage: '3' },
+          { address: 'Holder5', percentage: '2' },
+          { address: 'Holder6', percentage: '1.5' },
+          { address: 'Holder7', percentage: '1' },
+          { address: 'Holder8', percentage: '0.8' },
+          { address: 'Holder9', percentage: '0.5' },
+          { address: 'Holder10', percentage: '0.2' },
+        ],
+      },
+    },
+  });
+  routes.set(`/onchain/networks/solana/tokens/${MINT}/holders_chart`, {
+    data: {
+      attributes: {
+        token_holders_list: [
+          ['2026-11-22T10:30:00Z', 1000],
+          ['2026-12-02T10:30:00Z', 1100],
+        ],
+      },
+    },
+  });
+  const trade = (i: number, kind: 'buy' | 'sell', wallet: string, vol: string): Record<string, unknown> => ({
+    id: `solana_1_${i}`,
+    type: 'trade',
+    attributes: {
+      block_number: 1000 + i,
+      block_timestamp: '2026-12-02T10:00:00Z',
+      tx_hash: `hash${i}`,
+      tx_from_address: wallet,
+      kind,
+      from_token_address: 'So11111111111111111111111111111111111111112',
+      to_token_address: 'TokenMint11111111111111111111111111111111',
+      from_token_amount: '1',
+      to_token_amount: '100',
+      price_from_in_usd: '64',
+      price_to_in_usd: '0.001',
+      volume_in_usd: vol,
+    },
+  });
+  routes.set('/onchain/networks/solana/pools/PoolLight1/trades', {
+    data: [
+      trade(1, 'buy', 'BuyerA111111111111111111111111111111111', '10'),
+      trade(2, 'buy', 'BuyerB111111111111111111111111111111111', '20'),
+      trade(3, 'buy', 'BuyerC111111111111111111111111111111111', '30'),
+      trade(4, 'sell', 'SellerD11111111111111111111111111111111', '5'),
+    ],
+  });
+  if (opts.early) {
+    // First 5 minutes: 5 buys by 5 wallets, 10 each → top-3 share
+    // 30/50 = 60% (not over 60, so no Safety penalty).
+    routes.set('/onchain/networks/solana/pools/PoolLight1/trades/range', {
+      data: [1, 2, 3, 4, 5].map((i) =>
+        trade(10 + i, 'buy', `EarlyBuyer${i}1111111111111111111111111`, '10'),
+      ),
+    });
+  }
+  return routes;
+}
+
+/** Authorities revoked; the pool account is a PumpSwap pool (kind known, so the promoted holders are counted), but the LP mint read fails (LP unknown). */
+function promotedRpc(): SafetyRpc {
+  return {
+    getMintAuthorities: async () => ({ mintAuthority: null, freezeAuthority: null }),
+    getPoolAccount: async () => ({
+      owner: 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA',
+      data: Buffer.alloc(245),
+    }),
+    getLpMintInfo: async () => null,
+  };
+}
+
+test('promoted: old token with the promotion fetches scores full (Safety conf 83.3, Opportunity 43.8/conf 65)', async () => {
+  const client = new CoinGeckoClient(new FakeTransport(promotionRoutes()));
+  const { scored, observation, screened, earlyTrades } = await scoreTrendingLight({
+    candidate: candidate(pool()),
+    history: [],
+    rpc: promotedRpc(),
+    nowMs: NOW,
+    client,
+  });
+  assert.equal(screened, null);
+  assert.ok(scored);
+  assert.equal(scored.scoring, 'full');
+  assert.equal(earlyTrades, null);
+  // H is now computable: top-10 26% → 71 (trend +10%, no penalty).
+  // M 70 + L 90 + H 71 → (70×15 + 90×20 + 71×20)/55 = 77.6.
+  assert.equal(scored.composite, 77.6);
+  assert.equal(scored.coveragePct, 61.1);
+  assert.equal(scored.confidencePct, 70);
+  assert.equal(scored.confidenceBand, 'FULL');
+  assert.deepEqual(scored.facts.top10SumPct, 26);
+  assert.equal(scored.facts.top1Pct, 8);
+  assert.equal(scored.facts.holderCount, 1100);
+  assert.equal(scored.facts.holderTrend7dPct, 10);
+  // Safety: mint + freeze revoked, reserve present, top holder 8% /
+  // top-10 26% (no penalties); only LP unavailable → 5 of 6 → 83.3.
+  assert.equal(scored.safety?.score, 100);
+  assert.equal(scored.safety?.confidence, 83.3);
+  assert.deepEqual(scored.safety?.unavailable, ['LP lock/burn state']);
+  // Opportunity: age 10 + holderGrowth 60 (+10%) + uniqueBuyers 0
+  // (3 buyers) + buySellRatio 100 (3 buys / 1 sell) + trending 100
+  // → (10×15 + 60×20 + 0×15 + 100×10 + 100×5)/65 = 43.8, conf 65.
+  assert.equal(scored.opportunity?.score, 43.8);
+  assert.equal(scored.opportunity?.confidence, 65);
+  assert.equal(scored.tradeVolumeUsd, 65);
+  assert.equal(scored.tradeCount, 4);
+  assert.ok(scored.missing.some((m) => m.includes('promoted to full')));
+  // Provenance cites the promoted endpoints too.
+  assert.equal(observation?.provenance.length, 4);
+  assert.ok(observation?.provenance.some((p) => p.endpoint.includes('/top_holders')));
+  assert.ok(observation?.provenance.some((p) => p.endpoint.includes('/holders_chart')));
+  assert.ok(observation?.provenance.some((p) => p.endpoint.includes('/trades')));
+  // The snapshot row carries the promoted marker + the trade volume.
+  const rows = snapshotRowsForRun({ scored: [scored], generatedAt: new Date(NOW).toISOString() } as RadarRun, 'run-1');
+  assert.equal(rows[0].scoring, 'full');
+  assert.equal(rows[0].tradeVolumeUsd, 65);
+  assert.equal(rows[0].tradeCount, 4);
+});
+
+test('promoted: young token (pool age 5 min) captures the early range — Safety conf 85.7, scoring full', async () => {
+  const client = new CoinGeckoClient(new FakeTransport(promotionRoutes({ early: true })));
+  const p = pool({ createdAt: new Date(NOW - 5 * 60_000).toISOString() });
+  const { scored, earlyTrades } = await scoreTrendingLight({
+    candidate: candidate(p),
+    history: [],
+    rpc: promotedRpc(),
+    nowMs: NOW,
+    client,
+  });
+  assert.ok(scored);
+  assert.equal(scored.scoring, 'full');
+  // Early-buyer concentration 60% (not over 60) → no penalty; 6 of
+  // 7 Safety signals known (only the LP state is unavailable) → 85.7.
+  assert.equal(scored.safety?.score, 100);
+  assert.equal(scored.safety?.confidence, 85.7);
+  assert.deepEqual(scored.safety?.unavailable, ['LP lock/burn state']);
+  assert.ok(earlyTrades !== null);
+  assert.equal(earlyTrades?.uniqueBuyers, 5);
+  assert.equal(earlyTrades?.top3BuyerConcentrationPct, 60);
+});
+
+test('promotion fails (client throws) → stays light with the no-client values', async () => {
+  const failing = new CoinGeckoClient({
+    async get(): Promise<{ status: number; body: unknown }> {
+      throw new Error('fake: down');
+    },
+  });
+  const { scored } = await scoreTrendingLight({
+    candidate: candidate(pool()),
+    history: [],
+    rpc: fakeRpc(),
+    nowMs: NOW,
+    client: failing,
+  });
+  assert.ok(scored);
+  assert.equal(scored.scoring, 'light');
+  assert.equal(scored.safety?.score, 100);
+  assert.equal(scored.safety?.confidence, 50);
+  assert.equal(scored.opportunity?.score, 44.5);
+  assert.equal(scored.opportunity?.confidence, 30);
+  assert.ok(scored.missing.some((m) => m.includes('promotion failed')));
+});

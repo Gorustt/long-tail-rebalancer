@@ -48,8 +48,9 @@ Each row records: `flagId`, `kind` (flag/block), `ts`, `preset`,
 `holders`, `safety`, `safetyConfidence`, `opportunity`,
 `opportunityConfidence`, `confidence`, `reason`, the first-5-minutes
 trade summary (`earlyTrades`: unique buyers, buy/sell ratio, top-3
-buyer concentration), `safetyVersion`, `opportunityVersion`,
-`configHash`.
+buyer concentration), `scoring` (`'full'` | `'light'`; rows written
+before the field existed read as `'full'`), `safetyVersion`,
+`opportunityVersion`, `configHash`.
 
 **Chained hash.** Each row carries `prevHash` (the previous row's
 hash, `''` for the first) and `hash = sha256(prevHash + canonical
@@ -57,6 +58,21 @@ JSON of the row without its hash)`. The log is never edited or
 recomputed; `verifyFlagChain` detects any tamper.
 
 **Cooldown.** One flag (or block) per token per preset per 24 hours.
+The cooldown is scoring-aware (owner 2026-12-05): a `'light'` row
+never blocks a later `'full'` row for the same (mint, preset, kind)
+— otherwise the 24h cooldown would lock the provisional light flag
+in as the only record and the full flag could never enter the main
+metrics. A `'full'` row DOES block a later `'light'` row.
+
+**Metrics are split by scoring (owner 2026-12-05).**
+`computePresetMetrics(preset, flags, outcomes)` defaults to the
+`'full'` rows — the main metrics, and the only ones the P6 "Caught
+early" card reads. `{ scoring: 'light' }` returns the separate
+light metrics. The per-confidence buckets (high ≥ 80, mid 50–80,
+low < 50) apply within each split, so the 24h report shows
+per-preset metrics split full vs light AND per confidence —
+including how many Low-confidence tokens passed Degen and then
+RUGged.
 
 **Low confidence flags are allowed.** A token with confidence 33%
 (because top-holder data is unavailable) can still be flagged — the

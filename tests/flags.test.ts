@@ -161,3 +161,60 @@ test('flags: append chains the hash and the cooldown skips a repeat within 24h',
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('flags: evaluateFlagsForToken tags rows with the token scoring (light stays light, absent means full)', () => {
+  const cfg = DEFAULT_RADAR_CONFIG;
+  const light = evaluateFlagsForToken(
+    scored({ opportunityScore: 75, safetyScore: 90, scoring: 'light' }),
+    cfg,
+    'cfghash',
+    NOW,
+    null,
+  );
+  assert.equal(light.length, 3);
+  assert.ok(light.every((r) => r.scoring === 'light'));
+  const full = evaluateFlagsForToken(scored({ opportunityScore: 75, safetyScore: 90 }), cfg, 'cfghash', NOW, null);
+  assert.equal(full.length, 3);
+  assert.ok(full.every((r) => r.scoring === 'full'));
+});
+
+test('flags: cooldown — a light row never blocks a later full row; a full row blocks a later light row', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-flags-light-'));
+  try {
+    const cfg = DEFAULT_RADAR_CONFIG;
+    const nowMs = Date.parse(NOW);
+    // Light rows first (provisional): 3 written.
+    const lightRows = evaluateFlagsForToken(
+      scored({ opportunityScore: 75, safetyScore: 90, scoring: 'light' }),
+      cfg,
+      'cfghash',
+      NOW,
+      null,
+    );
+    const r1 = appendFlagRows(dir, lightRows, cfg, nowMs);
+    assert.equal(r1.written, 3);
+    // The same token, now fully scored, 1h later: the full rows are
+    // written too (the light rows do not block them).
+    const fullRows = evaluateFlagsForToken(
+      scored({ opportunityScore: 80, safetyScore: 95 }),
+      cfg,
+      'cfghash',
+      '2026-12-05T02:00:00.000Z',
+      null,
+    );
+    const r2 = appendFlagRows(dir, fullRows, cfg, nowMs + 3_600_000);
+    assert.equal(r2.written, 3);
+    // A light row 1h after that is skipped: the full row already
+    // recorded the event with better data.
+    const r3 = appendFlagRows(dir, lightRows, cfg, nowMs + 2 * 3_600_000);
+    assert.equal(r3.written, 0);
+    assert.equal(r3.skipped, 3);
+    const stored = readFlagRows(dir, nowMs - 3_600_000, nowMs + 3 * 3_600_000);
+    assert.equal(stored.length, 6);
+    assert.equal(stored.filter((r) => r.scoring === 'light').length, 3);
+    assert.equal(stored.filter((r) => (r.scoring ?? 'full') === 'full').length, 3);
+    assert.ok(verifyFlagChain(stored), 'the chain verifies across the light/full mix');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

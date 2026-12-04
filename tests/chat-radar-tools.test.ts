@@ -37,6 +37,7 @@ const MINT_JESUS = mint(13);
 const MINT_WIND = mint(14);
 const MINT_BLOCKED = mint(15);
 const MINT_DANGER = mint(16);
+const MINT_RIGHT = mint(17); // Universe-only token whose symbol is an ordinary word ('right').
 const MINT_LIVE = mint(18); // Nowhere in the local files — only reachable by address, for the live fallback.
 const MINT_UNKNOWN = mint(19);
 
@@ -290,6 +291,10 @@ function fixture(quotaUsed = 100): Fixture {
       universeRow({ mint: MINT_BB84, pool: 'pool-bb84', symbol: 'BB84', trendingRank: 1, source: 'trending_pools' }),
       universeRow({ mint: MINT_QI, pool: 'pool-qi', symbol: 'QI', trendingRank: 2, source: 'trending_pools' }),
       universeRow({ mint: MINT_JESUS, pool: 'pool-jesus', symbol: 'Jesus', trendingRank: null, source: 'new_pools' }),
+      // Universe-only token whose symbol is an ordinary English word:
+      // the word 'right' in "What's trending ... right now?" must
+      // never hijack a list question (live 2026-12-05).
+      universeRow({ mint: MINT_RIGHT, pool: 'pool-right', symbol: 'right', trendingRank: null, source: 'new_pools' }),
     ]
       .map((r) => JSON.stringify(r))
       .join('\n') + '\n',
@@ -714,16 +719,24 @@ test('unknown radar tool names are rejected', async () => {
 
 // --- Engine rules ---
 
-test('findTokenInQuestion matches a symbol case-insensitively, a mint address, or nothing', () => {
+test('findTokenInQuestion matches a symbol case-insensitively, a mint address, or nothing — and tiers the match', () => {
   const fx = fixture();
   const bySymbol = findTokenInQuestion(fx.stateDir, 'Is bb84 safe?');
   assert.ok(bySymbol !== null);
   assert.equal(bySymbol.mint, MINT_BB84);
   assert.equal(bySymbol.symbol, 'BB84');
+  assert.equal(bySymbol.strong, true, 'a snapshot token is a strong match');
   const byMint = findTokenInQuestion(fx.stateDir, `What about ${MINT_JESUS}?`);
   assert.ok(byMint !== null);
   assert.equal(byMint.mint, MINT_JESUS);
-  assert.equal(findTokenInQuestion(fx.stateDir, 'What is trending right now?'), null);
+  assert.equal(byMint.strong, true, 'a mint address is always a strong match');
+  // The universe-only token 'right' IS matched (it is a real token),
+  // but only weakly — it must never hijack a list question whose
+  // phrasing happens to contain the word (live 2026-12-05).
+  const weak = findTokenInQuestion(fx.stateDir, 'What is trending right now?');
+  assert.ok(weak !== null);
+  assert.equal(weak.symbol, 'right');
+  assert.equal(weak.strong, false, 'a universe-only token is a weak match');
   assert.equal(findTokenInQuestion(fx.stateDir, 'Hello?'), null);
 });
 
@@ -948,4 +961,141 @@ test('engine: even the rules fallback carries the pending decision card', async 
   const result = await answerQuestion('What is my portfolio balance?', fx.stateDir, { provider: null });
   assert.equal(result.engine, 'rules');
   assert.deepEqual(result.decisionCard, { verdict: 'pending', devnetHash: null, note: 'Decision card arrives in P4 — allow/block + devnet memo hash.' });
+});
+
+test('tools: get_trending carries the scoring field (full by default, light when the snapshot says so)', async () => {
+  const fx = fixture();
+  const day = new Date().toISOString().slice(0, 10);
+  // Jesus is light-scored in the snapshot and ranks #3 in trending.
+  const snapPath = path.join(fx.stateDir, 'intelligence.json');
+  const snap = JSON.parse(fs.readFileSync(snapPath, 'utf8')) as RadarSnapshot;
+  const jesus = snap.tokens.find((t) => t.symbol === 'Jesus');
+  assert.ok(jesus !== undefined);
+  jesus.scoring = 'light';
+  fs.writeFileSync(snapPath, JSON.stringify(snap));
+  const uniPath = path.join(fx.stateDir, 'universe', `${day}.jsonl`);
+  const rows = fs
+    .readFileSync(uniPath, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l) as UniverseRow);
+  const jesusRow = rows.find((r) => r.mint === MINT_JESUS);
+  assert.ok(jesusRow !== undefined);
+  jesusRow.source = 'trending_pools';
+  jesusRow.trendingRank = 3;
+  fs.writeFileSync(uniPath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  const result = (await callRadarTool('get_trending', { n: 3 }, fx.ctx)) as {
+    tokens: { symbol: string | null; scoring: 'full' | 'light' }[];
+  };
+  assert.equal(result.tokens.length, 3);
+  assert.equal(result.tokens[0].symbol, 'BB84');
+  assert.equal(result.tokens[0].scoring, 'full');
+  assert.equal(result.tokens[2].symbol, 'Jesus');
+  assert.equal(result.tokens[2].scoring, 'light');
+});
+
+test('tools: get_radar entries carry the scoring field', async () => {
+  const fx = fixture();
+  const snapPath = path.join(fx.stateDir, 'intelligence.json');
+  const snap = JSON.parse(fs.readFileSync(snapPath, 'utf8')) as RadarSnapshot;
+  const jesus = snap.tokens.find((t) => t.symbol === 'Jesus');
+  assert.ok(jesus !== undefined);
+  jesus.scoring = 'light';
+  fs.writeFileSync(snapPath, JSON.stringify(snap));
+  const result = (await callRadarTool('get_radar', { preset: 'degen' }, fx.ctx)) as {
+    passing: { symbol: string | null; scoring: 'full' | 'light' }[];
+  };
+  const jesusEntry = result.passing.find((e) => e.symbol === 'Jesus');
+  assert.ok(jesusEntry !== undefined);
+  assert.equal(jesusEntry.scoring, 'light');
+  const bb84Entry = result.passing.find((e) => e.symbol === 'BB84');
+  assert.ok(bb84Entry !== undefined);
+  assert.equal(bb84Entry.scoring, 'full');
+});
+
+test('tools: get_flag_history entries carry the scoring field (light rows are tagged)', async () => {
+  const fx = fixture();
+  const day = new Date().toISOString().slice(0, 10);
+  // A light QI flag row appended to the same day's flag log.
+  const flagsPath = path.join(fx.stateDir, 'flags', `${day}.jsonl`);
+  const qiRow = flagRow({
+    flagId: `flag-${MINT_QI.slice(0, 8)}-degen-${Date.parse(new Date().toISOString())}`,
+    mint: MINT_QI,
+    symbol: 'QI',
+    preset: 'degen',
+    scoring: 'light',
+  });
+  fs.appendFileSync(flagsPath, JSON.stringify(qiRow) + '\n');
+  const result = (await callRadarTool('get_flag_history', { query: 'QI' }, fx.ctx)) as {
+    flags: { flagId: string; scoring: 'full' | 'light' }[];
+  };
+  assert.equal(result.flags.length, 1);
+  assert.equal(result.flags[0].scoring, 'light');
+  // A row written before the scoring field existed reads as full.
+  const bb84 = (await callRadarTool('get_flag_history', { query: 'BB84' }, fx.ctx)) as {
+    flags: { flagId: string; scoring: 'full' | 'light' }[];
+  };
+  assert.ok(bb84.flags.length >= 1);
+  assert.ok(bb84.flags.every((f) => f.scoring === 'full'));
+});
+
+test('engine: the trending answer starts with the engine-rendered list, the model only summarises', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 leads the list, followed by QI.' }], seen);
+  const result = await answerQuestion("What's trending on Solana right now?", fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.engine, 'llm');
+  // The engine's list is byte-identical to the tool data (the
+  // 2026-12-05 Jesus 66.7 mis-copy cannot happen again).
+  assert.match(result.answer, /1\. BB84: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)/);
+  assert.match(result.answer, /2\. QI: Safety 100 \(confidence 66\.7\), Opportunity 60\.3 \(confidence 66\.7\)/);
+  assert.ok(result.answer.indexOf('1. BB84') < result.answer.indexOf('BB84 leads the list'), 'the list comes before the model summary');
+  assert.match(result.answer, /BB84 leads the list, followed by QI\./);
+});
+
+test('engine: the flag-history grounding carries WIB times and the current snapshot for contrast', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 was blocked for Safe.' }], seen);
+  await answerQuestion('Why was BB84 blocked for the Safe preset?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  // The rendered flag history (WIB times, current snapshot line,
+  // and the cite-both rule) rides with the grounding.
+  assert.match(userMessage.content, /Flag history for BB84 \(times are WIB/);
+  assert.match(userMessage.content, /Balanced flagged: Safety 80, Opportunity 70\.8\./);
+  assert.match(userMessage.content, /Current snapshot: Safety 80, Opportunity 70\.8\./);
+  assert.match(userMessage.content, /When you cite a flag-history figure, always give its time in WIB/);
+  assert.match(userMessage.content, /Opportunity 70\.8 at 01:25 WIB, now 61\.6/);
+});
+
+test('engine: a weak symbol match ("right") never hijacks a trending question — the list wins', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 leads the list, followed by QI.' }], seen);
+  const result = await answerQuestion("What's trending on Solana right now?", fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.engine, 'llm');
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  // The grounding is the trending list, NOT the universe-only
+  // token 'right' (live 2026-12-05: the 'right' token hijacked
+  // this question and the list never rendered).
+  assert.doesNotMatch(userMessage.content, /Grounded token data for right/);
+  assert.match(userMessage.content, /Grounded radar data/);
+  assert.match(userMessage.content, /get_trending result:/);
+  assert.match(result.answer, /1\. BB84: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)/);
+});
+
+test('engine: a strong token match still wins over a preset mention ("Why was BB84 blocked for the Safe preset?")', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 was blocked for Safe.' }], seen);
+  await answerQuestion('Why was BB84 blocked for the Safe preset?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  // BB84 is a snapshot token (strong): the token grounding with
+  // the flag history rides along, not the Safe preset list.
+  assert.match(userMessage.content, /Grounded token data for BB84/);
+  assert.match(userMessage.content, /Flag history for BB84 \(times are WIB/);
+  assert.doesNotMatch(userMessage.content, /Grounded radar data/);
 });

@@ -57,6 +57,17 @@ export interface FlagRow {
   confidence: number;
   reason: string;
   earlyTrades: EarlyTradeSummary | null;
+  /**
+   * How the token was scored when this row was written (owner
+   * 2026-12-05, light-scoring fix): 'full' = the full signal set,
+   * 'light' = scored from the trending response + RPC with holder /
+   * early-buyer signals missing. Absent on rows written before this
+   * change — those are all full-path rows, so readers treat an
+   * absent field as 'full'. Light rows are still written (the event
+   * happened) but are tagged and excluded from the main metrics
+   * and from the "Caught early" card (see computePresetMetrics).
+   */
+  scoring?: 'full' | 'light';
   safetyVersion: string;
   opportunityVersion: string;
   configHash: string;
@@ -108,6 +119,7 @@ export function evaluateFlagsForToken(
     opportunity: opp,
     opportunityConfidence: oppConf,
     confidence: scored.confidencePct,
+    scoring: scored.scoring ?? 'full',
     earlyTrades,
     safetyVersion: SAFETY_VERSION,
     opportunityVersion: OPPORTUNITY_VERSION,
@@ -190,6 +202,13 @@ export function verifyFlagChain(rows: FlagRow[]): boolean {
 /**
  * Append flag/block rows, chaining each row's hash onto the previous
  * row and enforcing the 24h cooldown per (mint, preset, kind).
+ * The cooldown is scoring-aware (owner 2026-12-05): a light row is
+ * provisional, so it never blocks a later full row for the same
+ * (mint, preset, kind) — the full row records the same event with
+ * complete data and enters the main metrics. A full row does block
+ * a later light row (the event is already recorded with better
+ * data). Rows written before the scoring field existed count as
+ * 'full'. The log itself is append-only: old rows are never edited.
  * Returns what was written and what the cooldown skipped.
  */
 export function appendFlagRows(
@@ -202,11 +221,18 @@ export function appendFlagRows(
   const filePath = flagsRowsPath(stateDir, nowIso);
   const cooldownMs = cfg.flags.cooldownHours * 3_600_000;
   const recent = readFlagRows(stateDir, nowMs - cooldownMs, nowMs);
-  const inCooldown = new Set(recent.map((r) => `${r.mint}|${r.preset}|${r.kind}`));
+  const inCooldownAny = new Set(recent.map((r) => `${r.mint}|${r.preset}|${r.kind}`));
+  const inCooldownFull = new Set(
+    recent.filter((r) => (r.scoring ?? 'full') === 'full').map((r) => `${r.mint}|${r.preset}|${r.kind}`),
+  );
   const toWrite = rows.filter((r) => {
     const key = `${r.mint}|${r.preset}|${r.kind}`;
-    if (inCooldown.has(key)) return false;
-    inCooldown.add(key);
+    const isLight = (r.scoring ?? 'full') === 'light';
+    // Light rows are blocked by any recent row; full rows only by a
+    // recent full row.
+    if (isLight ? inCooldownAny.has(key) : inCooldownFull.has(key)) return false;
+    inCooldownAny.add(key);
+    if (!isLight) inCooldownFull.add(key);
     return true;
   });
   if (toWrite.length === 0) return { filePath, written: 0, skipped: rows.length };

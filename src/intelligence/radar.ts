@@ -47,7 +47,7 @@ import {
 } from './fetch';
 import { computeTradeFeatures, TradeFeatures } from './trades';
 import { readSnapshotHistory, SnapshotRow } from './snapshots';
-import { evaluateFlagsForToken, FlagRow } from './flags';
+import { evaluateFlagsForToken, EarlyTradeSummary, FlagRow } from './flags';
 import {
   CyclePayload,
   HISTORY_CHAIN_ID,
@@ -1254,19 +1254,28 @@ export async function runRadar(
   // response + RPC — 0 extra CoinGecko calls. Sequential, one token
   // at a time: the RPC pacer spaces the reads, and a burst across
   // tokens is exactly what rate-limited the cycle on 2026-12-05.
+  // Promotion (owner 2026-12-05): the light scorer also gets the
+  // CoinGecko client, so it fetches top_holders + holders_chart +
+  // pool trades (+ the early range for a young token) and can score
+  // the token 'full' — unless the quota guard said 'cache-only',
+  // in which case the promotion is skipped and the token stays
+  // light (the guard's call budget wins over the promotion).
+  const lightEarlyByMint = new Map<string, EarlyTradeSummary | null>();
   {
     const scoredMints = new Set(scored.map((t) => t.mint));
     const screenedMints = new Set(screenedOut.map((s) => s.mint));
     for (const c of discovery.trendingTokens) {
       if ((c.trendingRank ?? 99) > TRENDING_LIGHT_MAX_RANK) continue;
       if (scoredMints.has(c.mint)) continue;
-      const { scored: s, observation, screened } = await scoreTrendingLight({
+      const { scored: s, observation, screened, earlyTrades } = await scoreTrendingLight({
         candidate: c,
         history: historyByMint.get(c.mint) ?? [],
         rpc: opts.rpc,
         nowMs,
         radarConfig,
+        client: discovery.quotaCheck?.decision === 'cache-only' ? undefined : client,
       });
+      if (earlyTrades !== null) lightEarlyByMint.set(c.mint, earlyTrades);
       if (s) {
         scored.push(s);
         scoredMints.add(s.mint);
@@ -1368,7 +1377,7 @@ export async function runRadar(
           buySellRatio: ds.earlyTrades.buySellRatio,
           top3BuyerConcentrationPct: ds.earlyTrades.top3BuyerConcentrationPct,
         }
-      : null;
+      : lightEarlyByMint.get(t.mint) ?? null;
     flagRows.push(...evaluateFlagsForToken(t, radarConfig, configHash, nowIso, early));
   }
   return {

@@ -414,13 +414,27 @@ function precisionOf(outcomes: OutcomeResult[]): number | null {
   return Math.round((runs / resolved.length) * 1000) / 10;
 }
 
+/**
+ * Preset metrics over one scoring class (owner 2026-12-05,
+ * light-scoring fix). The MAIN metrics are the 'full' rows only:
+ * a light flag (holder / early-buyer signals missing) never enters
+ * the main precision, recall, or the P6 "Caught early" card — it
+ * would inflate the Safe preset's precision with Safety 100s that
+ * were earned from missing data. Pass { scoring: 'light' } for the
+ * separate light metrics, reported alongside the main ones (the
+ * Dec 6 24h report splits per preset × full/light × confidence).
+ * Rows written before the scoring field existed count as 'full'.
+ */
 export function computePresetMetrics(
   preset: string,
   flags: FlagRow[],
   outcomesByFlagId: Map<string, OutcomeResult>,
+  opts: { scoring?: 'full' | 'light' } = {},
 ): PresetMetrics {
-  const presetFlags = flags.filter((f) => f.preset === preset && f.kind === 'flag');
-  const presetBlocks = flags.filter((f) => f.preset === preset && f.kind === 'block');
+  const scoring = opts.scoring ?? 'full';
+  const inScope = (f: FlagRow): boolean => (f.scoring ?? 'full') === scoring;
+  const presetFlags = flags.filter((f) => f.preset === preset && f.kind === 'flag' && inScope(f));
+  const presetBlocks = flags.filter((f) => f.preset === preset && f.kind === 'block' && inScope(f));
   const outcomes = presetFlags.map((f) => outcomesByFlagId.get(f.flagId)).filter((o): o is OutcomeResult => o !== undefined);
   const resolved = outcomes.filter((o) => o.status !== 'PENDING');
   const leads = outcomes.filter((o) => o.status === 'RUN' && o.leadTimeMin !== null).map((o) => o.leadTimeMin as number);

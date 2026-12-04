@@ -19,7 +19,7 @@
  * gets text in and returns text out (see `src/chat/provider.ts`).
  */
 import { buildChatContext, renderChatContext, type ChatContext } from './context';
-import { findTokenInQuestion } from './radar-tools';
+import { findTokenInQuestion, LOW_CONFIDENCE_LABEL } from './radar-tools';
 import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
 import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from './provider';
 import { ruleBasedReply } from './rules';
@@ -43,6 +43,11 @@ export const SYSTEM_PROMPT =
   'The verdict lines are computed by the engine — do not compare Safety or Opportunity numbers against thresholds yourself.\n' +
   'Explain the 2-3 biggest reasons in simple language (for example: top-10 holder share, mint authority, ' +
   'early-buyer concentration). Never recommend buying or selling a specific token.\n' +
+  'When a rendered list is provided in the context, do not repeat the list or any of its numbers — the list is ' +
+  'already in the answer. Write only a short summary (2-3 sentences) with no scores, confidences, ranks, or ' +
+  'counts; refer to tokens by name and point to the list for the figures.\n' +
+  'When you cite a figure from flag history, always give its time in WIB. When the current snapshot has a ' +
+  'different value, give both: "Opportunity 70.8 at 01:25 WIB, now 61.6".\n' +
   'End your answer with this line: "Simulation only · not financial advice · Data by CoinGecko API".\n' +
   'When the question is about a specific token, call the radar tools FIRST (get_token for the token, ' +
   'get_flag_history for its flags and outcomes, get_trending for the trending list, get_radar for one preset) ' +
@@ -61,6 +66,17 @@ export function withFooter(text: string): string {
   const trimmed = text.trimEnd();
   if (trimmed.endsWith(CHAT_FOOTER)) return text;
   return `${trimmed}\n\n${CHAT_FOOTER}`;
+}
+
+/**
+ * Compose the final answer for a list question (owner 2026-12-05):
+ * the engine-rendered list first, verbatim, then the model's summary.
+ * The model's summary must not carry numbers (the system prompt and
+ * the grounding both say so); the authoritative figures are the
+ * engine's list. When there is no rendered list the text stands.
+ */
+export function composeAnswer(renderedList: string | null, text: string): string {
+  return withFooter(renderedList === null ? text : `${renderedList}\n\n${text}`);
 }
 
 const TOOLS_SYSTEM_PROMPT =
@@ -236,6 +252,132 @@ export interface AnswerOptions {
 }
 
 /**
+ * Format an ISO timestamp as WIB ("2026-12-05 01:25 WIB"). Flag rows
+ * store UTC; the chat must quote flag-history figures in the user's
+ * timezone (WIB = UTC+7), never as a bare UTC string.
+ */
+export function formatWib(isoTs: string): string {
+  const ms = Date.parse(isoTs);
+  if (Number.isNaN(ms)) return isoTs;
+  const d = new Date(ms + 7 * 3_600_000);
+  const p = (n: number): string => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())} WIB`;
+}
+
+/** One token's scores as a single engine-rendered line (never model-written). */
+function formatTokenScores(t: {
+  symbol: string | null;
+  safety: number | null;
+  safetyConfidence: number | null;
+  opportunity: number | null;
+  opportunityConfidence: number | null;
+  lowConfidence: boolean;
+  scoring?: 'full' | 'light';
+}): string {
+  const name = t.symbol ?? 'unknown';
+  const light = (t.scoring ?? 'full') === 'light' ? ' (light)' : '';
+  const saf = t.safety === null ? 'Safety unavailable' : `Safety ${t.safety} (confidence ${t.safetyConfidence ?? '?'})`;
+  const opp =
+    t.opportunity === null
+      ? 'Opportunity unavailable'
+      : `Opportunity ${t.opportunity} (confidence ${t.opportunityConfidence ?? '?'})`;
+  const label = t.lowConfidence ? ` — ${LOW_CONFIDENCE_LABEL}` : '';
+  return `${name}${light}: ${saf}, ${opp}${label}`;
+}
+
+/**
+ * Render a get_trending result as finished text (owner 2026-12-05):
+ * the engine writes the number list, the model only adds a summary.
+ * This is the fix for the 2026-12-05 mis-copy (the model wrote Jesus
+ * confidence 66.7 twice; the correct value is 50) — the numbers in
+ * the answer are now byte-identical to the tool result.
+ */
+export function renderTrendingList(result: unknown): string | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const r = result as { asOf?: unknown; tokens?: unknown };
+  if (!Array.isArray(r.tokens)) return null;
+  const lines: string[] = [
+    `The top ${r.tokens.length} trending tokens on Solana as of ${typeof r.asOf === 'string' ? r.asOf : 'the latest snapshot'} are:`,
+    '',
+  ];
+  r.tokens.forEach((t, i) => {
+    if (typeof t !== 'object' || t === null) return;
+    lines.push(`${i + 1}. ${formatTokenScores(t as never)}`);
+  });
+  return lines.join('\n');
+}
+
+/**
+ * Render a get_radar result as finished text (owner 2026-12-05):
+ * the passing list plus the blocked list with each block reason.
+ * Same rule as the trending list — the engine writes the numbers.
+ */
+export function renderRadarList(result: unknown): string | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const r = result as { preset?: unknown; thresholds?: unknown; passing?: unknown; blocked?: unknown };
+  if (typeof r.preset !== 'string' || !Array.isArray(r.passing) || !Array.isArray(r.blocked)) return null;
+  const th = r.thresholds as { safetyMin?: unknown; opportunityMin?: unknown } | undefined;
+  const name = r.preset[0].toUpperCase() + r.preset.slice(1);
+  const lines: string[] = [
+    `Tokens passing the ${name} preset (Safety ≥ ${th?.safetyMin ?? '?'} , Opportunity ≥ ${th?.opportunityMin ?? '?'}):`,
+    '',
+  ];
+  if (r.passing.length === 0) lines.push('(none)');
+  for (const t of r.passing) {
+    if (typeof t !== 'object' || t === null) continue;
+    lines.push(`- ${formatTokenScores(t as never)}`);
+  }
+  if (r.blocked.length > 0) {
+    lines.push('', 'Blocked (met the Opportunity minimum but failed Safety or carry a danger signal):', '');
+    for (const t of r.blocked) {
+      if (typeof t !== 'object' || t === null) continue;
+      const reason = (t as { reason?: unknown }).reason;
+      lines.push(`- ${formatTokenScores(t as never)} — ${typeof reason === 'string' ? reason : 'blocked'}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Render a get_flag_history result with WIB times plus the current
+ * snapshot values for contrast (owner 2026-12-05): a flag-history
+ * figure without its time reads as a current figure (the 2026-12-05
+ * BB84 answer quoted Opportunity 70.8 from the 01:25 WIB flag while
+ * the snapshot was already 61.6). The model must cite both when
+ * they differ: "70.8 at 01:25 WIB, now 61.6".
+ */
+export function renderFlagHistory(result: unknown, tokenResult: unknown): string | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const r = result as { symbol?: unknown; flags?: unknown };
+  if (!Array.isArray(r.flags) || r.flags.length === 0) return null;
+  const lines: string[] = [
+    `Flag history for ${typeof r.symbol === 'string' ? r.symbol : 'this token'} (times are WIB; figures are from the flag's own time, not now):`,
+    '',
+  ];
+  for (const f of r.flags.slice(0, 5)) {
+    if (typeof f !== 'object' || f === null) continue;
+    const e = f as { ts?: unknown; kind?: unknown; preset?: unknown; safety?: unknown; opportunity?: unknown; reason?: unknown };
+    const when = typeof e.ts === 'string' ? formatWib(e.ts) : 'unknown time';
+    const preset = typeof e.preset === 'string' ? e.preset[0].toUpperCase() + e.preset.slice(1) : 'preset';
+    const kind = e.kind === 'block' ? 'BLOCKED' : 'flagged';
+    const saf = e.safety === null || e.safety === undefined ? 'Safety ?' : `Safety ${e.safety}`;
+    const opp = e.opportunity === null || e.opportunity === undefined ? 'Opportunity ?' : `Opportunity ${e.opportunity}`;
+    lines.push(`- ${when} — ${preset} ${kind}: ${saf}, ${opp}.`);
+  }
+  if (typeof tokenResult === 'object' && tokenResult !== null) {
+    const t = tokenResult as { safety?: unknown; opportunity?: unknown };
+    const saf = (t.safety as { score?: unknown } | null)?.score ?? null;
+    const opp = (t.opportunity as { score?: unknown } | null)?.score ?? null;
+    lines.push('', `Current snapshot: Safety ${saf === null ? '?' : saf}, Opportunity ${opp === null ? '?' : opp}.`);
+  }
+  lines.push(
+    '',
+    'When you cite a flag-history figure, always give its time in WIB. When the current snapshot differs, give both: "Opportunity 70.8 at 01:25 WIB, now 61.6".',
+  );
+  return lines.join('\n');
+}
+
+/**
  * Render the engine-computed verdict from a get_token result:
  * the confidence label plus one pass/fail line per preset, in the
  * form the model must state ("Safe: fail, Safety 80 < 85"). Null
@@ -282,18 +424,57 @@ function renderVerdict(result: unknown): string | null {
  * but asks what is trending calls get_trending; one that asks
  * which tokens pass a preset calls get_radar for each preset it
  * names (all three when it names none).
+ *
+ * Engine-rendered lists (owner 2026-12-05): for the trending /
+ * preset intents the pre-fetch ALSO renders the number list as
+ * finished text (`renderedList`). The engine puts that list in the
+ * answer verbatim and the model only adds a short summary with no
+ * numbers — the fix for the 2026-12-05 mis-copy (Jesus confidence
+ * 66.7 written twice; the correct value is 50). The grounding
+ * tells the model the list is already rendered and must not be
+ * repeated. For a token question the flag history is rendered
+ * with WIB times plus the current snapshot values, so a
+ * flag-history figure is never quoted as if it were current.
  */
-async function prefetchGrounding(question: string, tools: ChatTools, stateDir: string): Promise<string | null> {
+export interface PrefetchedGrounding {
+  /** Grounding text handed to the model (verdict, tool results, instructions). */
+  text: string;
+  /** Engine-rendered number list, or null when the question asks for no list. */
+  renderedList: string | null;
+}
+
+async function prefetchGrounding(question: string, tools: ChatTools, stateDir: string): Promise<PrefetchedGrounding | null> {
   const names = new Set(tools.definitions.map((d) => d.name));
   const found = findTokenInQuestion(stateDir, question);
-  if (found !== null) {
+  // A list question is about the list, not about a token whose
+  // symbol happens to appear in its phrasing: "What's trending on
+  // Solana right now?" contains the word 'right', and a weak
+  // (universe-only) match on it used to hijack the question — the
+  // trending list never rendered (live 2026-12-05). A strong match
+  // (a token the Guardian scored or flagged, e.g. BB84 in "Why was
+  // BB84 blocked for the Safe preset?") still wins: the flag
+  // history is the answer there. A weak match with no list intent
+  // ("What about <universe-only token>?") still takes the token
+  // path; the tool loop is the backstop when the prefetch misses.
+  const hasListIntent =
+    /\btrending\b/i.test(question) ||
+    /\bpreset\b/i.test(question) ||
+    (['safe', 'balanced', 'degen'] as const).some((p) => new RegExp(`\\b${p}\\b`, 'i').test(question));
+  if (found !== null && (found.strong || !hasListIntent)) {
     const parts: string[] = [];
     let verdict: string | null = null;
+    let tokenResult: unknown = null;
+    let flagResult: unknown = null;
     for (const name of ['get_token', 'get_flag_history']) {
       if (!names.has(name)) continue;
       try {
         const result = await tools.call(name, { query: found.mint });
-        if (name === 'get_token') verdict = renderVerdict(result);
+        if (name === 'get_token') {
+          verdict = renderVerdict(result);
+          tokenResult = result;
+        } else {
+          flagResult = result;
+        }
         parts.push(`${name} result: ${JSON.stringify(result)}`);
       } catch {
         // Skip — the tool loop can still call it.
@@ -301,18 +482,25 @@ async function prefetchGrounding(question: string, tools: ChatTools, stateDir: s
     }
     if (parts.length === 0) return null;
     const verdictBlock = verdict === null ? '' : `${verdict}\n`;
-    return (
-      `[Grounded token data for ${found.symbol ?? found.mint} — read from the radar's own files before answering. ` +
-      `Use these numbers; the static context's v0 composite is NOT the Safety score and its v0 components are NOT Safety reasons. ` +
-      `State the Verdict lines below as given. Never write "is safe" or "is not safe".]\n` +
-      verdictBlock +
-      parts.join('\n')
-    );
+    const flagHistoryBlock = renderFlagHistory(flagResult, tokenResult);
+    return {
+      text:
+        `[Grounded token data for ${found.symbol ?? found.mint} — read from the radar's own files before answering. ` +
+        `Use these numbers; the static context's v0 composite is NOT the Safety score and its v0 components are NOT Safety reasons. ` +
+        `State the Verdict lines below as given. Never write "is safe" or "is not safe".]\n` +
+        verdictBlock +
+        (flagHistoryBlock === null ? '' : `${flagHistoryBlock}\n`) +
+        parts.join('\n'),
+      renderedList: null,
+    };
   }
   const parts: string[] = [];
+  const lists: string[] = [];
   if (names.has('get_trending') && /\btrending\b/i.test(question)) {
     try {
       const result = await tools.call('get_trending', {});
+      const rendered = renderTrendingList(result);
+      if (rendered !== null) lists.push(rendered);
       parts.push(`get_trending result: ${JSON.stringify(result)}`);
     } catch {
       // Skip — the tool loop can still call it.
@@ -325,18 +513,31 @@ async function prefetchGrounding(question: string, tools: ChatTools, stateDir: s
     if (!names.has('get_radar')) break;
     try {
       const result = await tools.call('get_radar', { preset });
+      const rendered = renderRadarList(result);
+      if (rendered !== null) lists.push(rendered);
       parts.push(`get_radar result: ${JSON.stringify(result)}`);
     } catch {
       // Skip — the tool loop can still call it.
     }
   }
   if (parts.length === 0) return null;
-  return (
-    '[Grounded radar data — read from the radar\'s own files before answering. ' +
-    'Use these numbers; the static context\'s v0 composite is NOT the Safety score. ' +
-    'State the preset verdicts as the tool results give them; never write "is safe" or "is not safe".]\n' +
-    parts.join('\n')
-  );
+  const renderedList = lists.length > 0 ? lists.join('\n\n') : null;
+  const listInstruction =
+    renderedList === null
+      ? ''
+      : '\n[The list below is rendered by the engine and is already in the answer — do not repeat it or any of its numbers. ' +
+        'Write only a 2–3 sentence summary with no scores, confidences, ranks, or counts.]\n' +
+        renderedList;
+  return {
+    text:
+      '[Grounded radar data — read from the radar\'s own files before answering. ' +
+      'Use these numbers; the static context\'s v0 composite is NOT the Safety score. ' +
+      'State the preset verdicts as the tool results give them; never write "is safe" or "is not safe".]\n' +
+      listInstruction +
+      '\n' +
+      parts.join('\n'),
+    renderedList,
+  };
 }
 
 export async function answerQuestion(question: string, stateDir: string, opts: AnswerOptions = {}): Promise<ChatAnswer> {
@@ -392,7 +593,9 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     // trending list / preset lists for an intent question — is
     // fetched before the provider call, so the answer is grounded
     // even when the model never calls a tool itself.
-    const grounding = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir) : null;
+    const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir) : null;
+    const grounding = prefetched?.text ?? null;
+    const renderedList = prefetched?.renderedList ?? null;
     const userContent =
       grounding === null
         ? `${renderChatContext(ctx)}\n\nQuestion: ${question}`
@@ -405,7 +608,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     // context. Null means the provider rejected the tools
     // payload (HTTP 400) — fall through to the text-only path.
     if (opts.tools !== undefined && provider.completeWithTools !== undefined) {
-      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent);
+      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent, renderedList);
       if (loopAnswer !== null) return loopAnswer;
     }
     const messages: ChatMessage[] = [
@@ -477,7 +680,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
       };
     }
     return {
-      answer: withFooter(outcome.text),
+      answer: composeAnswer(renderedList, outcome.text),
       engine: 'llm',
       model: provider.model,
       runId: runIdOut,
@@ -509,6 +712,7 @@ async function runToolLoop(
   runIdOut: string | null,
   statusOut: string | null,
   userContent: string,
+  renderedList: string | null = null,
 ): Promise<ChatAnswer | null> {
   const messages: ChatMessage[] = [
     { content: SYSTEM_PROMPT + TOOLS_SYSTEM_PROMPT, role: 'system' },
@@ -569,7 +773,7 @@ async function runToolLoop(
         };
       }
       return {
-        answer: withFooter(text),
+        answer: composeAnswer(renderedList, text),
         engine: 'llm',
         model: provider.model,
         runId: runIdOut,

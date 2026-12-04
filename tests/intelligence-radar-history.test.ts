@@ -273,13 +273,15 @@ test('Gate 2 (1): one stub cycle stores observation, score, cycle (complete) + v
     assert.equal(fs.existsSync(snapshotPath), true);
     const snap = JSON.parse(fs.readFileSync(snapshotPath, 'utf-8')) as RadarSnapshot;
     assert.deepEqual(validateSnapshot(snap), { ok: true, errors: [] });
-    // GOOD full-scored + BAD light-scored (trending rank 2; the full
-    // path screened it out on reserve $5,000, the trending-coverage
-    // rule scores it light instead — so screenedOut is empty).
+    // GOOD full-scored + BAD promoted to full (trending rank 2; the
+    // full path screened it out on reserve $5,000, the
+    // trending-coverage rule scores it, and the promotion fetches
+    // top_holders + holders_chart + pool trades — so screenedOut is
+    // empty and BAD carries scoring 'full').
     assert.equal(snap.tokens.length, 2);
     assert.equal(snap.tokens[0].mint, MINT_GOOD);
     assert.equal(snap.tokens[1].mint, MINT_BAD);
-    assert.equal(snap.tokens[1].scoring, 'light');
+    assert.equal(snap.tokens[1].scoring, 'full');
     assert.equal(snap.screenedOut.length, 0);
     // History: one VALID cycle, complete, 2 scored + 0 orphans = 4 rows.
     const check = historyCheck(historyDir);
@@ -595,7 +597,7 @@ test('Gate 2 (10): stored snapshot matches the radar output (formula/threshold/a
     assert.deepEqual(validateSnapshot(run.snapshot), { ok: true, errors: [] });
     assert.equal(run.snapshot.tokens.length, 2);
     assert.equal(run.snapshot.tokens[1].mint, MINT_BAD);
-    assert.equal(run.snapshot.tokens[1].scoring, 'light');
+    assert.equal(run.snapshot.tokens[1].scoring, 'full');
     assert.equal(run.snapshot.screenedOut.length, 0);
     // buildCyclePayload preserves every scored value exactly.
     const runId = generateRunId(new Date(nowMs).toISOString());
