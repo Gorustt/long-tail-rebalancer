@@ -22,6 +22,32 @@
 | `confidence` | v0 overall confidence 0–100 |
 | `tradeVolumeUsd` | Latest-trades page volume in USD (volume trend input) |
 | `tradeCount` | Latest-trades page trade count (tx trend input) |
+| `trendingRank` | 1-based rank in `trending_pools` (owner 2026-12-05); null when not trending |
+
+**Trending (owner 2026-12-05, mandatory):** the CoinGecko Solana
+`trending_pools` endpoint is fetched **every** discovery cycle
+(1 call, page 1, 20 pools) and every pool enters the universe log
+with its `trendingRank` + time. A trending token is scored for
+Safety + Opportunity like any other token: the top 10 trending go
+to the 30-minute tier, the rest to the 60-minute tier (Dec 6 tiered
+schedule; the fast tier's cap of 6 stays for young runner
+candidates). A trending token with low Safety still shows, labelled
+Danger — a trader should see what is hot *and* dangerous. The
+trending list is also baseline (b) in the outcome evaluator
+(`docs/flags-and-outcomes.md`). In the P6 UI the Radar menu gets a
+"Trending" filter on `trendingRank`.
+
+**Holder concentration (owner 2026-12-05):** the Safety top-1 /
+top-10 exclude pool/program accounts — the burn address, the AMM
+authorities/programs that own pool vaults (Raydium CPMM + AMM v4
+authorities, PumpSwap, DLMM, DAMM v1/v2, pump.fun curve program),
+the Token program, the pool address, the LP mint, and the parsed
+pool vaults (CPMM only — verified offsets). Verified live 2026-12-05
+on BB84: the #2 top holder (11.42%) was the Raydium CPMM authority,
+so the old top-10 of 72.9% counted the pool itself; the real top-10
+is 61.5%. A holder that cannot be classified (e.g. the pool layout
+is unknown) makes the top-holder signals unavailable — confidence
+down, never danger.
 
 **Storage:** `state/snapshots/YYYY-MM-DD.jsonl` (one file per UTC day).
 `state/` is gitignored — the data is never committed. Only this schema

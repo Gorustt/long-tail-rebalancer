@@ -116,7 +116,7 @@
     }
   },
   "outcomes": {
-    "comment": "LOCKED 2026-12-05 (docs/flags-and-outcomes.md). Do not change after seeing data. OHLCV: 15-min candles, limit 100 (25h in one call); minute candles cannot cover 24h (limit cap < 1500, probed live 2026-12-05).",
+    "comment": "LOCKED 2026-12-05 (docs/flags-and-outcomes.md). Do not change after seeing data. OHLCV: 15-min candles, limit 100 (25h in one call); minute candles cannot cover 24h (limit cap < 1500, probed live 2026-12-05). Checkpoints (owner 2026-12-05): each flag is checked at +1/+3/+6/+12/+24h, NOT every 15 min — one OHLCV call already covers 25h. A confirmed RUG stops further checks; a RUN keeps being checked until +24h so the peak is final.",
     "runMultiple": 2,
     "runWindowHours": 24,
     "leadMultiple": 1.5,
@@ -128,7 +128,7 @@
     "minLiquidityUsd": 10000,
     "ohlcvAggregateMinutes": 15,
     "ohlcvLimit": 100,
-    "checkIntervalMinutes": 15
+    "checkpointsHours": [1, 3, 6, 12, 24]
   },
   "flags": {
     "comment": "One flag per token per preset per 24h.",

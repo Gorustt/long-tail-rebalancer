@@ -31,6 +31,8 @@ export interface UniverseRow {
   /** Pool age in hours at the poll time (null when createdAt is missing). */
   ageHours: number | null;
   source: 'trending_pools' | 'new_pools';
+  /** 1-based rank in the trending_pools response (owner 2026-12-05). Absent/null for new_pools-only pools. */
+  trendingRank?: number | null;
 }
 
 export function universeRowsForRun(
@@ -61,6 +63,7 @@ export function universeRowsForRun(
       poolCreatedAt: pool.createdAt,
       ageHours: ageHours === null ? null : Math.round(ageHours * 100) / 100,
       source: c.discoverySource,
+      trendingRank: c.trendingRank ?? null,
     });
   }
   return rows;

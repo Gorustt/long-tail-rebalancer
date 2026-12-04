@@ -84,6 +84,14 @@ export interface TrendingCandidate {
   /** True when the mint also appears in the other discovery source. Set at merge. */
   alsoInOtherSource: boolean;
   /**
+   * 1-based position in the trending_pools response (owner 2026-12-05:
+   * trending is "today's news" — the rank is recorded in the universe
+   * log and on the snapshot row, and the top 10 go to the 30-min tier
+   * in the Dec 6 tiered schedule). null for new_pools-sourced tokens
+   * and when unknown. Set by the fetcher, carried through the merge.
+   */
+  trendingRank?: number | null;
+  /**
    * Phase 1: the discovery receipt time of this poll (per-poll value).
    * Cross-poll retention is Phase 2 (checkpoint) — until then this is
    * NOT a retained first-seen across polls, only this poll's receipt.
@@ -239,8 +247,8 @@ export async function fetchTrendingPools(
     if (rec && typeof rec.id === 'string') byId.set(rec.id, rec);
   }
   const out: TrendingCandidate[] = [];
-  for (const item of items) {
-    const rec = asRecord(item);
+  for (let i = 0; i < items.length; i++) {
+    const rec = asRecord(items[i]);
     if (!rec) continue;
     const pool = parsePoolAttributes(rec.attributes);
     const rel = asRecord(rec.relationships) ?? {};
@@ -265,6 +273,7 @@ export async function fetchTrendingPools(
       discoveryFetchedAt: null, // set at merge (discoverCandidates)
       discoveryPoolAddress: pool.address,
       alsoInOtherSource: false, // set at merge
+      trendingRank: i + 1, // 1-based position in the trending response
       firstSeenAt: null, // set at merge
     });
   }
@@ -328,11 +337,14 @@ export async function fetchNewPools(
       discoveryFetchedAt: null, // set at merge (discoverCandidates)
       discoveryPoolAddress: pool.address,
       alsoInOtherSource: false, // set at merge
+      trendingRank: null, // new pools are not trending-ranked
       firstSeenAt: null, // set at merge
     });
   }
   return { data: out, fetchedAt, source };
 }
+
+/** P2-4: resolve a token's pools, newest first. */
 
 export async function fetchToken(
   client: CoinGeckoClient,

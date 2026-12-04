@@ -175,6 +175,8 @@ test('C2: config file loads and matches the defaults', () => {
   assert.equal(cfg.freshness.ttlMinutes, 15);
   assert.equal(cfg.opportunity.youngMaxAgeHours, 168);
   assert.equal(cfg.safety.dangerThreshold, 50);
+  // Outcome checkpoints (owner 2026-12-05): +1/+3/+6/+12/+24h, not every 15 min.
+  assert.deepEqual(cfg.outcomes.checkpointsHours, [1, 3, 6, 12, 24]);
   // Empty config parses to the defaults.
   const empty = parseRadarConfig({});
   assert.deepEqual(empty.safety, DEFAULT_RADAR_CONFIG.safety);

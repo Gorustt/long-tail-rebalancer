@@ -87,18 +87,34 @@ how many did Guardian flag first?
 Source: CoinGecko pool OHLCV for the flag's pool, **15-minute
 candles** (100 candles = 25h in one call). Minute candles cannot
 cover 24h in one call — the API's limit is below 1500 (probed live
-2026-12-05, limit=1500 answers 400) — and 15-minute candles match
-the 15-minute check cadence. RUN/LEAD use the candle **high** (the
-price reached it); RUG uses the candle **close** (the price fell and
-stayed down). When a pump-then-rug happens, the first event wins: a
-2x before the rug is a RUN (the trader could exit at take-profit).
-For a bonding-curve token the checker follows the migrated pool
-after graduation.
+2026-12-05, limit=1500 answers 400). RUN/LEAD use the candle
+**high** (the price reached it); RUG uses the candle **close** (the
+price fell and stayed down). When a pump-then-rug happens, the first
+event wins: a 2x before the rug is a RUN (the trader could exit at
+take-profit). For a bonding-curve token the checker follows the
+migrated pool after graduation.
 
-Outcome rows live in `state/outcomes/YYYY-MM-DD.jsonl`, checked every
-15 minutes for open flags only (2–3 CoinGecko calls per open flag:
-token for the migration follow + OHLCV + pools for the fresh
-reserve; zero calls when nothing is open).
+## Check schedule (owner 2026-12-05)
+
+Each flag/block is checked at **+1h, +3h, +6h, +12h, +24h** — NOT
+every 15 minutes. One 15-minute OHLCV call already covers 25h, so
+each checkpoint costs 2–3 calls (token for the migration follow +
+OHLCV + pools for the fresh reserve). The lead time is computed
+from the candles, not from the check time, so the definitions above
+are unchanged. A check that lands late (e.g. the checker was down)
+runs at the latest due checkpoint — each check re-reads the full
+candle history, so nothing is lost. A **confirmed RUG stops
+further checks**; a **RUN keeps being checked until +24h** so the
+peak is final. At the +24h checkpoint a PENDING is finalised to
+EXPIRED (the window is done). Outcome rows live in
+`state/outcomes/YYYY-MM-DD.jsonl` and carry a `checkpoint` field
+(`1h` / `3h` / `6h` / `12h` / `24h`).
+
+**Quota guard (owner 2026-12-05):** above **70%** of the monthly
+quota the outcome-check cycle and the 60-minute slow-tier scoring
+are skipped for that cycle — discovery and the flag log keep
+running (they are the backtest dataset). The hard guard (80%)
+still applies on top: at ≥ 80% new_pools is skipped too.
 
 ## No lookahead
 
@@ -138,12 +154,14 @@ preset's size (Balanced 0.5 SOL) and stores the out amount and price
 impact — no transaction. Exit follows the preset's locked rules
 (take-profit / stop-loss / fade exit / 24h timeout). The exit price
 is a real Jupiter quote when live, otherwise the OHLCV price minus
-the entry quote's price impact. Fees (swap + estimated priority
-fee) are counted. P&L, trades, wins and rugs avoided are computed
-from the flag + outcome logs. The "Replay 24h" button replays from
-the flag log + real outcomes (one small JSON file, no API calls) —
-never hardcoded numbers. The UI always carries the label
-"Simulation · no real funds".
+the entry quote's price impact. The exit (take-profit / stop-loss /
+fade exit / 24h timeout) is computed from the same 15-minute
+candles, minus the entry quote's price impact and the fees. Fees
+(swap + estimated priority fee) are counted. P&L, trades, wins and
+rugs avoided are computed from the flag + outcome logs. The "Replay
+24h" button replays from the flag log + real outcomes (one small
+JSON file, no API calls) — never hardcoded numbers. The UI always
+carries the label "Simulation · no real funds".
 
 ## Why young tokens are watched closely
 
@@ -164,6 +182,16 @@ the future makes the API answer 400 (seen live 2026-12-05).
   the P2-2 budget as the 6th per-token call; OHLCV replaced
   top_traders there).
 - First-5-minutes range: +1 call per first-seen young token only.
-- Outcome check: 2–3 calls per open flag per 15-min check; 0 when
-  nothing is open.
+- Outcome check (checkpoints +1/+3/+6/+12/+24h, owner 2026-12-05):
+  2–3 calls per due flag per checkpoint — about 12.5 calls per flag
+  over its 24h life. At the observed flag rate (~1.7 rows/cycle
+  after the first backlog cycle, ~160 flag/block rows/day) that is
+  ~2,000/day (less with early RUG stops — a confirmed RUG ends
+  after its first checkpoint). The old every-15-min cadence would
+  have cost ~96 checks × ~160 open flags × 2.5 calls ≈ 38,000/day
+  at the same flag volume — the checkpoint schedule is what makes
+  the outcome log affordable at all. 0 when nothing is due.
 - Universe log: 0 calls (reuses the discovery responses).
+- Trending: 1 call per discovery cycle (`trending_pools`, page 1,
+  20 pools) — already in the discovery budget; the rank is recorded
+  on every universe + snapshot row at no extra cost.

@@ -126,8 +126,15 @@ export interface OutcomesConfig {
   ohlcvAggregateMinutes: number;
   /** OHLCV candles fetched per check (100 × 15 min = 25h coverage). */
   ohlcvLimit: number;
-  /** Outcome checks run every N minutes. */
-  checkIntervalMinutes: number;
+  /**
+   * Outcome checks per flag, in hours after the flag (owner 2026-12-05):
+   * +1/+3/+6/+12/+24h — NOT every 15 min. One 15-min OHLCV call already
+   * covers 25h, so each checkpoint costs 2-3 calls. A confirmed RUG
+   * stops further checks; a RUN keeps being checked until +24h so the
+   * peak is final. Definitions (RUN/LEAD/RUG) are unchanged — the
+   * lead time is computed from the candles, not from the check time.
+   */
+  checkpointsHours: number[];
 }
 
 /** Scorer implementation versions, recorded on every flag row so a flag is never re-scored with a newer version. */
@@ -203,7 +210,7 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
     minLiquidityUsd: 10000,
     ohlcvAggregateMinutes: 15,
     ohlcvLimit: 100,
-    checkIntervalMinutes: 15,
+    checkpointsHours: [1, 3, 6, 12, 24],
   },
   flags: { cooldownHours: 24 },
 };
@@ -214,6 +221,13 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 function num(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/** A non-empty array of finite positive hours; the default when the value is missing or invalid. */
+function numArray(v: unknown, fallback: number[]): number[] {
+  if (!Array.isArray(v) || v.length === 0) return fallback;
+  const out = v.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0);
+  return out.length > 0 ? [...out].sort((a, b) => a - b) : fallback;
 }
 
 /** Validate an unknown JSON value as a RadarConfig (defaults fill gaps). */
@@ -323,7 +337,7 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
       minLiquidityUsd: num(outcomes.minLiquidityUsd, def.outcomes.minLiquidityUsd),
       ohlcvAggregateMinutes: num(outcomes.ohlcvAggregateMinutes, def.outcomes.ohlcvAggregateMinutes),
       ohlcvLimit: num(outcomes.ohlcvLimit, def.outcomes.ohlcvLimit),
-      checkIntervalMinutes: num(outcomes.checkIntervalMinutes, def.outcomes.checkIntervalMinutes),
+      checkpointsHours: numArray(outcomes.checkpointsHours, def.outcomes.checkpointsHours),
     },
     flags: {
       cooldownHours: num(flags.cooldownHours, def.flags.cooldownHours),

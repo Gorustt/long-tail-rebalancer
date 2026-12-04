@@ -11,9 +11,15 @@
  *    liquidity falls >= 70%.
  *  - Source: CoinGecko pool OHLCV, 15-min candles (minute candles
  *    cannot cover 24h in one call — probed live 2026-12-05), only for
- *    flagged/blocked tokens, checked every 15 min for 24h. For a
- *    bonding-curve token the checker follows the migrated pool after
- *    graduation.
+ *    flagged/blocked tokens. Each flag is checked at +1/+3/+6/+12/+24h
+ *    (owner 2026-12-05) — NOT every 15 min: one 15-min OHLCV call
+ *    already covers 25h, so each checkpoint costs 2-3 calls. A
+ *    confirmed RUG stops further checks; a RUN keeps being checked
+ *    until +24h so the peak is final. For a bonding-curve token the
+ *    checker follows the migrated pool after graduation.
+ *  - Above 70% of the monthly quota (the slow ceiling), the outcome
+ *    check is skipped for that cycle (the CLI decides, from the
+ *    quota-guard check of the same run).
  *
  * No-lookahead rule (enforced by construction + a unit test): the
  * evaluator only ever sees candles AT/AFTER the flag time for the
@@ -125,15 +131,18 @@ export function evaluateOutcome(
 
 // ---------------------------------------------------------------------------
 // Outcome checker (live, async) — runs after each radar cycle, only for
-// open flags/blocks (no outcome row yet, inside the 24h window, older
-// than one check interval). Costs 2-3 CoinGecko calls per open flag:
-// token (migration follow) + 15-min OHLCV + pools (fresh reserve).
-// Zero calls when no flag is open.
+// flags due at a checkpoint (+1/+3/+6/+12/+24h, owner 2026-12-05).
+// Costs 2-3 CoinGecko calls per due flag: token (migration follow) +
+// 15-min OHLCV + pools (fresh reserve). Zero calls when no flag is due.
+// A confirmed RUG stops further checks; a RUN keeps being checked
+// until +24h so the peak is final.
 // ---------------------------------------------------------------------------
 
 export interface OutcomeRow {
   flagId: string;
   ts: string;
+  /** Which checkpoint this row is (+1/+3/+6/+12/+24h after the flag). */
+  checkpoint: string | null;
   status: OutcomeStatus;
   leadTimeMin: number | null;
   peakMultiple: number | null;
@@ -144,6 +153,28 @@ export interface OutcomeRow {
   pool: string | null;
   liquidityMinUsd: number | null;
   candlesChecked: number;
+}
+
+export function checkpointLabel(hours: number): string {
+  return `${hours}h`;
+}
+
+/** The next checkpoint due for a flag at this age, given its prior checks (null when none is due). */
+export function nextCheckpointDue(
+  ageMs: number,
+  checkpointsHours: number[],
+  checkedLabels: Set<string>,
+): number | null {
+  const sorted = [...checkpointsHours].sort((a, b) => a - b);
+  // The LATEST due checkpoint: each check re-evaluates the full candle
+  // history, so a late check at the latest due checkpoint covers the
+  // earlier ones (a flag the checker missed at +1h is first checked
+  // at +3h, not back-labelled +1h — the evaluation is the same).
+  let due: number | null = null;
+  for (const c of sorted) {
+    if (ageMs >= c * 3_600_000 && !checkedLabels.has(checkpointLabel(c))) due = c;
+  }
+  return due;
 }
 
 export function outcomesRowsPath(stateDir: string, ts: string): string {
@@ -175,9 +206,19 @@ function readOutcomeRows(stateDir: string, fromMs: number, toMs: number): Outcom
 }
 
 /**
- * Check the open flags/blocks and append one outcome row per checked
- * flag. Returns what was checked. Never throws for a single flag's
- * fetch failure (that flag is skipped and retried next cycle).
+ * Check the flags due at a checkpoint and append one outcome row per
+ * checked flag. Returns what was checked. Never throws for a single
+ * flag's fetch failure (that flag is skipped and retried at its next
+ * checkpoint).
+ *
+ * Due rule: a flag is checked at checkpoint C when its age is >= C
+ * and no prior outcome row carries checkpoint C. RUG and EXPIRED are
+ * terminal (no further checks); a RUN keeps being checked until the
+ * +24h checkpoint so the peak is final. A flag older than 25h is
+ * skipped — the 100-candle OHLCV window (25h) no longer covers the
+ * flag time. At the +24h checkpoint a PENDING is finalised to
+ * EXPIRED (the window is done; the evaluator's PENDING at exactly
+ * 24h is a boundary artifact).
  */
 export async function checkOpenOutcomes(
   client: CoinGeckoClient,
@@ -187,30 +228,41 @@ export async function checkOpenOutcomes(
 ): Promise<{ checked: number; outcomes: OutcomeRow[] }> {
   const nowIso = new Date(nowMs).toISOString();
   const windowMs = cfg.outcomes.runWindowHours * 3_600_000;
-  const intervalMs = cfg.outcomes.checkIntervalMinutes * 60_000;
+  const checkpoints = [...cfg.outcomes.checkpointsHours].sort((a, b) => a - b);
+  const firstCheckpointMs = checkpoints.length > 0 ? checkpoints[0] * 3_600_000 : windowMs;
+  // 25h = the OHLCV coverage (100 × 15-min candles); a flag older
+  // than that cannot be judged from one call anymore.
+  const maxAgeMs = 25 * 3_600_000;
   const flags = readFlagRows(stateDir, nowMs - windowMs - 3_600_000, nowMs);
   const existing = readOutcomeRows(stateDir, nowMs - windowMs - 3_600_000, nowMs);
-  const decided = new Map<string, OutcomeRow>();
+  const priorByFlag = new Map<string, OutcomeRow[]>();
   for (const r of existing) {
-    const prev = decided.get(r.flagId);
-    if (!prev || r.ts > prev.ts) decided.set(r.flagId, r);
+    const list = priorByFlag.get(r.flagId) ?? [];
+    list.push(r);
+    priorByFlag.set(r.flagId, list);
   }
-  const open = flags.filter((f) => {
-    const flagTs = Date.parse(f.ts);
-    if (!Number.isFinite(flagTs)) return false;
-    if (nowMs - flagTs < intervalMs) return false; // too young to judge
-    if (nowMs - flagTs > windowMs) return false; // window passed
-    const last = decided.get(f.flagId);
-    if (last && (last.status === 'RUN' || last.status === 'RUG' || last.status === 'EXPIRED')) return false;
-    return true;
-  });
+  const due: { flag: FlagRow; checkpoint: number }[] = [];
+  for (const flag of flags) {
+    const flagTs = Date.parse(flag.ts);
+    if (!Number.isFinite(flagTs)) continue;
+    const ageMs = nowMs - flagTs;
+    if (ageMs < firstCheckpointMs) continue; // too young — first check at +1h
+    if (ageMs > maxAgeMs) continue; // OHLCV window no longer covers the flag
+    const prior = priorByFlag.get(flag.flagId) ?? [];
+    if (prior.some((r) => r.status === 'RUG' || r.status === 'EXPIRED')) continue; // terminal
+    if (prior.some((r) => r.checkpoint === checkpointLabel(checkpoints[checkpoints.length - 1]))) continue; // checked through +24h
+    const checkedLabels = new Set(prior.map((r) => r.checkpoint).filter((c): c is string => c !== null));
+    const checkpoint = nextCheckpointDue(ageMs, checkpoints, checkedLabels);
+    if (checkpoint === null) continue;
+    due.push({ flag, checkpoint });
+  }
   const outcomes: OutcomeRow[] = [];
-  for (const flag of open) {
+  for (const { flag, checkpoint } of due) {
     try {
-      const outcome = await checkOneOutcome(client, stateDir, flag, cfg, nowMs);
+      const outcome = await checkOneOutcome(client, stateDir, flag, cfg, nowMs, checkpoint);
       if (outcome) outcomes.push(outcome);
     } catch {
-      // One flag's failure never fails the cycle — retried next cycle.
+      // One flag's failure never fails the cycle — retried at its next checkpoint.
     }
   }
   if (outcomes.length > 0) {
@@ -227,6 +279,7 @@ async function checkOneOutcome(
   flag: FlagRow,
   cfg: RadarConfig,
   nowMs: number,
+  checkpoint: number,
 ): Promise<OutcomeRow | null> {
   const nowIso = new Date(nowMs).toISOString();
   // Follow the migrated pool: a bonding-curve token that graduated
@@ -266,16 +319,28 @@ async function checkOneOutcome(
   if (liquidityMinUsd !== null) prevMin.push(liquidityMinUsd);
   const minLiquidity = prevMin.length > 0 ? Math.min(...prevMin) : null;
   const result = evaluateOutcome(flag, ohlcv.data.candles, minLiquidity, cfg, nowMs);
+  // Finalisation at the last checkpoint: the +24h check is the end of
+  // the window, so a PENDING there means "never ran" — EXPIRED, not
+  // an open question (otherwise the flag would sit PENDING forever
+  // with no further checkpoint to resolve it).
+  const lastCheckpoint = cfg.outcomes.checkpointsHours[cfg.outcomes.checkpointsHours.length - 1];
+  const status =
+    checkpoint === lastCheckpoint && result.status === 'PENDING' ? 'EXPIRED' : result.status;
+  const reason =
+    status === 'EXPIRED' && result.status === 'PENDING'
+      ? '24h window passed without a 2x'
+      : result.reason;
   return {
     flagId: flag.flagId,
     ts: nowIso,
-    status: result.status,
+    checkpoint: checkpointLabel(checkpoint),
+    status,
     leadTimeMin: result.leadTimeMin,
     peakMultiple: result.peakMultiple,
     late: result.late,
     runAtMin: result.runAtMin,
     rugAtMin: result.rugAtMin,
-    reason: result.reason,
+    reason,
     pool,
     liquidityMinUsd: minLiquidity,
     candlesChecked: ohlcv.data.candles.length,

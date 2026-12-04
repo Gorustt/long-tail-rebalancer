@@ -104,6 +104,8 @@ export interface ScoredToken {
   tradeCount?: number | null;
   phase?: 'bonding-curve' | 'migrated' | 'other';
   graduationPct?: number | null;
+  /** 1-based trending_pools rank (owner 2026-12-05); null when not trending. Recorded on the snapshot row. */
+  trendingRank?: number | null;
   components: ComponentResult[];
   /** Weighted average of COMPUTABLE components (redistributed). Null when none computable. */
   composite: number | null;

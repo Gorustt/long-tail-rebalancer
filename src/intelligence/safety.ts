@@ -9,7 +9,13 @@
  *    internal LP total come from the parsed pool state.
  *  - Solana RPC `getParsedAccountInfo` on the LP mint: LP supply.
  *  - CoinGecko top_holders (already fetched by the radar): top 1 / top 10
- *    holder percentages, excluding the burn address and the pool address.
+ *    holder percentages, excluding pool/program accounts (the burn
+ *    address, the AMM authorities/programs that own pool vaults, the
+ *    pump.fun curve program, the Token program, the pool address, the
+ *    LP mint, and the parsed pool vaults). Verified live 2026-12-05
+ *    on BB84: the #2 top holder (11.42%) was the Raydium CPMM
+ *    authority — the pool vault's owner — so the old top-10 of 72.3%
+ *    counted the pool itself; the real top-10 is 61.5%.
  *
  * Owner rules (2026-12-05):
  *  - Data unavailable != danger. Every signal that cannot be computed is
@@ -17,6 +23,9 @@
  *  - Danger is only for clear scams: active mint/freeze authority, LP
  *    held by the creator and not locked, top holder (outside pool + burn)
  *    very large.
+ *  - A holder that cannot be classified (e.g. the pool layout is
+ *    unknown, so a vault could hide in the top holders) makes the
+ *    top-holder signals unavailable — confidence down, never danger.
  *  - DLMM and DAMM v2 have no LP mint — no LP-holder check is run on
  *    them. DAMM v2's lock signal is permanent_lock_liquidity; DAMM v1's
  *    is total_locked_lp vs lp_mint_supply.
@@ -34,6 +43,16 @@ import {
   PoolKind,
   ParsedPoolState,
   PoolStateError,
+  RAYDIUM_CPMM_PROGRAM,
+  RAYDIUM_AMM_V4_PROGRAM,
+  RAYDIUM_CPMM_AUTHORITY,
+  RAYDIUM_AMM_V4_AUTHORITY,
+  PUMPSWAP_PROGRAM,
+  METEORA_DLMM_PROGRAM,
+  METEORA_DAMM_V2_PROGRAM,
+  METEORA_DAMM_V1_PROGRAM,
+  PUMP_PROGRAM,
+  TOKEN_PROGRAM,
 } from './pool-state';
 import {
   SafetyInput,
@@ -44,6 +63,32 @@ import { TopHoldersData } from './fetch';
 
 /** The well-known burn address — excluded from top-holder percentages. */
 export const BURN_ADDRESS = '11111111111111111111111111111111';
+
+/**
+ * Pool / program accounts that are NEVER real holders (owner 2026-12-05,
+ * verified live 2026-12-05 on BB84: the #2 top holder, 11.42%, was the
+ * Raydium CPMM authority — the pool vault's owner — so the old top-10
+ * of 72.3% counted the pool itself). CoinGecko's top_holders lists a
+ * pool vault by its owner address (the authority/program), not by the
+ * vault token-account address, so the exclusion is on the owner:
+ * the AMM authorities/programs that own pool vaults, the pump.fun
+ * bonding-curve program, and the Token program itself. The per-pool
+ * vault token-account addresses (from the parsed pool state, CPMM
+ * only — verified offsets) are added at the call site.
+ */
+export const POOL_PROGRAM_HOLDER_EXCLUSIONS: ReadonlySet<string> = new Set([
+  BURN_ADDRESS,
+  TOKEN_PROGRAM,
+  RAYDIUM_CPMM_PROGRAM,
+  RAYDIUM_AMM_V4_PROGRAM,
+  RAYDIUM_CPMM_AUTHORITY,
+  RAYDIUM_AMM_V4_AUTHORITY,
+  PUMPSWAP_PROGRAM,
+  METEORA_DLMM_PROGRAM,
+  METEORA_DAMM_V2_PROGRAM,
+  METEORA_DAMM_V1_PROGRAM,
+  PUMP_PROGRAM,
+]);
 
 export interface MintAuthorityInfo {
   mintAuthority: string | null;
@@ -236,15 +281,33 @@ export async function gatherSafety(args: {
     input.totalReserveUsd = args.totalReserveUsd;
   }
   if (args.holders !== null) {
-    const filtered = args.holders.holders.filter(
-      (h) => h.address !== BURN_ADDRESS && h.address !== args.primaryPoolAddress,
-    );
-    if (filtered.length > 0) {
-      input.topHolderPctExclPoolBurn = Math.max(...filtered.map((h) => h.percentage));
-      const top10 = filtered.slice(0, 10).reduce((s, h) => s + h.percentage, 0);
-      input.top10Pct = Math.round(top10 * 10000) / 10000;
+    // Unclassifiable pool: a primary pool exists but its program is
+    // unknown, so a pool vault could sit in the top holders
+    // unrecognised. Owner rule (2026-12-05): unclassifiable =
+    // confidence down, never danger — the signals stay null instead
+    // of counting the pool as a real holder. (No pool address at all
+    // means no pool to confuse with, so the holders are counted.)
+    const poolUnclassifiable = args.primaryPoolAddress !== null && poolKind === 'unknown';
+    if (poolUnclassifiable) {
+      evidence.push('top holders: unavailable (pool layout unknown — cannot tell pool vaults from real holders)');
     } else {
-      evidence.push('top holders: unavailable (no holders after exclusions)');
+      const excluded = new Set<string>(POOL_PROGRAM_HOLDER_EXCLUSIONS);
+      if (args.primaryPoolAddress) excluded.add(args.primaryPoolAddress);
+      if (poolState?.lpMint) excluded.add(poolState.lpMint);
+      for (const v of poolState?.vaults ?? []) excluded.add(v);
+      const before = args.holders.holders.length;
+      const filtered = args.holders.holders.filter((h) => !excluded.has(h.address));
+      const nExcluded = before - filtered.length;
+      if (filtered.length > 0) {
+        input.topHolderPctExclPoolBurn = Math.max(...filtered.map((h) => h.percentage));
+        const top10 = filtered.slice(0, 10).reduce((s, h) => s + h.percentage, 0);
+        input.top10Pct = Math.round(top10 * 10000) / 10000;
+        if (nExcluded > 0) {
+          evidence.push(`top holders: excluded ${nExcluded} pool/program account(s) from the top-10`);
+        }
+      } else {
+        evidence.push('top holders: unavailable (no holders after exclusions)');
+      }
     }
   } else {
     evidence.push('top holders: unavailable (top_holders fetch failed)');

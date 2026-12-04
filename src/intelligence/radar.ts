@@ -22,7 +22,7 @@
  * first 5 minutes (arXiv 2608.20271).
  */
 import { CoinGeckoClient, CoinGeckoError } from './coingecko';
-import { QuotaGuard } from '../analysis/quota';
+import { QuotaGuard, QuotaCheck } from '../analysis/quota';
 import {
   applyDiscoveryToCheckpoint,
   emptyCheckpoint,
@@ -131,6 +131,8 @@ interface PoolWithReceipt {
   fetchedAt: string;
   symbol: string | null;
   name: string | null;
+  /** 1-based trending rank when the pool came from trending_pools; null otherwise. */
+  trendingRank?: number | null;
 }
 
 /**
@@ -210,6 +212,12 @@ export interface DiscoveryResult {
    * No extra calls; these are the responses already fetched.
    */
   discoveredPools: TrendingCandidate[];
+  /**
+   * The quota-guard check for this poll (when a guard was passed).
+   * The CLI reads it for the 70% slow ceiling (owner 2026-12-05):
+   * above it, the outcome-check cycle is skipped.
+   */
+  quotaCheck?: QuotaCheck;
 }
 
 /**
@@ -251,8 +259,10 @@ export async function discoverCandidates(
   // A persistWarning (the /key result could not be stored) is
   // surfaced as a warning; it never changes the decision.
   let skipNewPools = false;
+  let quotaCheck: QuotaCheck | undefined;
   if (opts.quotaGuard) {
     const check = await opts.quotaGuard.check();
+    quotaCheck = check;
     if (check.decision === 'blocked') {
       throw new Error('discovery-quota-blocked: quota state unverifiable');
     }
@@ -330,7 +340,7 @@ export async function discoverCandidates(
   for (const page of newPages) {
     for (const c of page.data) {
       const list = newByMint.get(c.mint) ?? [];
-      list.push({ pool: c.discoveryPool, fetchedAt: page.fetchedAt, symbol: c.symbol, name: c.name });
+      list.push({ pool: c.discoveryPool, fetchedAt: page.fetchedAt, symbol: c.symbol, name: c.name, trendingRank: null });
       newByMint.set(c.mint, list);
     }
   }
@@ -338,7 +348,7 @@ export async function discoverCandidates(
   if (trending !== null) {
     for (const c of trending.data) {
       const list = trendingByMint.get(c.mint) ?? [];
-      list.push({ pool: c.discoveryPool, fetchedAt: trending.fetchedAt, symbol: c.symbol, name: c.name });
+      list.push({ pool: c.discoveryPool, fetchedAt: trending.fetchedAt, symbol: c.symbol, name: c.name, trendingRank: c.trendingRank ?? null });
       trendingByMint.set(c.mint, list);
     }
   }
@@ -356,6 +366,9 @@ export async function discoverCandidates(
       discoveryFetchedAt: retained.fetchedAt,
       discoveryPoolAddress: retained.pool.address,
       alsoInOtherSource: trendingByMint.has(mint),
+      // A cross-source mint keeps its trending rank (the token IS
+      // trending even though the retained pool came from new_pools).
+      trendingRank: trendingByMint.get(mint)?.[0]?.trendingRank ?? null,
       // Placeholder until step 5 overwrites it from the checkpoint
       // (retained firstSeenAt, or the poll receipt for a new mint).
       firstSeenAt: retained.fetchedAt,
@@ -373,6 +386,7 @@ export async function discoverCandidates(
       discoveryFetchedAt: retained.fetchedAt,
       discoveryPoolAddress: retained.pool.address,
       alsoInOtherSource: false,
+      trendingRank: retained.trendingRank ?? null,
       // Placeholder until step 5 overwrites it from the checkpoint
       // (retained firstSeenAt, or the poll receipt for a new mint).
       firstSeenAt: retained.fetchedAt,
@@ -451,6 +465,7 @@ export async function discoverCandidates(
     checkpoint,
     newFirstSeenMints: applied.newFirstSeenMints,
     discoveredPools: [...(trending?.data ?? []), ...newPages.flatMap((p) => p.data)],
+    quotaCheck,
   };
 }
 
@@ -678,6 +693,8 @@ export interface RadarRun {
   universePools: TrendingCandidate[];
   /** P2-4: flag/block rows decided this cycle (chaining + cooldown happen at append time, in the CLI). */
   flagRows: Omit<FlagRow, 'prevHash' | 'hash'>[];
+  /** The quota-guard check for this poll (when a guard was passed) — the CLI reads it for the 70% slow ceiling. */
+  quotaCheck?: QuotaCheck;
 }
 
 function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfig = DEFAULT_RADAR_CONFIG): {
@@ -912,6 +929,9 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
     // Assembly time (after the last fetch returned) — never the cycle
     // start. The per-source fetch times live in the provenance.
     fetchedAt: ds.assembledAt ?? nowIso,
+    // Trending rank (owner 2026-12-05): recorded on the snapshot row
+    // so the P6 Radar filter and the trending baseline can use it.
+    trendingRank: candidate.trendingRank ?? null,
   };
   // P2 two-score layer: only when the data was gathered, so v0-only
   // runs keep the exact old snapshot shape.
@@ -1280,6 +1300,7 @@ export async function runRadar(
     errors: [],
     universePools: discovery.discoveredPools,
     flagRows,
+    quotaCheck: discovery.quotaCheck,
   };
 }
 

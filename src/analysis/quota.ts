@@ -72,6 +72,25 @@ export interface QuotaCheck {
 /** Fixed ceiling: 80% of the monthly quota, reserving 20% (AD-29). */
 export const QUOTA_CEILING_PCT = 80;
 
+/**
+ * Slow ceiling (owner 2026-12-05): above 70% of the monthly quota,
+ * the outcome-check cycle and the 60-min slow-tier scoring are
+ * skipped first (discovery + flag log keep running — they are the
+ * backtest dataset). The hard guard above (80%) still applies on
+ * top: at >= 80% new_pools is skipped too.
+ */
+export const QUOTA_SLOW_CEILING_PCT = 70;
+
+/** True when a quota check reports usage above the 70% slow ceiling. */
+export function isOverSlowCeiling(check: QuotaCheck): boolean {
+  return (
+    check.used !== null &&
+    check.limit !== null &&
+    check.limit > 0 &&
+    check.used > (QUOTA_SLOW_CEILING_PCT / 100) * check.limit
+  );
+}
+
 function isValidUsage(value: unknown): value is QuotaUsage {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;

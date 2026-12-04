@@ -194,3 +194,190 @@ test('baselines: random (seeded) and trending, same universe and window', () => 
   const b2 = computeBaselines(universe, 4, CFG);
   assert.equal(b2.randomPrecision, b.randomPrecision);
 });
+
+// ---------------------------------------------------------------------------
+// Checker (live, stubbed): checkpoints +1/+3/+6/+12/+24h (owner 2026-12-05).
+// ---------------------------------------------------------------------------
+
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { CoinGeckoClient, CoinGeckoTransport } from '../src/intelligence/coingecko';
+import {
+  checkOpenOutcomes,
+  nextCheckpointDue,
+  OutcomeRow,
+} from '../src/intelligence/outcomes';
+
+class StubTransport implements CoinGeckoTransport {
+  constructor(private readonly ohlcvList: unknown[][], private readonly reserveUsd: number) {}
+  async get(p: string): Promise<{ status: number; body: unknown }> {
+    if (p.includes('/ohlcv/')) {
+      return { status: 200, body: { data: { attributes: { ohlcv_list: this.ohlcvList } } } };
+    }
+    if (p.includes('/tokens/') && p.endsWith('/pools')) {
+      return {
+        status: 200,
+        body: {
+          data: [
+            {
+              id: 'solana_Pool1',
+              type: 'pool',
+              attributes: { address: 'Pool1', reserve_in_usd: this.reserveUsd },
+            },
+          ],
+        },
+      };
+    }
+    throw new Error(`stub: no route for ${p}`);
+  }
+}
+
+function writeFlagFile(dir: string, rows: FlagRow[]): void {
+  const day = rows[0].ts.slice(0, 10);
+  const filePath = path.join(dir, 'flags', `${day}.jsonl`);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.appendFileSync(filePath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+}
+
+function writeOutcomeFile(dir: string, rows: OutcomeRow[]): void {
+  const day = rows[0].ts.slice(0, 10);
+  const filePath = path.join(dir, 'outcomes', `${day}.jsonl`);
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.appendFileSync(filePath, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+}
+
+function outcomeRow(over: Partial<OutcomeRow>): OutcomeRow {
+  return {
+    flagId: 'flag-Mint1111-balanced-1000',
+    ts: '2026-12-05T02:00:00.000Z',
+    checkpoint: '1h',
+    status: 'PENDING',
+    leadTimeMin: null,
+    peakMultiple: null,
+    late: false,
+    runAtMin: null,
+    rugAtMin: null,
+    reason: 'still inside the 24h window',
+    pool: 'Pool1',
+    liquidityMinUsd: 50_000,
+    candlesChecked: 4,
+    ...over,
+  };
+}
+
+/** Flat 15-min candles at the flag price (no RUN, no RUG). */
+function flatCandles(minutes: number[]): unknown[][] {
+  return minutes.map((m) => [FLAG_MS / 1000 + m * 60, 0.001, 0.001, 0.001, 0.001, 1000]);
+}
+
+test('checkpoints: nextCheckpointDue picks the latest due checkpoint', () => {
+  const cps = [1, 3, 6, 12, 24];
+  assert.equal(nextCheckpointDue(30 * 60_000, cps, new Set()), null, 'too young for +1h');
+  assert.equal(nextCheckpointDue(65 * 60_000, cps, new Set()), 1);
+  assert.equal(nextCheckpointDue(65 * 60_000, cps, new Set(['1h'])), null, '1h done, 3h not due yet');
+  assert.equal(nextCheckpointDue(200 * 60_000, cps, new Set(['1h'])), 3);
+  assert.equal(nextCheckpointDue(25 * 3_600_000, cps, new Set(['1h', '3h', '6h', '12h'])), 24);
+  // Catch-up: a flag never checked before is first checked at the
+  // latest due checkpoint, not back-labelled +1h (the evaluation
+  // re-reads the full candle history either way).
+  assert.equal(nextCheckpointDue(24 * 3_600_000 + 5 * 60_000, cps, new Set()), 24);
+  assert.equal(nextCheckpointDue(6 * 3_600_000 + 5 * 60_000, cps, new Set(['1h'])), 6, 'the missed +3h is covered by the +6h check');
+});
+
+test('checkpoints: a flag younger than +1h is not checked', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-outcomes-'));
+  try {
+    writeFlagFile(dir, [flag()]);
+    const client = new CoinGeckoClient(new StubTransport(flatCandles([0, 15, 30]), 50_000));
+    const r = await checkOpenOutcomes(client, dir, CFG, FLAG_MS + 30 * 60_000);
+    assert.equal(r.checked, 0);
+    assert.equal(fs.existsSync(path.join(dir, 'outcomes')), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkpoints: a flag at +65 min is checked once, tagged 1h', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-outcomes-'));
+  try {
+    writeFlagFile(dir, [flag()]);
+    const client = new CoinGeckoClient(new StubTransport(flatCandles([0, 15, 30, 45, 60]), 50_000));
+    const r = await checkOpenOutcomes(client, dir, CFG, FLAG_MS + 65 * 60_000);
+    assert.equal(r.checked, 1);
+    assert.equal(r.outcomes[0].checkpoint, '1h');
+    assert.equal(r.outcomes[0].status, 'PENDING');
+    const lines = fs.readFileSync(path.join(dir, 'outcomes', '2026-12-05.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(lines.length, 1);
+    assert.equal(JSON.parse(lines[0]).checkpoint, '1h');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkpoints: a confirmed RUG stops further checks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-outcomes-'));
+  try {
+    writeFlagFile(dir, [flag()]);
+    writeOutcomeFile(dir, [outcomeRow({ checkpoint: '1h', status: 'RUG', rugAtMin: 45, reason: 'rug within 6h at +45 min' })]);
+    const client = new CoinGeckoClient(new StubTransport(flatCandles([0, 15, 30, 45, 60, 120, 180]), 50_000));
+    const r = await checkOpenOutcomes(client, dir, CFG, FLAG_MS + 3 * 3_600_000 + 5 * 60_000);
+    assert.equal(r.checked, 0, 'the +3h checkpoint is skipped after a RUG');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkpoints: a RUN keeps being checked until +24h for the peak', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-outcomes-'));
+  try {
+    writeFlagFile(dir, [flag()]);
+    // Prior +3h check already found the RUN (2x at +120 min).
+    writeOutcomeFile(dir, [
+      outcomeRow({ ts: '2026-12-05T04:05:00.000Z', checkpoint: '3h', status: 'RUN', runAtMin: 120, peakMultiple: 2, reason: 'price reached 2x at +120 min' }),
+    ]);
+    const runCandles: unknown[][] = [
+      ...flatCandles([0, 15, 30, 45, 60, 75, 90, 105]),
+      [FLAG_MS / 1000 + 120 * 60, 0.001, 0.002, 0.001, 0.002, 1000],
+      [FLAG_MS / 1000 + 360 * 60, 0.002, 0.0025, 0.002, 0.0025, 1000],
+    ];
+    const client = new CoinGeckoClient(new StubTransport(runCandles, 50_000));
+    const r = await checkOpenOutcomes(client, dir, CFG, FLAG_MS + 6 * 3_600_000 + 5 * 60_000);
+    assert.equal(r.checked, 1, 'the +6h checkpoint still runs after a RUN');
+    assert.equal(r.outcomes[0].checkpoint, '6h');
+    assert.equal(r.outcomes[0].status, 'RUN');
+    assert.equal(r.outcomes[0].peakMultiple, 2.5, 'the peak grew since the +3h check');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkpoints: a flag with a +24h row is never checked again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-outcomes-'));
+  try {
+    writeFlagFile(dir, [flag()]);
+    writeOutcomeFile(dir, [
+      outcomeRow({ ts: '2026-12-06T01:05:00.000Z', checkpoint: '24h', status: 'EXPIRED', reason: '24h window passed without a 2x' }),
+    ]);
+    const client = new CoinGeckoClient(new StubTransport(flatCandles([0, 15, 30]), 50_000));
+    const r = await checkOpenOutcomes(client, dir, CFG, FLAG_MS + 25 * 3_600_000);
+    assert.equal(r.checked, 0);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('checkpoints: PENDING at +24h is finalised to EXPIRED', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-outcomes-'));
+  try {
+    writeFlagFile(dir, [flag()]);
+    const client = new CoinGeckoClient(new StubTransport(flatCandles([0, 15, 30, 45, 60]), 50_000));
+    const r = await checkOpenOutcomes(client, dir, CFG, FLAG_MS + 24 * 3_600_000 + 5 * 60_000);
+    assert.equal(r.checked, 1);
+    assert.equal(r.outcomes[0].checkpoint, '24h');
+    assert.equal(r.outcomes[0].status, 'EXPIRED');
+    assert.equal(r.outcomes[0].reason, '24h window passed without a 2x');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

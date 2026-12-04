@@ -9,8 +9,9 @@ import bs58 from 'bs58';
 import { CoinGeckoClient, CoinGeckoTransport } from '../src/intelligence/coingecko';
 import { runRadar } from '../src/intelligence/radar';
 import { validateSnapshot } from '../src/intelligence/snapshot';
-import { SafetyRpc, MintAuthorityInfo, PoolAccountInfo, LpMintInfo } from '../src/intelligence/safety';
-import { RAYDIUM_CPMM_PROGRAM, PUMP_PROGRAM } from '../src/intelligence/pool-state';
+import { SafetyRpc, MintAuthorityInfo, PoolAccountInfo, LpMintInfo, gatherSafety, BURN_ADDRESS } from '../src/intelligence/safety';
+import { RAYDIUM_CPMM_PROGRAM, PUMP_PROGRAM, RAYDIUM_CPMM_AUTHORITY } from '../src/intelligence/pool-state';
+import { TopHoldersData } from '../src/intelligence/fetch';
 
 const NOW = Date.parse('2026-12-05T00:30:00Z');
 const MINT_BOND = bs58.encode(Buffer.alloc(32, 21));
@@ -24,8 +25,13 @@ function putMint(buf: Buffer, offset: number, mint: string): void {
   Buffer.from(bs58.decode(mint)).copy(buf, offset);
 }
 
+const VAULT0 = bs58.encode(Buffer.alloc(32, 25));
+const VAULT1 = bs58.encode(Buffer.alloc(32, 26));
+
 function cpmmBuffer(lpSupply: bigint): Buffer {
   const buf = Buffer.alloc(637);
+  putMint(buf, 72, VAULT0);
+  putMint(buf, 104, VAULT1);
   putMint(buf, 136, LP_CLEAN);
   putMint(buf, 168, MINT_CLEAN);
   putMint(buf, 200, 'So11111111111111111111111111111111111111112');
@@ -314,4 +320,63 @@ test('P2-3 wiring: without an RPC the snapshot keeps the v0 shape', async () => 
   assert.equal(bond?.phase, 'bonding-curve');
   assert.equal(bond?.safety, undefined);
   assert.deepEqual(validateSnapshot(snap), { ok: true, errors: [] });
+});
+
+test('holder concentration: pool/program accounts are excluded from the top-10 (BB84 live case)', async () => {
+  // Live 2026-12-05: BB84's top-10 was 72.94% but the #2 holder
+  // (11.42%) was the Raydium CPMM authority — the pool vault's
+  // owner — so the pool itself was counted. The real top-10 is
+  // 61.52%. The fixture mirrors it: authority + burn + vaults +
+  // two real holders.
+  const rpc = fakeRpc();
+  const holders: TopHoldersData = {
+    holders: [
+      { address: RAYDIUM_CPMM_AUTHORITY, percentage: 11.42 },
+      { address: BURN_ADDRESS, percentage: 5 },
+      { address: VAULT0, percentage: 3 },
+      { address: VAULT1, percentage: 2 },
+      { address: 'RealHolder11111111111111111111111111111111', percentage: 11.55 },
+      { address: 'RealHolder21111111111111111111111111111111', percentage: 8.22 },
+    ],
+    lastUpdatedAt: '2026-12-05T00:10:00Z',
+  };
+  const g = await gatherSafety({
+    mint: MINT_CLEAN,
+    primaryPoolAddress: POOL_CLEAN,
+    primaryPoolDexId: 'raydium',
+    holders,
+    totalReserveUsd: 500_000,
+    rpc,
+  });
+  // The pool/program accounts (authority 11.42 + burn 5 + vaults
+  // 3 + 2) are excluded: top-1 is the real 11.55% holder, top-10
+  // is 11.55 + 8.22 = 19.77%.
+  assert.equal(g.input.topHolderPctExclPoolBurn, 11.55);
+  assert.equal(g.input.top10Pct, 19.77);
+  assert.ok(g.evidence.some((e) => e.includes('excluded 4 pool/program account(s)')));
+});
+
+test('holder concentration: an unknown pool layout makes the top-holder signals unavailable, not dangerous', async () => {
+  const rpc = new FakeRpc(
+    new Map([[MINT_CLEAN, { mintAuthority: null, freezeAuthority: null }]]),
+    new Map([[POOL_CLEAN, { owner: 'UnknownProg11111111111111111111111111111111', data: Buffer.alloc(100) }]]),
+    new Map(),
+  );
+  const holders: TopHoldersData = {
+    holders: [{ address: 'RealHolder11111111111111111111111111111111', percentage: 40 }],
+    lastUpdatedAt: '2026-12-05T00:10:00Z',
+  };
+  const g = await gatherSafety({
+    mint: MINT_CLEAN,
+    primaryPoolAddress: POOL_CLEAN,
+    primaryPoolDexId: null,
+    holders,
+    totalReserveUsd: 500_000,
+    rpc,
+  });
+  // The 40% holder might be the pool vault — unclassifiable, so the
+  // signals are null (confidence down) instead of a danger penalty.
+  assert.equal(g.input.topHolderPctExclPoolBurn, null);
+  assert.equal(g.input.top10Pct, null);
+  assert.ok(g.evidence.some((e) => e.includes('pool layout unknown')));
 });

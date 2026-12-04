@@ -89,6 +89,10 @@ export const METEORA_DAMM_V1_PROGRAM = 'Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn
 export const PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 /** CPMM global LP-mint authority PDA (shared by all CPMM pools). */
 export const RAYDIUM_CPMM_AUTHORITY = 'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL';
+/** Raydium AMM v4 vault authority (owns the base/quote vault token accounts). */
+export const RAYDIUM_AMM_V4_AUTHORITY = '5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1';
+/** SPL Token program (a holder address equal to it is a program account, never a real holder). */
+export const TOKEN_PROGRAM = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
 export const PUMP_FUN_DEX_ID = 'pump-fun';
 /** Meteora DBC (Dynamic Bonding Curve) dex id — owner rule (2026-12-05): DBC tokens are treated as bonding-curve phase, like pump-fun. */
 export const METEORA_DBC_DEX_ID = 'meteora-dbc';
@@ -129,6 +133,14 @@ export interface ParsedPoolState {
   totalLockedLp: bigint | null;
   /** DAMM v1 lp_mint_supply (compare with totalLockedLp). null otherwise. */
   lpMintSupply: bigint | null;
+  /**
+   * Pool token-vault addresses (the token accounts holding the pool's
+   * reserves). Only populated where the offsets are verified onchain:
+   * CPMM vault0 @72, vault1 @104 (verified live 2026-12-05 on a CPMM
+   * pool). Empty for other kinds — their vault offsets are
+   * unverified, so they are NOT guessed (data unavailable).
+   */
+  vaults: string[];
 }
 
 /** CoinGecko token `launchpad_details` (primary bonding-curve rule). */
@@ -205,6 +217,9 @@ export function parseCpmmPoolState(data: Buffer): ParsedPoolState {
     permanentLockLiquidity: null,
     totalLockedLp: null,
     lpMintSupply: null,
+    // Token vaults: disc 8 + ammConfig 32 + creator 32 = 72 (vault0),
+    // vault1 @104. Verified live 2026-12-05 on BB84's CPMM pool.
+    vaults: [readPubkey(data, 72), readPubkey(data, 104)],
   };
 }
 
@@ -222,6 +237,7 @@ export function parseAmmV4PoolState(data: Buffer): ParsedPoolState {
     permanentLockLiquidity: null,
     totalLockedLp: null,
     lpMintSupply: null,
+    vaults: [], // vault offsets unverified for this kind — not guessed
   };
 }
 
@@ -239,6 +255,7 @@ export function parsePumpSwapPoolState(data: Buffer): ParsedPoolState {
     permanentLockLiquidity: null,
     totalLockedLp: null,
     lpMintSupply: null,
+    vaults: [], // vault offsets unverified for this kind — not guessed
   };
 }
 
@@ -262,6 +279,7 @@ export function parseDlmmPairState(data: Buffer): ParsedPoolState {
     permanentLockLiquidity: null,
     totalLockedLp: null,
     lpMintSupply: null,
+    vaults: [], // vault offsets unverified for this kind — not guessed
   };
 }
 
@@ -279,6 +297,7 @@ export function parseDammV2PoolState(data: Buffer): ParsedPoolState {
     permanentLockLiquidity: readU128LE(data, 552),
     totalLockedLp: null,
     lpMintSupply: null,
+    vaults: [], // vault offsets unverified for this kind — not guessed
   };
 }
 
@@ -297,6 +316,7 @@ export function parseDammV1PoolState(data: Buffer): ParsedPoolState {
     permanentLockLiquidity: null,
     totalLockedLp: data.readBigUInt64LE(395),
     lpMintSupply: data.readBigUInt64LE(532),
+    vaults: [], // vault offsets unverified for this kind — not guessed
   };
 }
 

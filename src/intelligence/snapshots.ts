@@ -48,6 +48,8 @@ export interface SnapshotRow {
   tradeVolumeUsd: number | null;
   /** Latest-trades page trade count (for the tx trend). null when trades were not fetched. */
   tradeCount: number | null;
+  /** 1-based trending_pools rank (owner 2026-12-05); null when not trending. */
+  trendingRank: number | null;
 }
 
 export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] {
@@ -70,6 +72,7 @@ export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] 
     confidence: t.confidencePct,
     tradeVolumeUsd: t.tradeVolumeUsd ?? null,
     tradeCount: t.tradeCount ?? null,
+    trendingRank: t.trendingRank ?? null,
   }));
 }
 

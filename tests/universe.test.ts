@@ -24,7 +24,7 @@ function pool(address: string, createdAt: string | null, priceUsd: number | null
   };
 }
 
-function candidate(mint: string, p: PoolData, source: 'trending_pools' | 'new_pools'): TrendingCandidate {
+function candidate(mint: string, p: PoolData, source: 'trending_pools' | 'new_pools', trendingRank?: number | null): TrendingCandidate {
   return {
     mint,
     symbol: mint.slice(0, 4),
@@ -34,6 +34,7 @@ function candidate(mint: string, p: PoolData, source: 'trending_pools' | 'new_po
     discoveryFetchedAt: null,
     discoveryPoolAddress: p.address,
     alsoInOtherSource: false,
+    trendingRank: trendingRank ?? null,
     firstSeenAt: null,
   };
 }
@@ -44,8 +45,8 @@ test('universe: one row per pool, deduped by pool address, age computed', () => 
     [
       candidate('MintA', pool('PoolA', '2026-12-05T00:00:00Z', 0.001, 50_000, 100_000), 'new_pools'),
       candidate('MintA', pool('PoolA2', '2026-12-04T00:00:00Z', 0.001, 40_000, 80_000), 'new_pools'),
-      candidate('MintA', pool('PoolA', '2026-12-05T00:00:00Z', 0.001, 50_000, 100_000), 'trending_pools'),
-      candidate('MintB', pool('PoolB', null, null, 5_000, 6_000), 'trending_pools'),
+      candidate('MintA', pool('PoolA', '2026-12-05T00:00:00Z', 0.001, 50_000, 100_000), 'trending_pools', 3),
+      candidate('MintB', pool('PoolB', null, null, 5_000, 6_000), 'trending_pools', 7),
     ],
     ts,
     'run-1',
@@ -59,9 +60,11 @@ test('universe: one row per pool, deduped by pool address, age computed', () => 
   assert.equal(a.volumeH24Usd, 100_000);
   assert.equal(a.ageHours, 1);
   assert.equal(a.source, 'new_pools');
+  assert.equal(a.trendingRank, null, 'new_pools-only rows carry no rank');
   assert.equal(a2.ageHours, 25);
   assert.equal(b.ageHours, null);
   assert.equal(b.priceUsd, null);
+  assert.equal(b.trendingRank, 7, 'the trending rank is recorded on the row');
 });
 
 test('universe: append writes a JSONL file under state/universe', () => {

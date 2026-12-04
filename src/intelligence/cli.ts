@@ -51,7 +51,7 @@ import { DEFAULT_RADAR_CONFIG, loadRadarConfig, RadarConfig } from './radar-scor
 import { connectionToSafetyRpc, SafetyRpc } from './safety';
 import { getConnection } from '../solana/wallet';
 import { QuotaStore } from '../analysis/quota-store';
-import { QuotaGuard } from '../analysis/quota';
+import { QuotaGuard, isOverSlowCeiling } from '../analysis/quota';
 import {
   runCycle,
   retryCycle,
@@ -417,13 +417,22 @@ export async function runRadarCommand(
         console.warn(`WARNING: flag log append failed: ${(err as Error).message}`);
       }
     }
-    // Outcome check (P2-4): open flags only, 2-3 calls each, zero
-    // calls when nothing is open. Opt-in; never fails the cycle.
+    // Outcome check (P2-4): flags due at a checkpoint (+1/+3/+6/+12/+24h),
+    // 2-3 calls each, zero calls when nothing is due. Opt-in; never
+    // fails the cycle. Skipped when the run's quota check is above the
+    // 70% slow ceiling (owner 2026-12-05) — discovery + flag log keep
+    // running; only the outcome checks pause.
     if (opts.outcomeCheck === true) {
       try {
         const cfg = opts.radarConfig ?? DEFAULT_RADAR_CONFIG;
-        const oc = await checkOpenOutcomes(client, stateDir, cfg, nowMs);
-        if (oc.checked > 0) console.log(`Outcome check: ${oc.checked} open flag(s) checked`);
+        if (run.quotaCheck && isOverSlowCeiling(run.quotaCheck)) {
+          console.log(
+            `Outcome check skipped: quota over 70% slow ceiling (used ${run.quotaCheck.used}/${run.quotaCheck.limit})`,
+          );
+        } else {
+          const oc = await checkOpenOutcomes(client, stateDir, cfg, nowMs);
+          if (oc.checked > 0) console.log(`Outcome check: ${oc.checked} flag(s) checked at checkpoint`);
+        }
       } catch (err) {
         console.warn(`WARNING: outcome check failed: ${(err as Error).message}`);
       }
