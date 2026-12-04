@@ -19,12 +19,18 @@
  *
  * Transport (in order):
  *   1. COINGECKO_API_KEY set → EnvKeyTransport (operator/CI path).
+ *      Tier from COINGECKO_API_TIER=pro|demo; unset = auto-detect
+ *      (Pro /ping, on 401 retry /ping on the Demo base). A Demo key
+ *      runs the radar with limited data (top_holders, holders_chart,
+ *      trades/range, /key are Analyst-only — skipped, confidence
+ *      down, never Safety). The keyless public base works as the
+ *      stand-in for a Demo key (same endpoints, harder rate limit).
  *   2. Otherwise → HelperTransport via the registered connector helper
  *      (COINGECKO_HELPER). There is no machine-specific default path:
  *      the helper must be given explicitly. The key never appears in
  *      an env var, an argument, or a log on this path.
- * No Demo fallback, no mock data. Missing key/helper → exit 1 with a
- * FATAL line naming the missing variable.
+ * No mock data. Missing key/helper → exit 1 with a FATAL line naming
+ * the missing variable. /ping failing on both bases → exit 1.
  *
  * Exit codes: 0 = radar produced and committed (or an already-committed
  * runId verified); 1 = fatal (no key/helper, ping failed, discovery
@@ -38,9 +44,12 @@ import { randomBytes } from 'crypto';
 import {
   CoinGeckoClient,
   CoinGeckoError,
+  CoinGeckoTier,
+  DEMO_MONTHLY_CREDIT,
   EnvKeyTransport,
   HelperTransport,
 } from './coingecko';
+import { envString } from '../util/env';
 import { runRadar, buildCyclePayload, MAX_TOKENS, RadarRun } from './radar';
 import { readCheckpoint, CheckpointCorruptError } from './discovery-checkpoint';
 import { appendSnapshotRows } from './snapshots';
@@ -103,10 +112,41 @@ export function generateRunId(startedAt: string): string {
   return `radar-${startedAt}-${randomBytes(3).toString('hex')}`;
 }
 
+/**
+ * The tier the operator asked for, from COINGECKO_API_TIER:
+ * 'pro' | 'demo' when set (an invalid value is rejected), 'auto'
+ * when unset — auto-detect at startup (Pro /ping, on 401 retry
+ * /ping on the Demo base). The value is read through envString, so
+ * an empty COINGECKO_API_TIER= is the same as unset (see
+ * src/util/env.ts — the empty-string trap).
+ */
+export type CoinGeckoTierSetting = 'pro' | 'demo' | 'auto';
+
+export function coinGeckoTierSetting(): CoinGeckoTierSetting {
+  const raw = envString('COINGECKO_API_TIER');
+  if (raw === undefined) return 'auto';
+  const v = raw.toLowerCase();
+  if (v === 'pro' || v === 'demo') return v;
+  throw new Error(
+    `COINGECKO_API_TIER="${raw}" is invalid — set pro, demo, or leave it unset (auto-detect).`,
+  );
+}
+
 export function buildClient(): CoinGeckoClient {
   const envKey = process.env.COINGECKO_API_KEY;
+  const setting = coinGeckoTierSetting();
   if (envKey && envKey.trim().length > 0) {
-    return new CoinGeckoClient(new EnvKeyTransport(envKey));
+    // 'auto' builds Pro first — resolveClient() (async, called by
+    // main()) retries the Demo base on a 401. An explicit tier is
+    // used as-is.
+    return new CoinGeckoClient(new EnvKeyTransport(envKey, setting === 'demo' ? 'demo' : 'pro'));
+  }
+  // No key: the keyless Demo stand-in is an explicit opt-in
+  // (COINGECKO_API_TIER=demo) — the public base answers /ping,
+  // trending_pools and new_pools without a key. An unset tier with
+  // no key and no helper is still "no credentials" (exit 1).
+  if (setting === 'demo') {
+    return new CoinGeckoClient(new EnvKeyTransport(undefined, 'demo'));
   }
   // No machine-specific default: the helper must be given explicitly
   // via COINGECKO_HELPER. (A hardcoded default path only exists on one
@@ -114,15 +154,50 @@ export function buildClient(): CoinGeckoClient {
   const helperPath = process.env.COINGECKO_HELPER;
   if (!helperPath || helperPath.trim().length === 0) {
     throw new Error(
-      'No CoinGecko credentials: set COINGECKO_API_KEY (Pro key) or COINGECKO_HELPER (path to the coingecko.py helper). No Demo fallback, no mock data.',
+      'No CoinGecko credentials: set COINGECKO_API_KEY (Pro or Demo key), COINGECKO_API_TIER=demo for the keyless public base, or COINGECKO_HELPER (path to the coingecko.py helper). No mock data.',
     );
   }
   if (!existsSync(helperPath)) {
     throw new Error(
-      `CoinGecko helper not found at COINGECKO_HELPER=${helperPath} — check the path. No Demo fallback, no mock data.`,
+      `CoinGecko helper not found at COINGECKO_HELPER=${helperPath} — check the path. No mock data.`,
     );
   }
   return new CoinGeckoClient(new HelperTransport(helperPath));
+}
+
+/**
+ * Resolve the tier and verify the credential (async, called once by
+ * main() before the cycle). The helper path is always Analyst:
+ * ping it and return. An explicit COINGECKO_API_TIER is used as-is
+ * (ping only). 'auto' (unset): try Pro /ping; on a 401 the key is
+ * not a Pro key, so rebuild on the Demo base and ping there — a
+ * Demo key works, and the keyless public base works too (the
+ * stand-in for a Demo key). Log which tier is used. Fail only when
+ * /ping fails on BOTH bases (no key, wrong key, or no network).
+ */
+export async function resolveClient(client: CoinGeckoClient): Promise<CoinGeckoClient> {
+  const setting = client.transportKind === 'helper' ? 'pro' : coinGeckoTierSetting();
+  const pingNote = (c: CoinGeckoClient): string =>
+    c.hasKey ? 'key verified (/ping ok)' : 'public base, no key (/ping ok)';
+  if (setting !== 'auto') {
+    await client.ping();
+    console.log(`${client.tierLabel()} — ${pingNote(client)}`);
+    return client;
+  }
+  try {
+    await client.ping();
+    console.log(`${client.tierLabel()} — ${pingNote(client)}`);
+    return client;
+  } catch (err) {
+    const status = err instanceof CoinGeckoError ? err.status : null;
+    if (status !== 401) throw err;
+    // Not a Pro key — try the Demo base with the same key.
+    const envKey = process.env.COINGECKO_API_KEY;
+    const demo = new CoinGeckoClient(new EnvKeyTransport(envKey, 'demo'));
+    await demo.ping();
+    console.log(`${demo.tierLabel()} — ${pingNote(demo)} (auto-detected: Pro returned 401)`);
+    return demo;
+  }
 }
 
 function fmtUsd(n: number | null): string {
@@ -136,10 +211,17 @@ function fmtPct(n: number | null): string {
   return n === null ? '—' : `${n.toFixed(1)}%`;
 }
 
-function printTable(snapshot: RadarSnapshot): void {
+function printTable(snapshot: RadarSnapshot, tier: CoinGeckoTier): void {
   const lines: string[] = [];
-  lines.push('MEME RADAR v0 — CoinGecko Pro (live) · scores are PROVISIONAL (coverage < 100%)');
+  lines.push(
+    tier === 'demo'
+      ? 'MEME RADAR v0 — CoinGecko: Demo (limited data) · scores are PROVISIONAL (coverage < 100%)'
+      : 'MEME RADAR v0 — CoinGecko: Analyst · scores are PROVISIONAL (coverage < 100%)',
+  );
   lines.push(`Generated ${snapshot.generatedAt} · API calls: ${snapshot.stats.apiCalls}`);
+  if (tier === 'demo') {
+    lines.push('Demo tier: top_holders, holders_chart, trades/range and /key are Analyst-only — holder data is missing, confidence is lower, Safety is never lowered for missing data.');
+  }
   lines.push('');
   lines.push(
     ' #  Token        Score  Cov.   Conf.  Advice           Stage        Top10   Liq.    M   L   H',
@@ -440,7 +522,7 @@ export async function runRadarCommand(
     if (args.json) {
       console.log(JSON.stringify(run.snapshot, null, 2));
     } else {
-      printTable(run.snapshot);
+      printTable(run.snapshot, client.tier);
     }
     console.log(`\nSnapshot: ${result.snapshotPath}`);
     console.log(`History: ${result.filePath} (cycle ${result.runId}, ${result.status})`);
@@ -507,16 +589,21 @@ async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(
-      'Meme Radar v0 — ranked memecoin list from CoinGecko Pro (live data only).\n' +
+      'Meme Radar v0 — ranked memecoin list from CoinGecko (live data only).\n' +
         'Usage: npm run radar [-- --json] [--limit N (1-8, default 8)] [--run-id ID]\n' +
-        'Auth: COINGECKO_API_KEY env var, else the connector helper (COINGECKO_HELPER path).\n' +
+        'Auth: COINGECKO_API_KEY env var (Pro or Demo key), else the connector helper (COINGECKO_HELPER path).\n' +
+        'Tier: COINGECKO_API_TIER=pro|demo (unset = auto-detect: Pro /ping, on 401 retry Demo /ping).\n' +
         'History: every cycle commits to <cwd>/state/history (flock lock via scripts/run-radar-locked.sh).',
     );
     return 0;
   }
   let client: CoinGeckoClient;
   try {
-    client = buildClient();
+    // Resolve the tier + verify the credential once (auto-detect
+    // when COINGECKO_API_TIER is unset). The resolved client is the
+    // one the cycle uses — its callCount starts at 0 here, so the
+    // quota accounting in runRadarCommand covers the whole cycle.
+    client = await resolveClient(buildClient());
   } catch (err) {
     console.error(`FATAL: ${(err as Error).message}`);
     return 1;
@@ -526,9 +613,29 @@ async function main(): Promise<number> {
   // to {used, limit}; the counter is the default <cwd>/state path.
   // The guard is opt-in at the runRadarCommand level (tests that do
   // not pass one keep the old behaviour); main() always passes one.
+  //
+  // Demo tier: /key does not exist (401), so the guard's provider
+  // always throws and the guard falls back to the persistent
+  // counter — which has no monthly limit on a fresh clone, and an
+  // unknown limit means 'blocked'. Seed the counter's monthly limit
+  // to the Demo plan's 10,000 credits first (noteKeyUsage keeps this
+  // app's own call count; a later Analyst run re-notes /key's
+  // 500,000). A corrupt counter is left alone — the guard then
+  // blocks fail-closed, as before.
+  const quotaStore = new QuotaStore(QuotaStore.defaultPath());
+  if (client.tier === 'demo') {
+    try {
+      const read = await quotaStore.read();
+      if (read.status === 'ok') {
+        await quotaStore.noteKeyUsage(read.state.used, DEMO_MONTHLY_CREDIT);
+      }
+    } catch {
+      // Seeding failed — the guard's counter fallback decides.
+    }
+  }
   const quotaGuard = new QuotaGuard(
     () => client.usage().then((u) => ({ used: u.total_call_used, limit: u.monthly_call_credit })),
-    new QuotaStore(QuotaStore.defaultPath()),
+    quotaStore,
   );
   // P2-3: the production CLI always gathers the safety inputs from
   // Solana mainnet (read-only RPC). Mainnet reads use
@@ -537,7 +644,9 @@ async function main(): Promise<number> {
   // 2026-12-05: the devnet URL in .env must never leak into mainnet
   // reads). The cron sets SOLANA_MAINNET_RPC_URL explicitly; when it
   // is unset the public mainnet default applies (backstop only).
-  const rpc = connectionToSafetyRpc(getConnection('mainnet-beta', process.env.SOLANA_MAINNET_RPC_URL));
+  // envString: an empty value means unset (getConnection already
+  // falls back on "" too, but the helper keeps it explicit).
+  const rpc = connectionToSafetyRpc(getConnection('mainnet-beta', envString('SOLANA_MAINNET_RPC_URL')));
   // P2-4: the locked config (config/radar.json) + its hash, recorded
   // on every flag row. A missing/unreadable file falls back to the
   // in-code defaults (kept in sync by the C2 test) with hash 'unknown'.

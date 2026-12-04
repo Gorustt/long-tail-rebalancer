@@ -19,6 +19,7 @@
  */
 import { createGuardianServer } from './api';
 import { getChatProvider } from '../chat/provider';
+import { envInt, envString } from '../util/env';
 
 const HOST = '127.0.0.1';
 
@@ -31,18 +32,21 @@ function demoModeFromEnv(): boolean {
 }
 
 function main(): void {
-  const portRaw = process.env.PORT;
-  const port = portRaw !== undefined ? Number.parseInt(portRaw, 10) : 3100;
+  // envInt/envString (not raw process.env): an empty PORT="" or
+  // GUARDIAN_STATE_DIR="" in .env must mean "unset" — PORT="" was
+  // a FATAL parseInt NaN, and GUARDIAN_STATE_DIR="" broke the
+  // chat's state lookup (2026-12-05).
+  const port = envInt('PORT', 3100);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    console.error(`FATAL: invalid PORT "${portRaw ?? ''}" — must be an integer from 1 to 65535`);
+    console.error(`FATAL: invalid PORT "${process.env.PORT ?? ''}" — must be an integer from 1 to 65535`);
     process.exit(1);
   }
   const provider = getChatProvider();
   const demoMode = demoModeFromEnv();
   const server = createGuardianServer({
-    stateDir: process.env.GUARDIAN_STATE_DIR,
-    policyPath: process.env.GUARDIAN_POLICY_PATH,
-    analysisConfigPath: process.env.GUARDIAN_ANALYSIS_CONFIG,
+    stateDir: envString('GUARDIAN_STATE_DIR'),
+    policyPath: envString('GUARDIAN_POLICY_PATH'),
+    analysisConfigPath: envString('GUARDIAN_ANALYSIS_CONFIG'),
     provider,
     demoMode,
     // P0-5b: the production server genuinely uses live data, so it

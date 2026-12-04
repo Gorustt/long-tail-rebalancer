@@ -23,6 +23,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { loadAgentState } from '../agent/state';
+import { envString, valueOr } from '../util/env';
 import { DecisionLog, type LogEntry } from '../agent/decision-log';
 import { loadPolicy, type Policy } from '../agent/policy';
 import { validateSnapshot } from '../intelligence/snapshot';
@@ -102,7 +103,9 @@ function portfolioSection(stateDir: string): string {
 }
 
 function strategySection(policyPath: string | undefined): string {
-  const resolved = policyPath ?? process.env.POLICY_PATH ?? 'config/policy.json';
+  // valueOr (not ??): an empty POLICY_PATH="" must mean "unset"
+  // (the default), not the empty string (2026-12-05).
+  const resolved = valueOr(policyPath ?? envString('POLICY_PATH'), 'config/policy.json');
   let policy: Policy;
   try {
     policy = loadPolicy(resolved);

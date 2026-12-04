@@ -186,8 +186,9 @@ export interface DroppedCandidate {
 export interface RadarSnapshot {
   version: 1;
   generatedAt: string;
-  /** Data source. Always the Pro API in v0 — no Demo fallback, no mock. */
-  source: 'coingecko-pro';
+  /** Data source. 'coingecko-pro' for Analyst/Pro, 'coingecko-demo'
+   * for the free Demo plan (or the keyless public base). */
+  source: 'coingecko-pro' | 'coingecko-demo';
   mode: 'live';
   tokens: ScoredToken[];
   screenedOut: ScreenedOut[];

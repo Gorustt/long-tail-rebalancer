@@ -21,6 +21,7 @@
  * simply gets no decision card (the engine's pending card).
  */
 import { Connection } from '@solana/web3.js';
+import { envString } from '../util/env';
 import { getOrder } from '../solana/jupiter';
 import { validateQuoteResponse as validateQuote } from '../analysis/quote';
 import { DEFAULT_RADAR_CONFIG, loadRadarConfig } from '../intelligence/radar-scores';
@@ -266,11 +267,11 @@ export class DecisionService {
 
 /** Build a DecisionService from the process env (SOLANA_RPC_URL devnet + DEVNET_KEYPAIR_PATH), or null when the devnet RPC is not configured. */
 export function decisionServiceFromEnv(stateDir: string, repoRoot: string): DecisionService | null {
-  const devnetRpcUrl = process.env.SOLANA_RPC_URL;
-  if (devnetRpcUrl === undefined || devnetRpcUrl.trim() === '') return null;
+  const devnetRpcUrl = envString('SOLANA_RPC_URL');
+  if (devnetRpcUrl === undefined) return null;
   return new DecisionService({
     devnetRpcUrl,
-    keypairPath: process.env.DEVNET_KEYPAIR_PATH,
+    keypairPath: envString('DEVNET_KEYPAIR_PATH'),
     repoRoot,
     stateDir,
   });

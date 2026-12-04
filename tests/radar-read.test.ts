@@ -117,7 +117,9 @@ test('loadRadarSummary: malformed JSON -> throws', () => {
 test('loadRadarSummary: validateSnapshot failing -> throws', () => {
   const dir = tmpDir();
   const bad = snapshot([token({ composite: 50, mint: 'mint-x' })]);
-  (bad as unknown as Record<string, unknown>).source = 'coingecko-demo';
+  // 'coingecko-demo' is a VALID source now (Demo tier); use a
+  // genuinely unknown one to make validation fail.
+  (bad as unknown as Record<string, unknown>).source = 'coingecko-unknown';
   fs.writeFileSync(path.join(dir, 'intelligence.json'), JSON.stringify(bad));
   assert.throws(() => loadRadarSummary(dir), /failed validation/);
 });

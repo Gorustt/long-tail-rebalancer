@@ -23,6 +23,7 @@ import { findTokenInQuestion, LOW_CONFIDENCE_LABEL, type GetTokenOutput } from '
 import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
 import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from './provider';
 import { ruleBasedReply } from './rules';
+import { tierLabel, type CoinGeckoTier } from '../intelligence/coingecko';
 import type { AnalysisRecord } from '../analysis/history';
 import type { DecisionQuote } from '../decision/decision';
 import type { DecisionService } from '../decision/service';
@@ -60,14 +61,40 @@ export const SYSTEM_PROMPT =
 /** The footer every LLM answer ends with (P3 answer rule — enforced by the engine, not just the prompt). */
 export const CHAT_FOOTER = 'Simulation only · not financial advice · Data by CoinGecko API';
 
+/**
+ * The footer with the CoinGecko tier when known ("CoinGecko: Demo
+ * (limited data)" / "CoinGecko: Analyst"). The tier is threaded
+ * from the resolved CoinGecko client (routes.ts) so the chat always
+ * says which plan its data came from.
+ */
+export function footerFor(tier?: CoinGeckoTier): string {
+  return tier === undefined ? CHAT_FOOTER : `${CHAT_FOOTER} · ${tierLabel(tier)}`;
+}
+
 /** Polite answer when the AI provider is rate-limited (P3) — never a crash, never a fallback that invents data. */
 export const CHAT_BUSY_MESSAGE = 'Chat is busy, try again in a minute';
 
+/**
+ * Answer when no Gemini API key is configured (owner 2026-12-05,
+ * judge fix): the chat says so plainly and never answers with the
+ * old rule-based FAQ (its safeguards text is stale and it never
+ * computes a decision card). When the deterministic prefetch
+ * produced an engine verdict + decision card, those are shown
+ * under this message (engine-rendered, same as the LLM path).
+ */
+export const NO_GEMINI_KEY_MESSAGE =
+  'Chat needs a Gemini API key (free at Google AI Studio). See README > Getting free keys.';
+
 /** Append the footer to an LLM answer when it does not already end with it. */
-export function withFooter(text: string): string {
+export function withFooter(text: string, tier?: CoinGeckoTier): string {
+  const footer = footerFor(tier);
   const trimmed = text.trimEnd();
-  if (trimmed.endsWith(CHAT_FOOTER)) return text;
-  return `${trimmed}\n\n${CHAT_FOOTER}`;
+  if (trimmed.endsWith(footer)) return text;
+  if (tier !== undefined && trimmed.endsWith(CHAT_FOOTER)) {
+    // The model wrote the plain footer — upgrade it to the tiered one.
+    return `${trimmed.slice(0, -CHAT_FOOTER.length)}${footer}`;
+  }
+  return `${trimmed}\n\n${footer}`;
 }
 
 /**
@@ -77,8 +104,8 @@ export function withFooter(text: string): string {
  * the grounding both say so); the authoritative figures are the
  * engine's list. When there is no rendered list the text stands.
  */
-export function composeAnswer(renderedList: string | null, text: string): string {
-  return withFooter(renderedList === null ? text : `${renderedList}\n\n${text}`);
+export function composeAnswer(renderedList: string | null, text: string, tier?: CoinGeckoTier): string {
+  return withFooter(renderedList === null ? text : `${renderedList}\n\n${text}`, tier);
 }
 
 const TOOLS_SYSTEM_PROMPT =
@@ -274,6 +301,15 @@ export interface AnswerOptions {
    * The service never throws into the answer path.
    */
   decisionService?: DecisionService | null;
+  /**
+   * CoinGecko plan tier the data came from (resolved by the
+   * server from the CoinGecko client; 'pro' = Analyst, 'demo' =
+   * free Demo). When set, the answer footer carries the tier
+   * ("CoinGecko: Demo (limited data)" / "CoinGecko: Analyst")
+   * and the system prompt tells the model to write it. When
+   * unset, the footer is the plain "Data by CoinGecko API".
+   */
+  coinGeckoTier?: CoinGeckoTier;
 }
 
 /**
@@ -513,6 +549,14 @@ export interface PrefetchedGrounding {
   renderedList: string | null;
   /** P4 decision card for the token question, or null when no decision was computed. */
   decisionCard: GuardianDecisionCard | null;
+  /**
+   * Engine-rendered verdict for a token question (the verdict block
+   * + flag-history block, WITHOUT the LLM instruction prefix). The
+   * no-provider path shows this under the "needs a Gemini key"
+   * message — it is the same verdict the LLM path would have the
+   * model restate. Null for list questions and when no token was found.
+   */
+  engineVerdict: string | null;
 }
 
 /**
@@ -635,6 +679,10 @@ async function prefetchGrounding(
         parts.join('\n'),
       renderedList: null,
       decisionCard,
+      // The engine-rendered verdict (no LLM instruction prefix) —
+      // the no-provider path shows this under the "needs a Gemini
+      // key" message, with the decision card above it.
+      engineVerdict: (verdictBlock + (flagHistoryBlock === null ? '' : `${flagHistoryBlock}\n`)).trimEnd(),
     };
   }
   const parts: string[] = [];
@@ -681,6 +729,7 @@ async function prefetchGrounding(
       parts.join('\n'),
     renderedList,
     decisionCard: null,
+    engineVerdict: null,
   };
 }
 
@@ -753,7 +802,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     // context. Null means the provider rejected the tools
     // payload (HTTP 400) — fall through to the text-only path.
     if (opts.tools !== undefined && provider.completeWithTools !== undefined) {
-      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent, renderedList);
+      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent, renderedList, opts.coinGeckoTier);
       if (loopAnswer !== null) return decisionCard === undefined ? loopAnswer : { ...loopAnswer, decisionCard };
     }
     const messages: ChatMessage[] = [
@@ -825,7 +874,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
       };
     }
     return {
-      answer: composeAnswer(renderedList, outcome.text),
+      answer: composeAnswer(renderedList, outcome.text, opts.coinGeckoTier),
       engine: 'llm',
       model: provider.model,
       runId: runIdOut,
@@ -835,7 +884,31 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
       ...(decisionCard === undefined ? {} : { decisionCard }),
     };
   }
-  return { answer: ruleBasedReply(question, stateDir), engine: 'rules', runId: runIdOut, status: statusOut };
+  // No provider (no CHAT_API_KEY): say so plainly — the old
+  // rule-based FAQ is NEVER the answer here. Its safeguards text
+  // is stale and it never computes a decision card, so showing it
+  // would be a wrong answer wearing a confident tone. The
+  // deterministic prefetch (same code path as the LLM branch)
+  // still runs: when it finds a token, its engine-rendered verdict
+  // + decision card are shown under the message. When it finds
+  // nothing (a list question still renders its list; anything
+  // else), only the message is shown.
+  const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null) : null;
+  const engineBody = prefetched?.engineVerdict ?? prefetched?.renderedList ?? null;
+  const answer =
+    engineBody === null
+      ? NO_GEMINI_KEY_MESSAGE
+      : `${NO_GEMINI_KEY_MESSAGE}\n\n${engineBody}`;
+  return {
+    answer: withFooter(answer, opts.coinGeckoTier),
+    engine: 'rules',
+    note: 'No Gemini API key configured — answering with the engine-rendered verdict only.',
+    runId: runIdOut,
+    status: statusOut,
+    ...(prefetched?.decisionCard === undefined || prefetched.decisionCard === null
+      ? {}
+      : { decisionCard: prefetched.decisionCard }),
+  };
 }
 
 /**
@@ -859,9 +932,16 @@ async function runToolLoop(
   statusOut: string | null,
   userContent: string,
   renderedList: string | null = null,
+  tier?: CoinGeckoTier,
 ): Promise<ChatAnswer | null> {
+  const systemPrompt =
+    tier === undefined
+      ? SYSTEM_PROMPT + TOOLS_SYSTEM_PROMPT
+      : SYSTEM_PROMPT +
+        ` The footer line ends with " · ${tierLabel(tier)}" — write the tiered footer, not the plain one.\n` +
+        TOOLS_SYSTEM_PROMPT;
   const messages: ChatMessage[] = [
-    { content: SYSTEM_PROMPT + TOOLS_SYSTEM_PROMPT, role: 'system' },
+    { content: systemPrompt, role: 'system' },
     { content: userContent, role: 'user' },
   ];
   const toolsUsed: string[] = [];
@@ -919,7 +999,7 @@ async function runToolLoop(
         };
       }
       return {
-        answer: composeAnswer(renderedList, text),
+        answer: composeAnswer(renderedList, text, tier),
         engine: 'llm',
         model: provider.model,
         runId: runIdOut,

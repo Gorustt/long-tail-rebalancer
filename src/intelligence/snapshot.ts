@@ -70,7 +70,9 @@ export function validateSnapshot(s: unknown): { ok: boolean; errors: string[] } 
   const snap = s as Record<string, unknown>;
   if (snap.version !== 1) errors.push('version must be 1');
   if (!isIso(snap.generatedAt)) errors.push('generatedAt must be an ISO timestamp');
-  if (snap.source !== 'coingecko-pro') errors.push('source must be coingecko-pro');
+  if (snap.source !== 'coingecko-pro' && snap.source !== 'coingecko-demo') {
+    errors.push('source must be coingecko-pro or coingecko-demo');
+  }
   if (snap.mode !== 'live') errors.push('mode must be live');
   if (!Array.isArray(snap.tokens)) {
     errors.push('tokens must be an array');

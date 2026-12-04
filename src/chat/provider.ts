@@ -33,6 +33,8 @@
  * the configured base URL, and is never included in a request body
  * or in any error message.
  */
+import { envInt, envOr } from '../util/env';
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
@@ -114,13 +116,16 @@ export const DEFAULT_CHAT_TIMEOUT_MS = 30_000;
 export function getChatProviderConfig(): ChatProviderConfig | null {
   const apiKey = process.env.CHAT_API_KEY;
   if (!apiKey || apiKey.trim().length === 0) return null;
-  const timeoutRaw = process.env.CHAT_TIMEOUT_MS;
-  const timeoutMs = timeoutRaw !== undefined ? Number.parseInt(timeoutRaw, 10) : DEFAULT_CHAT_TIMEOUT_MS;
+  const timeoutMs = envInt('CHAT_TIMEOUT_MS', DEFAULT_CHAT_TIMEOUT_MS);
   return {
     apiKey,
-    baseUrl: (process.env.CHAT_API_BASE_URL ?? DEFAULT_CHAT_BASE_URL).replace(/\/+$/, ''),
-    model: process.env.CHAT_MODEL ?? DEFAULT_CHAT_MODEL,
-    timeoutMs: Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_CHAT_TIMEOUT_MS,
+    // envOr/envInt (not ??): an empty CHAT_API_BASE_URL="" or
+    // CHAT_MODEL="" in .env must mean "unset" (the default), not
+    // the empty string — "" would make the provider call a bare
+    // "/chat/completions" or send model "" (2026-12-05).
+    baseUrl: envOr('CHAT_API_BASE_URL', DEFAULT_CHAT_BASE_URL).replace(/\/+$/, ''),
+    model: envOr('CHAT_MODEL', DEFAULT_CHAT_MODEL),
+    timeoutMs: timeoutMs > 0 ? timeoutMs : DEFAULT_CHAT_TIMEOUT_MS,
   };
 }
 

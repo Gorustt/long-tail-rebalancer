@@ -45,17 +45,24 @@ npm run build
 cp .env.example .env      # then edit .env (see below)
 ```
 
-Edit `.env` and set at least `COINGECKO_API_KEY` to a CoinGecko
-**Pro / Analyst** key and `CHAT_API_KEY` to a Gemini key (see
-[Getting free keys](#getting-free-keys)). Both are required for the
-full flow: the radar needs the Analyst key, and the chat-decision
-step needs the Gemini key — without it the chat answers only FAQ
-topics and never computes a decision card. Leave the optional
-server variables (`GUARDIAN_STATE_DIR`, `GUARDIAN_POLICY_PATH`,
-`GUARDIAN_ANALYSIS_CONFIG`) commented out: an empty value is
-exported as `""` and the server treats `""` as a set value, which
-breaks its defaults (a `GUARDIAN_STATE_DIR=""` makes the chat look
-for state in `""`, so no token is ever found).
+Edit `.env` and set at least `COINGECKO_API_KEY` to a CoinGecko key
+and `CHAT_API_KEY` to a Gemini key (see
+[Getting free keys](#getting-free-keys)). The CoinGecko key can be
+**Pro / Analyst** (full data) or a free **Demo** key (limited data —
+set `COINGECKO_API_TIER=demo`); with no key at all, set
+`COINGECKO_API_TIER=demo` and the radar runs against the public base
+without a key (the keyless stand-in: discovery works, per-token
+endpoints are skipped, scoring is light). If the tier is unset the
+radar auto-detects it — Pro `/ping` first, on 401 the Demo base.
+The chat-decision step needs the Gemini key: without it the chat
+answers with a plain message ("Chat needs a Gemini API key…") plus,
+for a token question, the engine-rendered verdict and decision card —
+never the old FAQ. Leave the optional server variables
+(`GUARDIAN_STATE_DIR`, `GUARDIAN_POLICY_PATH`,
+`GUARDIAN_ANALYSIS_CONFIG`) commented out: the code now treats an
+empty value as unset (so `GUARDIAN_STATE_DIR=""` no longer breaks
+its defaults), but the commented-out form keeps the file an
+explicit record of the operator's choices.
 The app does **not** load `.env` by itself — source it before every
 command:
 
@@ -106,33 +113,41 @@ the decision memo on Solana Explorer. Without a funded devnet keypair
 the card reads **"devnet proof pending"** instead of a link.
 
 Total time for the Quickstart above (fresh clone to first decision
-card): about **10 minutes**, measured 2026-12-05 — clone ~1s,
-`npm install` ~4s, `npm run build` ~19s, first radar cycle ~4m10s
-(the slow part: ~80 CoinGecko calls), server start + first chat
-question ~10s. Later radar cycles are similar; the cycle time is
-dominated by CoinGecko response times.
+card): about **10 minutes** on an Analyst key, measured 2026-12-05 —
+clone ~1s, `npm install` ~4s, `npm run build` ~19s, first radar cycle
+~4m10s (the slow part: ~80 CoinGecko calls), server start + first
+chat question ~10s. On a Demo key the first cycle takes longer —
+about **8m16s** for the cycle alone (measured 2026-12-05, keyless
+public base, 83 calls), because the Demo transport paces at 1 call
+per 6s, so a full Quickstart on Demo is about **9 minutes**. Later
+radar cycles are similar; the cycle time is dominated by CoinGecko
+response times (Analyst) or by the Demo pacing (Demo).
 
 ## Getting free keys
 
-- **CoinGecko API key (Analyst / Pro) — required for the radar.**
-  The hackathon gives free Analyst API access — claim it from the
-  Long Tail listing on Superteam Earn before 13 Dec 2026. A free
-  **Demo** key is not enough for the radar: the radar client is
-  Pro-only by design (see [How CoinGecko API is used](#how-coingecko-api-is-used)),
-  and a Demo key is rejected by the Pro endpoint. The Demo key still
-  works for the legacy rebalancer agent's Demo endpoints
-  (`/simple/price`, `/coins/markets`) and for trying the Demo API by
-  hand — get one free from the
-  [CoinGecko API dashboard](https://www.coingecko.com/en/api).
+- **CoinGecko API key — required for the radar.** Two plans work:
+  - **Analyst / Pro** (full data). The hackathon gives free Analyst
+    API access — claim it from the Long Tail listing on Superteam
+    Earn before 13 Dec 2026. Set `COINGECKO_API_KEY` to the key and
+    `COINGECKO_API_TIER=pro` (or leave the tier unset — it
+    auto-detects).
+  - **Demo** (free, limited data). Get one free from the
+    [CoinGecko API dashboard](https://www.coingecko.com/en/api). Set
+    `COINGECKO_API_KEY` to the key and `COINGECKO_API_TIER=demo`.
+    With no key at all, set only `COINGECKO_API_TIER=demo` and the
+    radar runs against the public base without a key — discovery
+    works, the per-token endpoints are skipped, and scoring is
+    light. See the Demo vs Analyst table in
+    [How CoinGecko API is used](#how-coingecko-api-is-used).
 - **Gemini key — required for the chat-decision flow.** Free from
   [Google AI Studio](https://aistudio.google.com/). Set `CHAT_API_KEY`
   (and leave `CHAT_MODEL=gemini-3.1-flash-lite`, the default). Without
-  it the server still starts, but the chat answers only FAQ-style
-  topics (portfolio, radar top tokens, breaker, safeguards) from the
-  old rule-based responder — it never explains a token and never
-  computes a decision card, because the token grounding and the
-  decision run only on the LLM path. There is no way to see a
-  decision card without this key.
+  it the server still starts, but the chat answers with a plain
+  message ("Chat needs a Gemini API key (free at Google AI Studio).
+  See README > Getting free keys.") — and, for a token question, the
+  engine-rendered verdict + decision card under it. It never answers
+  with the old rule-based FAQ, and the model explanation needs the
+  key.
 - **Devnet keypair + SOL — free.** Create one outside the repo with
   `node scripts/new-devnet-keypair.js` (or with the Solana CLI:
   `solana-keygen new --no-bip39-passphrase --outfile ~/.config/long-tail/devnet-keypair.json`).
@@ -148,35 +163,45 @@ Data by CoinGecko API. Every market number in the product comes from
 the CoinGecko API; on-chain reads (mint/freeze authority, pool
 accounts) come from Solana RPC, never from a third-party market API.
 
-| Endpoint | Feeds | Calls per 15-min cycle |
-|---|---|---|
-| `GET /onchain/networks/solana/trending_pools` | Discovery: today's trending Solana pools | 1 |
-| `GET /onchain/networks/solana/new_pools` | Discovery: newest Solana pools (pages 1–5) | up to 5 |
-| `GET /onchain/networks/solana/tokens/{mint}` | Token info: price, market cap, launchpad | 1 per scored token |
-| `GET /onchain/networks/solana/tokens/{mint}/pools` | Token pools: which pool is primary | 1 per scored token |
-| `GET /onchain/networks/solana/tokens/{mint}/top_holders` | **Safety**: holder concentration (top-1 / top-10) | 1 per scored token |
-| `GET /onchain/networks/solana/tokens/{mint}/holders_chart` | **Opportunity**: holder growth over 7 days | 1 per scored token |
-| `GET /onchain/networks/solana/pools/{pool}/trades` | **Opportunity**: latest trades (volume, tx trend, buy/sell ratio, unique buyers) | 1 per scored token |
-| `GET /onchain/networks/solana/pools/{pool}/trades/range` | **Safety**: early-buyer concentration (first 5 min) + early price range | 1 per scored token (pool < 10 min old) |
-| `GET /onchain/networks/solana/pools/{pool}/ohlcv/{day\|hour\|minute}` | Price history + **outcome checks** (15-min candles, limit 100) | 1 per scored token (day) + 2–3 per flag when an outcome checkpoint is due |
-| `GET /key` | Quota guard: plan, monthly credit, calls used | 1 |
-| `GET /ping` | Connectivity + credential check at startup | 1 per run |
+| Endpoint | Feeds | Calls per 15-min cycle | Demo |
+|---|---|---|---|
+| `GET /onchain/networks/solana/trending_pools` | Discovery: today's trending Solana pools | 1 | OK |
+| `GET /onchain/networks/solana/new_pools` | Discovery: newest Solana pools (pages 1–5) | up to 5 | OK |
+| `GET /onchain/networks/solana/tokens/{mint}` | Token info: price, market cap, launchpad | 1 per scored token | Needs a Demo key |
+| `GET /onchain/networks/solana/tokens/{mint}/pools` | Token pools: which pool is primary | 1 per scored token | Needs a Demo key |
+| `GET /onchain/networks/solana/tokens/{mint}/top_holders` | **Safety**: holder concentration (top-1 / top-10) | 1 per scored token | Analyst-only |
+| `GET /onchain/networks/solana/tokens/{mint}/holders_chart` | **Opportunity**: holder growth over 7 days | 1 per scored token | Analyst-only |
+| `GET /onchain/networks/solana/pools/{pool}/trades` | **Opportunity**: latest trades (volume, tx trend, buy/sell ratio, unique buyers) | 1 per scored token | Needs a Demo key |
+| `GET /onchain/networks/solana/pools/{pool}/trades/range` | **Safety**: early-buyer concentration (first 5 min) + early price range | 1 per scored token (pool < 10 min old) | Analyst-only |
+| `GET /onchain/networks/solana/pools/{pool}/ohlcv/{day\|hour\|minute}` | Price history + **outcome checks** (15-min candles, limit 100) | 1 per scored token (day) + 2–3 per flag when an outcome checkpoint is due | Needs a Demo key |
+| `GET /key` | Quota guard: plan, monthly credit, calls used | 1 | Analyst-only |
+| `GET /ping` | Connectivity + credential check at startup | 1 per run | OK |
 
 Measured 2026-12-05 on the Analyst key (500,000 credits/month):
 **~84 calls per 15-min cycle, ~8,064/day, ~242,000/month — about 48%
 of quota.** A quota guard slows the cycle above 70% of the monthly
 credit and hard-stops it at 80%.
 
-**Analyst-only vs Demo.** `top_holders`, `holders_chart`,
-`top_traders`, `megafilter`, `trades/range`, and `/key` are not
-available on the Demo plan, and the radar client sends every call to
-the Pro endpoint (`pro-api.coingecko.com`, `x-cg-pro-api-key` header)
-with **no Demo fallback** — a missing or Demo key makes the radar exit
-1 instead of returning degraded data. `top_traders` is used only by
-the analysis path (as a proxy for the early-buyer signal), not by the
-scheduled cycle. The legacy rebalancer agent (`npm start`) uses only
-free Demo endpoints (`GET /simple/price`, `GET /coins/markets`) and
-runs without any key.
+**Demo vs Analyst.** The "Demo" column above is what a free Demo key
+(or the keyless public base) can do. "OK" means verified live
+2026-12-05 on the public base without a key. "Needs a Demo key"
+means the endpoint is on the Demo plan (per CoinGecko's plan docs)
+but requires a key — it returned 401 without one, so it could not be
+verified keyless; with a real Demo key it works. "Analyst-only"
+means the endpoint is not on the Demo plan at all (per CoinGecko's
+plan docs, and verified: 401 without a key) — the radar skips it,
+records the data as missing, and lowers **confidence, never Safety**
+(the locked rule: unavailable data is not danger). Rows and flags
+carry `scoring: light` when a promotion fetch failed, `full` when
+all of them succeeded. The radar never exits on one rejected
+endpoint; it only fails when `/ping` fails on both bases. On Demo
+the transport paces at 1 call per 6s (10/min, under the Demo
+30/min limit) and the quota guard counts against the Demo plan's
+10,000 credits/month. `top_traders` is used only by the analysis
+path (as a proxy for the early-buyer signal), not by the scheduled
+cycle, and is also Analyst-only. The legacy rebalancer agent
+(`npm start`) uses only free Demo endpoints (`GET /simple/price`,
+`GET /coins/markets`) and runs without any key.
 
 ## How Solana is used
 
@@ -278,9 +303,10 @@ No backtest numbers are claimed here until they are measured.
 ## Safety & keys
 
 - Keys live only in `.env` (gitignored) and are sent only as headers
-  to their own service — CoinGecko as `x-cg-pro-api-key`, Gemini as
-  `Authorization`, Jupiter as `x-api-key` when set. They are never in
-  client code, never in the repo, never printed or logged.
+  to their own service — CoinGecko as `x-cg-pro-api-key` (Analyst)
+  or `x-cg-demo-api-key` (Demo), Gemini as `Authorization`, Jupiter
+  as `x-api-key` when set. They are never in client code, never in
+  the repo, never printed or logged, and never in a URL query string.
 - The devnet keypair is a **file outside the repo**
   (`DEVNET_KEYPAIR_PATH`); it is never committed and its secret is
   never displayed. It is devnet-only and worthless on mainnet.

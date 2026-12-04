@@ -921,6 +921,11 @@ function addTokenRoutes(routes: Map<string, unknown>, t: FixtureToken, extraPool
   routes.set(`/onchain/networks/solana/pools/${t.poolAddress}/ohlcv/day`, ohlcvBody([[1796169600, 0.0009, 0.0011, 0.0008, 0.001, 1_000_000]]));
   // P2-4: latest trades, one page per token (the Opportunity inputs).
   routes.set(`/onchain/networks/solana/pools/${t.poolAddress}/trades`, tradesBody());
+  // First-5-minutes capture (young tokens): the full path attempts it
+  // when the pool is < 10 min old. Without this route the capture
+  // fails and the token scores 'light' (the full signal set did not
+  // land) — the T5 NEW tokens are 1-4 min old, so they need it.
+  routes.set(`/onchain/networks/solana/pools/${t.poolAddress}/trades/range`, tradesBody());
 }
 
 /** Token-detail paths fetched, in order (the selection order). */

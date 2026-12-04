@@ -20,7 +20,7 @@ import { callTool, toolDefinitions, TOOL_REGISTRY, type ToolContext } from './to
 import { callRadarTool, radarToolDefinitions, type RadarToolContext } from '../chat/radar-tools';
 import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
-import { buildClient } from '../intelligence/cli';
+import { buildClient, resolveClient } from '../intelligence/cli';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
 import { Cache } from '../analysis/cache';
@@ -75,6 +75,20 @@ export interface ServerDeps {
    * inferred from a path. Default false.
    */
   demoMode: boolean;
+  /**
+   * Lazily resolved CoinGecko client for the chat's radar tools
+   * (owner 2026-12-05, judge fix): resolveClient() (tier
+   * auto-detect) runs once, on the first chat request, and the
+   * resolved client is reused — a per-request resolve would spend
+   * 1-2 /ping calls on every question. `liveClientResolved` is
+   * set only on success; a failed resolve (no credentials, /ping
+   * failed on both bases, network down) leaves it unset, so the
+   * next request retries instead of permanently disabling the
+   * live fallback. Tests constructing deps directly leave both
+   * unset, so the first chat request resolves like production.
+   */
+  liveClient?: CoinGeckoClient | null;
+  liveClientResolved?: boolean;
   /**
    * Explicit record provenance (P0-5b) for POST /api/analyze.
    * REQUIRED, no default, never inferred from the injected client
@@ -210,13 +224,19 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
   // P3: the 4 radar tools join the registry tools, so the model
   // can explain a token from the radar's own data. The live
   // CoinGecko fallback inside get_token is best-effort: without
-  // credentials it is null and the tool reports UNAVAILABLE.
+  // credentials it is null and the tool reports UNAVAILABLE. The
+  // client is resolved once per server (tier auto-detect) and
+  // reused; a failed resolve retries on the next request.
   let liveClient: CoinGeckoClient | null = null;
-  try {
-    liveClient = buildClient();
-  } catch {
-    liveClient = null;
+  if (!deps.liveClientResolved) {
+    try {
+      deps.liveClient = await resolveClient(buildClient());
+      deps.liveClientResolved = true;
+    } catch {
+      deps.liveClient = null;
+    }
   }
+  liveClient = deps.liveClient ?? null;
   const radarCtx: RadarToolContext = {
     liveClient,
     radarConfigPath: path.join(process.cwd(), 'config', 'radar.json'),
@@ -243,6 +263,10 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
     demoMode: deps.demoMode,
     tools,
     decisionService,
+    // The tier the resolved CoinGecko client talks to — the answer
+    // footer carries it ("CoinGecko: Demo (limited data)" /
+    // "CoinGecko: Analyst"). Undefined when no client resolved.
+    coinGeckoTier: liveClient?.tier,
   });
   const limitReached = answer.limitReached === true;
   // P0-3: explicit "not yet analyzed" marker. A mint was requested

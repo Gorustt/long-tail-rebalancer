@@ -18,6 +18,7 @@ import {
   renderRadarList,
   renderTrendingList,
 } from '../src/chat/engine';
+import { callRadarTool, radarToolDefinitions } from '../src/chat/radar-tools';
 import { ChatProviderError, type ChatMessage, type ChatProvider } from '../src/chat/provider';
 import { defaultState, saveAgentState } from '../src/agent/state';
 import { DecisionLog, type LogEntry } from '../src/agent/decision-log';
@@ -147,13 +148,50 @@ test('action request is refused without calling the provider', async () => {
   assert.match(result.answer, /EXIT_APPROVED/);
 });
 
-test('no provider configured -> rule-based answer, engine rules', async () => {
+test('no provider configured -> clear "needs a Gemini key" message, never the old rule-based FAQ', async () => {
   const dir = fullDir();
   const result = await answerQuestion('What is my portfolio balance?', dir, { provider: null, demoMode: true });
   assert.equal(result.engine, 'rules');
   assert.equal(result.model, undefined);
-  assert.match(result.answer, /1039\.5/);
-  assert.match(result.answer, /SOL/);
+  // The message says plainly what is missing (owner 2026-12-05,
+  // judge fix B). The old rule-based FAQ is never shown: its
+  // safeguards text is stale and it never computes a decision card.
+  assert.match(result.answer, /Chat needs a Gemini API key \(free at Google AI Studio\)/);
+  assert.match(result.answer, /See README > Getting free keys/);
+  assert.doesNotMatch(result.answer, /1039\.5/);
+  assert.doesNotMatch(result.answer, /safeguards/i);
+  assert.equal(result.decisionCard?.verdict, 'pending');
+});
+
+test('no provider configured + token question -> message + engine verdict + pending card', async () => {
+  const dir = fullDir();
+  // A BB84 snapshot with P2 scores, so the deterministic prefetch
+  // can render its verdict without any LLM.
+  const snapshot = fixtureSnapshot();
+  const bb84 = {
+    ...snapshot.tokens[0],
+    mint: 'BB843oCDKgqZyQXiGfF5RAHF1ZYsEBQx8oxGq5dPZqHq',
+    name: 'BB84',
+    symbol: 'BB84',
+    safety: { score: 80, confidence: 83.3, dangers: [], reasons: ['Mint authority revoked', 'Freeze authority revoked'], unavailable: ['LP lock/burn state'] },
+    opportunity: { score: 74.2, confidence: 65, components: [], fading: false, reasons: ['holders +12%'], unavailable: [] },
+  };
+  writeSnapshot(dir, { ...snapshot, tokens: [bb84] });
+  const tools = {
+    definitions: radarToolDefinitions(),
+    call: (name: string, input: unknown) =>
+      callRadarTool(name as never, input, { liveClient: null, radarConfigPath: path.join(dir, 'radar.json'), stateDir: dir }),
+  };
+  const result = await answerQuestion('Is BB84 safe for the Balanced preset?', dir, { provider: null, demoMode: true, tools });
+  assert.equal(result.engine, 'rules');
+  // The message comes first, then the engine-rendered verdict.
+  assert.ok(result.answer.startsWith('Chat needs a Gemini API key (free at Google AI Studio).'));
+  assert.match(result.answer, /Safe: fail, Safety 80 < 85/);
+  assert.match(result.answer, /Balanced: pass, Safety 80 >= 70, Opportunity 74\.2 >= 60/);
+  // No decision service was injected, so the card stays pending —
+  // the verdict is shown, but no decision is claimed.
+  assert.equal(result.decisionCard?.verdict, 'pending');
+  assert.equal(result.decisionCard?.proofStatus, 'pending');
 });
 
 test('provider stub answers from the grounded context it receives', async () => {

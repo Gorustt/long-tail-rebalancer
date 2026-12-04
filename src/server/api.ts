@@ -11,6 +11,7 @@ import { ChatLimits } from '../chat/limits';
 import { getChatProvider, type ChatProvider } from '../chat/provider';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
+import { valueOr } from '../util/env';
 import { AnalyzeRateLimiter, handleRequest, type ServerDeps } from './routes';
 
 export interface GuardianServerOptions {
@@ -48,10 +49,15 @@ export interface GuardianServerOptions {
  * counter, and the env-configured chat provider (null = rules mode).
  */
 export function createGuardianServer(opts: GuardianServerOptions): http.Server {
-  const stateDir = opts.stateDir ?? path.join(process.cwd(), 'state');
-  const policyPath = opts.policyPath ?? path.join(process.cwd(), 'config', 'policy.json');
-  const analysisConfigPath =
-    opts.analysisConfigPath ?? path.join(process.cwd(), 'config', 'analysis.json');
+  // valueOr (not ??): an empty GUARDIAN_STATE_DIR="" must mean
+  // "unset" (the default), not the empty string — "" broke the
+  // chat's state lookup in the judge fresh-clone test (2026-12-05).
+  const stateDir = valueOr(opts.stateDir, path.join(process.cwd(), 'state'));
+  const policyPath = valueOr(opts.policyPath, path.join(process.cwd(), 'config', 'policy.json'));
+  const analysisConfigPath = valueOr(
+    opts.analysisConfigPath,
+    path.join(process.cwd(), 'config', 'analysis.json'),
+  );
   const chatLimits = opts.chatLimits ?? new ChatLimits();
   const provider = opts.provider !== undefined ? opts.provider : getChatProvider();
   const demoMode = opts.demoMode ?? false;

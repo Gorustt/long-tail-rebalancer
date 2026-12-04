@@ -910,6 +910,23 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
     Math.max(...computableScores) - Math.min(...computableScores) >= 40;
   const keyFieldNull = requiredPresent.some((p) => !p);
 
+  // Scoring depth (owner 2026-12-05, Demo honesty): 'full' only when
+  // the full signal set landed — top_holders + holders_chart + pool
+  // trades, plus the first-5-minutes capture when the token is young
+  // enough that the capture was attempted (same rule as the
+  // trending-light promotion). Otherwise 'light'. The flag rows and
+  // snapshot rows carry this field, so a Demo run (holder endpoints
+  // are Analyst-only and always fail there) never claims full
+  // scoring. Missing data lowers confidence only, never Safety.
+  const earlyRequired =
+    (phase === 'bonding-curve' || (poolAgeSeconds !== null && poolAgeSeconds < 3600)) &&
+    poolAgeSeconds !== null &&
+    poolAgeSeconds < 600;
+  const scoring: 'full' | 'light' =
+    ds.holders !== null && ds.chart !== null && ds.trades !== null && (!earlyRequired || ds.earlyTrades !== null)
+      ? 'full'
+      : 'light';
+
   const scored: ScoredToken = {
     mint: candidate.mint,
     symbol: candidate.symbol,
@@ -923,6 +940,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
     scoreStatus,
     confidencePct,
     confidenceBand,
+    scoring,
     // Advice is classified after duplicate detection (see runRadar).
     advice: 'INVESTIGATE',
     flags,
@@ -1357,7 +1375,7 @@ export async function runRadar(
   const snapshot: RadarSnapshot = {
     version: 1,
     generatedAt: nowIso,
-    source: 'coingecko-pro',
+    source: client.tier === 'demo' ? 'coingecko-demo' : 'coingecko-pro',
     mode: 'live',
     tokens: ranked,
     screenedOut,
