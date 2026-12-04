@@ -14,6 +14,7 @@ import * as http from 'http';
 import * as path from 'path';
 import bs58 from 'bs58';
 import { answerQuestion, type ChatTools } from '../chat/engine';
+import { decisionServiceFromEnv } from '../decision/service';
 import type { ChatProvider } from '../chat/provider';
 import { callTool, toolDefinitions, TOOL_REGISTRY, type ToolContext } from './tools';
 import { callRadarTool, radarToolDefinitions, type RadarToolContext } from '../chat/radar-tools';
@@ -228,12 +229,20 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
       return callRadarTool(name, input, radarCtx);
     },
   };
+  // P4: the decision service (devnet memo wallet). Built from
+  // env — SOLANA_RPC_URL is the devnet RPC, DEVNET_KEYPAIR_PATH
+  // points at the keypair file outside the repo. When the devnet
+  // RPC is not configured there is no service and answers keep
+  // the pending decision card; an unfunded wallet still yields
+  // decisions, with "devnet proof pending" on the card.
+  const decisionService = decisionServiceFromEnv(deps.stateDir, process.cwd());
   const answer = await answerQuestion(question, deps.stateDir, {
     provider: deps.provider,
     chatLimits: deps.chatLimits,
     analysisRecord: record,
     demoMode: deps.demoMode,
     tools,
+    decisionService,
   });
   const limitReached = answer.limitReached === true;
   // P0-3: explicit "not yet analyzed" marker. A mint was requested

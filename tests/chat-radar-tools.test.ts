@@ -21,6 +21,8 @@ import { readOutcomesForFlagIds } from '../src/intelligence/outcomes';
 import { callRadarTool, confidenceLabelFor, findTokenInQuestion, presetVerdicts, radarToolDefinitions, type RadarToolContext } from '../src/chat/radar-tools';
 import { saveAgentState } from '../src/agent/state';
 import { DecisionLog } from '../src/agent/decision-log';
+import { DecisionService } from '../src/decision/service';
+import type { Connection } from '@solana/web3.js';
 import type { RadarSnapshot, ScoredToken } from '../src/intelligence/types';
 import type { FlagRow } from '../src/intelligence/flags';
 import type { OutcomeRow } from '../src/intelligence/outcomes';
@@ -875,7 +877,15 @@ test('engine: tool loop answers a token question from get_token and ends with th
   assert.deepEqual(result.toolsUsed, ['get_token']);
   assert.match(result.answer, /61\.5%/);
   assert.ok(result.answer.endsWith(CHAT_FOOTER));
-  assert.deepEqual(result.decisionCard, { verdict: 'pending', devnetHash: null, note: 'Decision card arrives in P4 — allow/block + devnet memo hash.' });
+  assert.deepEqual(result.decisionCard, {
+    verdict: 'pending',
+    devnetHash: null,
+    note: 'Decision card arrives in P4 — allow/block + devnet memo hash.',
+    reason: 'No decision computed for this question.',
+    quote: null,
+    explorerUrl: null,
+    proofStatus: 'pending',
+  });
   // The model was offered exactly the 4 radar tools.
   assert.equal(seen.tools?.length, 4);
   assert.deepEqual(
@@ -960,7 +970,15 @@ test('engine: even the rules fallback carries the pending decision card', async 
   const fx = fixture();
   const result = await answerQuestion('What is my portfolio balance?', fx.stateDir, { provider: null });
   assert.equal(result.engine, 'rules');
-  assert.deepEqual(result.decisionCard, { verdict: 'pending', devnetHash: null, note: 'Decision card arrives in P4 — allow/block + devnet memo hash.' });
+  assert.deepEqual(result.decisionCard, {
+    verdict: 'pending',
+    devnetHash: null,
+    note: 'Decision card arrives in P4 — allow/block + devnet memo hash.',
+    reason: 'No decision computed for this question.',
+    quote: null,
+    explorerUrl: null,
+    proofStatus: 'pending',
+  });
 });
 
 test('tools: get_trending carries the scoring field (full by default, light when the snapshot says so)', async () => {
@@ -1098,4 +1116,134 @@ test('engine: a strong token match still wins over a preset mention ("Why was BB
   assert.match(userMessage.content, /Grounded token data for BB84/);
   assert.match(userMessage.content, /Flag history for BB84 \(times are WIB/);
   assert.doesNotMatch(userMessage.content, /Grounded radar data/);
+});
+
+// --- P4 decision card ---
+
+/** A fake Jupiter /order response (live shape, taker-less quote-only). Records every call. */
+function fakeJupiterFetch(calls: { url: string; method: string }[]): typeof fetch {
+  const fn = (async (url: unknown, init?: { method?: string }) => {
+    calls.push({ method: init?.method ?? 'GET', url: String(url) });
+    return {
+      json: async () => ({
+        gasless: false,
+        outAmount: '29132935344',
+        priceImpactPct: '-0.010876562218546947',
+        requestId: 'test-request',
+        routePlan: [{ percent: 100, swapInfo: { label: 'Meteora DLMM' } }],
+        router: 'metis',
+        transaction: null,
+      }),
+      ok: true,
+      status: 200,
+    } as unknown as Response;
+  }) as unknown as typeof fetch;
+  return fn;
+}
+
+/** A real DecisionService with a fake Jupiter fetch and no keypair (proofs stay pending). */
+function decisionServiceFor(fx: Fixture, jupiterCalls: { url: string; method: string }[]): DecisionService {
+  const fakeConnection = { getBalance: async () => 0 } as unknown as Connection;
+  return new DecisionService({
+    connection: fakeConnection,
+    devnetRpcUrl: 'https://api.devnet.solana.com',
+    fetchFn: fakeJupiterFetch(jupiterCalls),
+    keypairPath: undefined,
+    repoRoot: tmpDir('lt-decision-repo-'),
+    stateDir: fx.stateDir,
+  });
+}
+
+test('engine: a token answer carries the P4 decision card — allow for BB84 Balanced, proof pending', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 passes the Balanced preset.' }], seen);
+  const jupiterCalls: { url: string; method: string }[] = [];
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, {
+    provider,
+    tools: radarTools(fx),
+    demoMode: true,
+    decisionService: decisionServiceFor(fx, jupiterCalls),
+  });
+  assert.equal(result.engine, 'llm');
+  // BB84 Balanced passes (Safety 80 >= 70, Opportunity 70.8 >= 60),
+  // no danger, and the fake quote impact (-0.01%) is inside the
+  // proposed 2% limit — so the Guardian allows.
+  assert.equal(result.decisionCard?.verdict, 'allow');
+  assert.equal(result.decisionCard?.proofStatus, 'pending', 'no keypair configured: the memo is queued, not anchored');
+  assert.equal(result.decisionCard?.devnetHash, null);
+  assert.equal(result.decisionCard?.explorerUrl, null);
+  assert.equal(result.decisionCard?.quote?.router, 'metis');
+  assert.match(result.decisionCard?.reason ?? '', /Passes the preset/);
+  assert.match(result.decisionCard?.note ?? '', /Devnet proof pending/);
+  // Exactly one Jupiter quote, at the Balanced size (0.5 SOL), and no swap call.
+  assert.equal(jupiterCalls.length, 1);
+  assert.match(jupiterCalls[0].url, /amount=500000000/);
+  assert.doesNotMatch(jupiterCalls[0].url, /\/execute/);
+  // The record was stored locally.
+  const records = fs.readdirSync(path.join(fx.stateDir, 'decision-records'));
+  assert.equal(records.length, 1);
+});
+
+test('engine: a token answer carries a block card when the preset fails — Jesus Balanced', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'Jesus fails the Balanced preset.' }], seen);
+  const jupiterCalls: { url: string; method: string }[] = [];
+  const result = await answerQuestion('Is Jesus safe?', fx.stateDir, {
+    provider,
+    tools: radarTools(fx),
+    demoMode: true,
+    decisionService: decisionServiceFor(fx, jupiterCalls),
+  });
+  assert.equal(result.decisionCard?.verdict, 'block');
+  assert.match(result.decisionCard?.reason ?? '', /Opportunity 57\.8 < 60/);
+  assert.equal(result.decisionCard?.proofStatus, 'pending');
+  assert.equal(jupiterCalls.length, 1);
+});
+
+test('engine: the preset named in the question selects the decision preset — BB84 Safe blocks at 0.25 SOL', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 fails the Safe preset.' }], seen);
+  const jupiterCalls: { url: string; method: string }[] = [];
+  const result = await answerQuestion('Is BB84 safe for the Safe preset?', fx.stateDir, {
+    provider,
+    tools: radarTools(fx),
+    demoMode: true,
+    decisionService: decisionServiceFor(fx, jupiterCalls),
+  });
+  assert.equal(result.decisionCard?.verdict, 'block');
+  assert.match(result.decisionCard?.reason ?? '', /Safety 80 < 85/);
+  assert.equal(jupiterCalls.length, 1);
+  assert.match(jupiterCalls[0].url, /amount=250000000/, 'Safe size is 0.25 SOL');
+});
+
+test('engine: a failing decision service leaves the pending card and the answer intact', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 passes the Balanced preset.' }], seen);
+  const broken = {
+    decide: async () => {
+      throw new Error('devnet unreachable');
+    },
+  } as unknown as DecisionService;
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, {
+    provider,
+    tools: radarTools(fx),
+    demoMode: true,
+    decisionService: broken,
+  });
+  assert.equal(result.engine, 'llm');
+  assert.equal(result.decisionCard?.verdict, 'pending');
+});
+
+test('engine: without a decision service the answer keeps the pending card', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 passes the Balanced preset.' }], seen);
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.engine, 'llm');
+  assert.equal(result.decisionCard?.verdict, 'pending');
+  assert.equal(result.decisionCard?.devnetHash, null);
 });

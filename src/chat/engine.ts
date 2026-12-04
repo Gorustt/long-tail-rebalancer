@@ -19,11 +19,13 @@
  * gets text in and returns text out (see `src/chat/provider.ts`).
  */
 import { buildChatContext, renderChatContext, type ChatContext } from './context';
-import { findTokenInQuestion, LOW_CONFIDENCE_LABEL } from './radar-tools';
+import { findTokenInQuestion, LOW_CONFIDENCE_LABEL, type GetTokenOutput } from './radar-tools';
 import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
 import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from './provider';
 import { ruleBasedReply } from './rules';
 import type { AnalysisRecord } from '../analysis/history';
+import type { DecisionQuote } from '../decision/decision';
+import type { DecisionService } from '../decision/service';
 
 export const SYSTEM_PROMPT =
   'You are the Guardian AI Chat, a read-only assistant for the Solana portfolio Guardian ' +
@@ -123,22 +125,36 @@ export const ACTION_REFUSAL =
   'I can explain the current state and what approval is still needed — ask me about the last decision, the breaker, or the trade-engine status.';
 
 /**
- * Guardian decision card (P4 placeholder). The card's content —
- * allow/block + the devnet memo hash of the decision — arrives in
- * P4. Until then every answer carries this pending card so the
- * response shape (and the P6 UI slot) already exists.
+ * Guardian decision card (P4). The card's content — allow/block +
+ * the devnet memo proof of the decision — is computed by the
+ * DecisionService (engine, never the model) when a token question
+ * is answered. Until P4 fills it, every answer carries the
+ * pending card so the response shape (and the P6 UI slot) already
+ * exists.
  */
 export interface GuardianDecisionCard {
   verdict: 'allow' | 'block' | 'pending';
-  /** Devnet memo tx hash of the decision (P4); null until then. */
+  /** Devnet memo tx signature of the decision; null until anchored (or while proof is pending). */
   devnetHash: string | null;
   note: string;
+  /** The engine's one-line reason for the verdict. */
+  reason: string;
+  /** The live Jupiter quote-only behind the decision (null when no quote could be obtained). */
+  quote?: DecisionQuote | null;
+  /** Devnet Explorer link for the memo tx (null while proof is pending). */
+  explorerUrl?: string | null;
+  /** 'anchored' once the memo tx is confirmed on devnet; 'pending' while the memo waits in the queue. */
+  proofStatus?: 'anchored' | 'pending';
 }
 
 export const PENDING_DECISION_CARD: GuardianDecisionCard = {
   verdict: 'pending',
   devnetHash: null,
   note: 'Decision card arrives in P4 — allow/block + devnet memo hash.',
+  reason: 'No decision computed for this question.',
+  quote: null,
+  explorerUrl: null,
+  proofStatus: 'pending',
 };
 
 export interface ChatAnswer {
@@ -249,6 +265,15 @@ export interface AnswerOptions {
    * that was already allowed.
    */
   tools?: ChatTools;
+  /**
+   * P4 decision service. When present, a token question also
+   * computes the Guardian's allow/block decision (engine,
+   * Jupiter quote-only, devnet memo proof) and the answer
+   * carries the decision card. When absent — or when the
+   * service cannot decide — the answer keeps the pending card.
+   * The service never throws into the answer path.
+   */
+  decisionService?: DecisionService | null;
 }
 
 /**
@@ -441,9 +466,53 @@ export interface PrefetchedGrounding {
   text: string;
   /** Engine-rendered number list, or null when the question asks for no list. */
   renderedList: string | null;
+  /** P4 decision card for the token question, or null when no decision was computed. */
+  decisionCard: GuardianDecisionCard | null;
 }
 
-async function prefetchGrounding(question: string, tools: ChatTools, stateDir: string): Promise<PrefetchedGrounding | null> {
+/**
+ * Extract the decision inputs from a get_token result. Returns
+ * null when the result is not a well-formed GetTokenOutput (the
+ * caller then keeps the pending card — a malformed tool result
+ * must never produce a decision).
+ */
+function decisionInputFromTokenResult(
+  result: unknown,
+  preset: 'safe' | 'balanced' | 'degen',
+): {
+  mint: string;
+  symbol: string | null;
+  preset: 'safe' | 'balanced' | 'degen';
+  safetyScore: number | null;
+  safetyConfidence: number | null;
+  opportunityScore: number | null;
+  presetVerdict: { verdict: 'pass' | 'fail'; reason: string };
+  dangers: string[];
+} | null {
+  if (result === null || typeof result !== 'object') return null;
+  const r = result as Partial<GetTokenOutput>;
+  if (typeof r.mint !== 'string' || r.mint === '') return null;
+  if (r.safety === undefined || r.opportunity === undefined || r.presets === undefined) return null;
+  const verdict = r.presets[preset];
+  if (verdict === undefined || (verdict.verdict !== 'pass' && verdict.verdict !== 'fail')) return null;
+  return {
+    dangers: r.safety === null ? [] : [...(r.safety.dangers ?? [])],
+    mint: r.mint,
+    opportunityScore: r.opportunity === null ? null : r.opportunity.score,
+    preset,
+    presetVerdict: { reason: verdict.reason, verdict: verdict.verdict },
+    safetyConfidence: r.safety === null ? null : r.safety.confidence,
+    safetyScore: r.safety === null ? null : r.safety.score,
+    symbol: r.symbol ?? null,
+  };
+}
+
+async function prefetchGrounding(
+  question: string,
+  tools: ChatTools,
+  stateDir: string,
+  decisionService?: DecisionService | null,
+): Promise<PrefetchedGrounding | null> {
   const names = new Set(tools.definitions.map((d) => d.name));
   const found = findTokenInQuestion(stateDir, question);
   // A list question is about the list, not about a token whose
@@ -483,6 +552,34 @@ async function prefetchGrounding(question: string, tools: ChatTools, stateDir: s
     if (parts.length === 0) return null;
     const verdictBlock = verdict === null ? '' : `${verdict}\n`;
     const flagHistoryBlock = renderFlagHistory(flagResult, tokenResult);
+    // P4: the Guardian's decision for this token. The preset is
+    // the one the question names, else Balanced (the middle
+    // preset). A preset counts as named only when the question
+    // says "<preset> preset" or "for/on <preset>" — the bare word
+    // "safe" in "Is BB84 safe?" is generic English, not the Safe
+    // preset, and must not select it. The decision is
+    // engine-computed (preset verdict + danger + live Jupiter
+    // quote-only + proposed impact limit) and its proof goes to
+    // devnet; a failure anywhere here leaves the pending card —
+    // it never breaks the answer.
+    let decisionCard: GuardianDecisionCard | null = null;
+    if (decisionService !== undefined && decisionService !== null && tokenResult !== null) {
+      const namedPreset = (['safe', 'balanced', 'degen'] as const).find(
+        (p) =>
+          new RegExp(`\\b${p}\\s+preset\\b`, 'i').test(question) ||
+          new RegExp(`\\b(for|on|with|using)\\s+(the\\s+)?${p}\\b`, 'i').test(question),
+      );
+      const preset = namedPreset ?? 'balanced';
+      const input = decisionInputFromTokenResult(tokenResult, preset);
+      if (input !== null) {
+        try {
+          const outcome = await decisionService.decide(input);
+          decisionCard = outcome.card;
+        } catch {
+          decisionCard = null;
+        }
+      }
+    }
     return {
       text:
         `[Grounded token data for ${found.symbol ?? found.mint} — read from the radar's own files before answering. ` +
@@ -492,6 +589,7 @@ async function prefetchGrounding(question: string, tools: ChatTools, stateDir: s
         (flagHistoryBlock === null ? '' : `${flagHistoryBlock}\n`) +
         parts.join('\n'),
       renderedList: null,
+      decisionCard,
     };
   }
   const parts: string[] = [];
@@ -537,6 +635,7 @@ async function prefetchGrounding(question: string, tools: ChatTools, stateDir: s
       '\n' +
       parts.join('\n'),
     renderedList,
+    decisionCard: null,
   };
 }
 
@@ -593,9 +692,10 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     // trending list / preset lists for an intent question — is
     // fetched before the provider call, so the answer is grounded
     // even when the model never calls a tool itself.
-    const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir) : null;
+    const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null) : null;
     const grounding = prefetched?.text ?? null;
     const renderedList = prefetched?.renderedList ?? null;
+    const decisionCard = prefetched?.decisionCard ?? undefined;
     const userContent =
       grounding === null
         ? `${renderChatContext(ctx)}\n\nQuestion: ${question}`
@@ -609,7 +709,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     // payload (HTTP 400) — fall through to the text-only path.
     if (opts.tools !== undefined && provider.completeWithTools !== undefined) {
       const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent, renderedList);
-      if (loopAnswer !== null) return loopAnswer;
+      if (loopAnswer !== null) return decisionCard === undefined ? loopAnswer : { ...loopAnswer, decisionCard };
     }
     const messages: ChatMessage[] = [
       { content: SYSTEM_PROMPT, role: 'system' },
@@ -687,6 +787,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
       status: statusOut,
       toolsUsed: [],
       usage: { completionTokens: outcome.completionTokens },
+      ...(decisionCard === undefined ? {} : { decisionCard }),
     };
   }
   return { answer: ruleBasedReply(question, stateDir), engine: 'rules', runId: runIdOut, status: statusOut };
