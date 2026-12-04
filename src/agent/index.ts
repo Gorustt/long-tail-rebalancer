@@ -55,13 +55,18 @@ import {
   BreakerSignals,
 } from './policy';
 import { DecisionLog } from './decision-log';
-import { defaultState, loadAgentState, saveAgentState } from './state';
-import { executeTrade } from '../actions/rebalance';
+import { cycleGapAlarm, defaultState, generateCycleId, loadAgentState, saveAgentState } from './state';
+import { createIntent, createIntentStore, findPendingUnknown, persistIntent, type IntentRecord } from './intent';
+import { findBlockingUnknown } from './unknown-lock';
+import { lockApproval } from './approval-store';
+import { loadApprovedExits, matchApprovedExit } from './exit-approval';
+import { executeTrade, MINTS, mintFor, toRaw } from '../actions/rebalance';
+import type { TradeKind } from '../actions/revalidate';
+import { loadJupiterApiKeyFromEnv } from './context';
 import { checkSmartMoney } from '../signals/smart-money';
 import { collectBreakerSignals } from '../signals/breaker';
 import { loadHoldings } from './holdings';
-import { effectiveExecutionMode, resolveLiveContext } from './context';
-import { formatFatal, installGlobalHandlers, isSanitizedLog, logErrorLine, logLine } from './log';
+import { effectiveExecutionMode, resolveLiveContext } from './context';import { formatFatal, installGlobalHandlers, isSanitizedLog, logErrorLine, logLine } from './log';
 import { formatDecisionAlert, sendTelegram } from '../notify/telegram';
 
 // Install FIRST: the runtime's default uncaught-exception /
@@ -123,6 +128,18 @@ async function main(): Promise<void> {
   const { state: agentState, stateKnown } = mock
     ? { state: defaultState(), stateKnown: false }
     : loadAgentState(stateDir);
+  // Item 5: every cycle gets a cycleId; the state records it, and the
+  // gap alarm warns (never fails the cycle) when scheduled runs stop
+  // arriving for more than 15 minutes.
+  const cycleId = generateCycleId(nowMs);
+  agentState.lastCycleId = cycleId;
+  if (process.env.GITHUB_EVENT_NAME === 'schedule') {
+    agentState.lastScheduledCycle = new Date(nowMs).toISOString();
+  }
+  const gap = cycleGapAlarm(agentState, nowMs);
+  if (gap.alarm) {
+    logLine(`WARNING: scheduled cycle gap ${gap.gapMs}ms since last scheduled cycle ${agentState.lastScheduledCycle} — exceeds 15 minutes.`);
+  }
   // Anchor the DCA schedule on first sight — never fire "due now".
   if (agentState.lastDcaAtMs === null) agentState.lastDcaAtMs = nowMs;
 
@@ -176,20 +193,104 @@ async function main(): Promise<void> {
   const rebalance = decideRebalance(policy, valued);
   const usdcValue = valued.find((h) => h.symbol === policy.dca.payWith)?.valueUsd ?? 0;
   const dca = decideDca(policy, nowMs, agentState.lastDcaAtMs, usdcValue);
-  const combined = combineDecisions(policy, rebalance, dca, trips, valued);
+  const combined = combineDecisions(policy, rebalance, dca, trips, valued, { cycleId, nowMs });
 
-  // --- 5. Execute (dry-run default; live confirms each tx). ---
+  // --- 4b. EXIT_APPROVED wiring (Item 2 / D4): a breaker trip only
+  // produces a recommendedExit. An exit trade is created ONLY when a
+  // valid, unexpired owner approval matches (A2/A3) — otherwise the
+  // recommendation is logged and skipped, and nothing executes. ---
+  const exitApprovalByTrade = new Map<object, string>();
+  const exitApprovalIds: string[] = [];
+  if (combined.recommendedExits.length > 0) {
+    const approvals = loadApprovedExits(process.env.APPROVED_EXITS_PATH || 'config/approved-exits.json');
+    for (const exit of combined.recommendedExits) {
+      const approval = matchApprovedExit(exit, approvals, nowMs);
+      if (!approval) {
+        logLine(`EXIT_APPROVED: no matching owner approval for recommended exit ${exit.asset} $${exit.amountUsd} — exit NOT executed.`);
+        continue;
+      }
+      const exitTrade = {
+        amountUsd: Math.min(exit.amountUsd, approval.maxAmountUsd),
+        from: exit.asset,
+        reason: `EXIT_APPROVED ${approval.id}: ${exit.reason}`,
+        to: 'USDC',
+      };
+      combined.trades.push(exitTrade);
+      exitApprovalByTrade.set(exitTrade, approval.id);
+      exitApprovalIds.push(approval.id);
+    }
+  }
+
+  // --- 5. Persist intents FIRST (Stage A, Item 5), then execute. ---
+  // Mock mode is hermetic: no intents persisted, no approvals locked.
+  const intents: (IntentRecord | undefined)[] = [];
+  const intentStore = mock ? undefined : createIntentStore(stateDir);
+  for (const trade of combined.trades) {
+    if (mock) {
+      intents.push(undefined);
+      continue;
+    }
+    const isDcaTrade = trade.from === policy.dca.payWith && trade.to === policy.dca.buyCoin;
+    const approvalId = exitApprovalByTrade.get(trade);
+    const intent = createIntent({
+      amountRaw: String(toRaw(trade.amountUsd, prices[trade.from] ?? 0, MINTS[trade.from].decimals)),
+      approvalId,
+      cycleId,
+      fromMint: mintFor(trade.from, cluster),
+      kind: approvalId ? 'exit' : isDcaTrade ? 'dca' : 'rebalance',
+      reason: trade.reason,
+      toMint: mintFor(trade.to, cluster),
+    });
+    persistIntent(stateDir, intent);
+    // Dry-run never locks: no broadcast will happen, and locking
+    // would strand the approval as LOCKED. Lock only when a real
+    // broadcast is possible.
+    if (!dryRun && approvalId) lockApproval(stateDir, approvalId, intent.intentId);
+    intents.push(intent);
+  }
+
+  // --- 5b. Execute (dry-run default; live confirms each tx). ---
   const results = [];
   const txSignatures: string[] = [];
-  for (const trade of combined.trades) {
+  for (let i = 0; i < combined.trades.length; i++) {
+    const trade = combined.trades[i];
+    // Item 6 UNKNOWN lock (D-P0-3 correction B): a pending UNKNOWN
+    // intent for the same kind + mint pair blocks this trade — even
+    // when a fresh approval exists for it. Skip this trade ONLY; other
+    // trades still execute. Mock runs are hermetic (no intents
+    // persisted), so the lock check is skipped in mock mode.
+    const intent = intents[i];
+    if (intent) {
+      const blocker = findBlockingUnknown(stateDir, { fromMint: intent.fromMint, kind: intent.kind, toMint: intent.toMint });
+      if (blocker) {
+        logLine(
+          `UNKNOWN lock: skipping trade ${trade.from} -> ${trade.to} $${trade.amountUsd} — blocked by pending unknown intent ${blocker.intentId} (same ${blocker.kind} ${trade.from}->${trade.to}); a new approval does not lift the lock.`,
+        );
+        continue;
+      }
+    }
+    const isDcaTrade = trade.from === policy.dca.payWith && trade.to === policy.dca.buyCoin;
+    // Item 4 (MVP): revalidation kind mirrors the intent-kind rule in
+    // §5 above (exit > dca > rebalance) — the drift check applies to
+    // rebalance trades only; DCA and exit trades skip it.
+    const kind: TradeKind = exitApprovalByTrade.has(trade) ? 'exit' : isDcaTrade ? 'dca' : 'rebalance';
     const result = await executeTrade(trade, {
       cluster,
       connection: live?.connection,
+      driftThresholdPct: policy.driftThresholdPct,
       executionMode: dryRun ? 'dry-run' : 'live',
+      fetchFn: undefined,
+      holdings: valued,
+      intentId: intents[i]?.intentId,
+      intentStore,
+      jupiterApiKey: loadJupiterApiKeyFromEnv(),
       keypair: live?.keypair,
+      kind,
       maxSlippageBps: policy.maxSlippageBps,
+      minTradeUsd: policy.minTradeUsd,
       mockQuotes: mock,
       prices,
+      stateDir,
     });
     results.push(result);
     if (result.txSignature) txSignatures.push(result.txSignature);
@@ -197,6 +298,9 @@ async function main(): Promise<void> {
 
   // DCA schedule advances only when a DCA trade was actually planned
   // (dry-run) or confirmed (live) — a failed quote does not consume it.
+  // Item 4 (MVP): a revalidation-aborted DCA returns 'quote-failed', which never advances the clock — the DCA stays due next cycle.
+  // 'unknown' and 'expired-unresolved' NEVER advance the clock: the
+  // outcome is unresolved, so the DCA stays due next cycle (fail-closed).
   const dcaActioned = results.some(
     (r) => r.trade.from === policy.dca.payWith && r.trade.to === policy.dca.buyCoin && (r.status === 'dry-run-planned' || r.status === 'confirmed'),
   );
@@ -214,13 +318,20 @@ async function main(): Promise<void> {
 
   // --- 7. Log + state + alert ---
   log.append({
+    approvalId: exitApprovalIds.length > 0 ? exitApprovalIds[0] : undefined,
     breakerTrips: trips,
+    chain: cluster,
+    cycleId,
     dcaHalted: combined.dcaHalted,
     decision: combined.kind,
     details: { dcaStateKnown: stateKnown, priceSource, trigger: rebalance.details },
     execution: dryRun ? 'dry-run' : 'live',
+    intentId: intents.find((i) => i !== undefined)?.intentId,
     mode: client.mode,
     reason: combined.reasonParts.join(' '),
+    recommendedExit: combined.recommendedExits,
+    requestId: results[0]?.requestId,
+    router: results[0]?.quote?.router,
     smartMoneySignals: smartMoney.signals,
     timestamp: new Date(nowMs).toISOString(),
     totalUsd: Math.round(totalUsd * 100) / 100,
@@ -245,6 +356,11 @@ async function main(): Promise<void> {
     agentState.priceSource = priceSource;
     agentState.holdings = valued;
     agentState.trips = trips;
+    // Item 5: counter of committed cycles (incremented only when the
+    // cycle reaches the save) + UNKNOWN backlog, recomputed from the
+    // intent store so state.json never drifts from intents.json.
+    agentState.cycleSeq = (agentState.cycleSeq ?? 0) + 1;
+    agentState.pendingUnknownTx = findPendingUnknown(stateDir).map((i) => i.intentId);
     saveAgentState(stateDir, agentState);
   }
 

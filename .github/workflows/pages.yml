@@ -1,0 +1,470 @@
+# .github/workflows/pages.yml — Deploy the Guardian dashboard to GitHub Pages (Option A, 5-file baseline).
+# Deploy dashboard statis Guardian ke GitHub Pages (Option A, baseline 5 file).
+# Workflow ini TIDAK menjalankan npm/build/test, TIDAK memanggil API,
+# dan TIDAK memakai secret apa pun.
+#
+# NOTE — actions/configure-pages@v5 is DELIBERATELY NOT included.
+# Verified against the official action docs (2026-12-03):
+# - actions/deploy-pages README lists its requirements as: a previously
+#   uploaded artifact, permissions pages:write + id-token:write, and the
+#   github-pages environment. It never lists configure-pages as a
+#   prerequisite.
+# - actions/configure-pages action.yml: its only enablement function
+#   ("Try to enable Pages") defaults to FALSE and requires a token OTHER
+#   than GITHUB_TOKEN. Its outputs (base_url, origin, host, base_path)
+#   are unused by this design (all paths are relative; no static site
+#   generator). The enablement step is covered by the owner's manual
+#   Settings -> Pages -> Source: GitHub Actions (blocker H-2).
+# - The official GitHub Docs tutorial includes configure-pages in the
+#   canonical template, but for metadata/SSG configuration, not as a
+#   deploy prerequisite.
+#
+# REVISION v3 (2026-12-03, final review continuation):
+# - Guard 2: allowlist membership checks now go through is_enum(),
+#   which verifies isinstance(v, str) BEFORE the `in` test, so a
+#   list/dict enum value can no longer raise TypeError (unhashable)
+#   and crash the guard with a traceback. All 6 membership sites
+#   (lifecycle, advice, scoreStatus, confidenceBand, component key,
+#   component status) are hardened; no schema rule was loosened and
+#   no validation was removed.
+# - Guard 1 and Guard 3 are unchanged from v2.
+#
+# REVISION v2 (2026-12-03, final review continuation):
+# - Guard 1: explicit die() failure messages for every check (a bare
+#   `test` under set -e previously failed silently).
+# - Guard 2: explicit string-or-null validation for primaryPool and
+#   oldestPool (the only two fields whose value type was unchecked);
+#   is_num/is_int now reject non-finite numbers (inf/-inf/nan, and
+#   ints too large to convert to float, which JSON.parse reads as
+#   Infinity) — see the audit in the review report for which parts are
+#   source requirements and which are guard hardening [G].
+# - Guard 3: non-UTF-8 (binary) content is rejected BEFORE scanning,
+#   and the scan itself uses grep -a (binary-as-text) so no content
+#   is skipped the way -I skipped binary files. Fail-closed exit-code
+#   handling is preserved (match = fail, no match = pass, error = fail).
+name: Deploy dashboard to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/dashboard/site/**'
+      - 'state-demo/intelligence.json'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Stage Pages artifact (allowlist only, explicit cp per file)
+        run: |
+          set -euo pipefail
+          rm -rf _pages
+          mkdir -p _pages/site _pages/state-demo
+          cp src/dashboard/site/index.html src/dashboard/site/app.js \
+             src/dashboard/site/style.css _pages/site/
+          cp state-demo/intelligence.json _pages/state-demo/
+          touch _pages/.nojekyll
+
+      - name: Guard 1 — exact artifact filesystem allowlist
+        run: |
+          set -euo pipefail
+          die() { echo "GUARD 1 FAIL: $*" >&2; exit 1; }
+          # 0. Artifact root must be a real directory, not a symlink.
+          test -d _pages || die '_pages is not a directory'
+          test ! -L _pages || die '_pages is a symlink, not a real directory'
+          # 1. Exact typed entry list: EVERY filesystem entry under _pages,
+          #    with its type (d=directory, f=regular file, l=symlink,
+          #    s=socket, p=FIFO, b/c=device). Any unexpected entry — extra
+          #    file, hidden file, symlink, special file, extra directory —
+          #    changes the list and fails the diff. A count-only check
+          #    (find | wc -l) would NOT catch a wrong file at the same count.
+          printf '%s\n' \
+            'd ./site' \
+            'd ./state-demo' \
+            'f ./.nojekyll' \
+            'f ./site/app.js' \
+            'f ./site/index.html' \
+            'f ./site/style.css' \
+            'f ./state-demo/intelligence.json' > /tmp/expected-entries.txt
+          (cd _pages && find . -mindepth 1 -printf '%y %p\n' | LC_ALL=C sort) > /tmp/actual-entries.txt || die 'cannot list _pages'
+          diff -u /tmp/expected-entries.txt /tmp/actual-entries.txt || die 'artifact entry list does not match the allowlist (see diff above)'
+          # 2. Defense in depth: no runtime state directory, no symlinks
+          #    (both already covered by the exact comparison above, stated
+          #    explicitly for auditability).
+          test ! -e _pages/state || die '_pages/state exists (runtime state must never be in the artifact)'
+          test -z "$(cd _pages && find . -type l)" || die 'symlink found in _pages'
+          # 3. The four content files must be non-empty regular files.
+          #    (.nojekyll is empty by design and is not checked for size.)
+          for f in site/index.html site/app.js site/style.css state-demo/intelligence.json; do
+            test -f "_pages/$f" || die "_pages/$f is not a regular file"
+            test ! -L "_pages/$f" || die "_pages/$f is a symlink"
+            test -s "_pages/$f" || die "_pages/$f is empty"
+          done
+          echo 'GUARD 1 PASS: artifact contains exactly the 5 allowlisted files.'
+
+      - name: Guard 2 — fixture schema validation
+        run: |
+          python3 - <<'PY'
+          import json
+          import math
+          import re
+          import sys
+          from datetime import datetime
+
+          # --- Constants (src/intelligence/types.ts, src/intelligence/snapshot.ts) ---
+          ADVICE = {'INSUFFICIENT_DATA', 'AVOID', 'HIGH_RISK', 'INVESTIGATE', 'WATCHLIST'}
+          LIFECYCLE = {'NEW_POOL', 'ESTABLISHED', 'MATURE', 'UNKNOWN'}
+          SCORE_STATUS = {'PROVISIONAL', 'FINAL'}
+          CONF_BAND = {'FULL', 'LOW_CONFIDENCE', 'INSUFFICIENT_DATA'}
+          COMP_STATUS = {'COMPUTABLE', 'NOT_COMPUTABLE'}
+          WEIGHTS = {'M': 15, 'L': 20, 'O': 15, 'H': 20, 'D': 10, 'A': 10}
+          NAMES = {'M': 'Momentum', 'L': 'Liquidity Quality', 'O': 'Organic Activity',
+                   'H': 'Holder Distribution', 'D': 'Developer Risk', 'A': 'Trading Anomalies'}
+          ROOT_KEYS = {'version', 'generatedAt', 'source', 'mode', 'tokens', 'screenedOut', 'stats'}
+          STATS_KEYS = {'discoveredPools', 'distinctTokens', 'screenedOut', 'scored', 'apiCalls'}
+          TOKEN_KEYS = {'mint', 'symbol', 'name', 'lifecycle', 'primaryPool', 'oldestPool',
+                        'components', 'composite', 'coveragePct', 'scoreStatus', 'confidencePct',
+                        'confidenceBand', 'advice', 'flags', 'missing', 'facts', 'fetchedAt'}
+          FACT_KEYS = {'priceUsd', 'marketCapUsd', 'totalReserveUsd', 'volumeH24Usd',
+                       'top10SumPct', 'top1Pct', 'holderCount', 'holderTrend7dPct',
+                       'uniqueTradersH24', 'poolCreatedAt', 'poolCount', 'mcLiqRatio'}
+          FACTS_NUM_NULL = ['priceUsd', 'marketCapUsd', 'totalReserveUsd', 'volumeH24Usd',
+                            'top10SumPct', 'top1Pct', 'holderCount', 'holderTrend7dPct',
+                            'uniqueTradersH24', 'mcLiqRatio']
+          COMP_KEYS = {'key', 'name', 'weight', 'status', 'score', 'band', 'evidence', 'missing'}
+          SCREENED_KEYS = {'mint', 'symbol', 'reasons'}
+          SECRET_RES = [re.compile(p) for p in (
+              r'CG-[A-Za-z0-9_-]{8,}',
+              r'gho_[A-Za-z0-9]{20,}',
+              r'ghp_[A-Za-z0-9]{20,}',
+              r'github_pat_[A-Za-z0-9_]{20,}',
+              r'sk-[A-Za-z0-9]{20,}',
+              r'-----BEGIN [A-Z ]*PRIVATE KEY-----',
+          )]
+          # Strict ISO 8601 with a MANDATORY timezone designator (Z or +-HH:MM).
+          # The pipeline emits Date.toISOString() (UTC, 'Z', radar.ts:493).
+          # The repo validator (snapshot.ts:49-51 isIso) accepts anything
+          # Date.parse accepts, which is broader (timezone-less and non-ISO
+          # strings). This stricter rule is a deliberate guard-level [G]
+          # tightening: a timestamp without a timezone is ambiguous.
+          ISO_TS_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$')
+
+          def fail(msg):
+              print(f'GUARD 2 FAIL: {msg}', file=sys.stderr)
+              sys.exit(1)
+
+          def _finite(v):
+              # True only if v is representable as a finite IEEE-754 double
+              # (the JavaScript number type). Rejects inf/-inf/nan, and ints so
+              # large that float() overflows (which JSON.parse would read as
+              # Infinity). JSON itself has no Infinity/NaN literals.
+              try:
+                  return math.isfinite(float(v))
+              except (OverflowError, ValueError):
+                  return False
+
+          def is_num(v):
+              # bool is a subclass of int in Python: True == 1.
+              # Reject booleans wherever a number is expected, and reject
+              # non-finite numbers (see _finite).
+              return isinstance(v, (int, float)) and not isinstance(v, bool) and _finite(v)
+
+          def is_int(v):
+              return isinstance(v, int) and not isinstance(v, bool) and _finite(v)
+
+          def is_enum(v, allowed):
+              # Membership on a set/dict requires a hashable value; a list/dict
+              # input would raise TypeError (unhashable) instead of failing cleanly.
+              # Check the type first so untrusted JSON can never crash the guard.
+              return isinstance(v, str) and v in allowed
+
+          def is_strict_iso(s):
+              if not isinstance(s, str):
+                  return False
+              if not ISO_TS_RE.match(s):
+                  return False
+              try:
+                  datetime.fromisoformat(s.replace('Z', '+00:00'))
+                  return True
+              except ValueError:
+                  return False
+
+          def reject_constant(x):
+              # Python's json accepts NaN/Infinity by default; JSON.parse does not.
+              raise ValueError(f'non-standard JSON constant: {x}')
+
+          def secret_scan(v, where, errors):
+              if isinstance(v, str):
+                  for rx in SECRET_RES:
+                      if rx.search(v):
+                          errors.append(f'secret-like pattern in {where}')
+              elif isinstance(v, list):
+                  for i, item in enumerate(v):
+                      secret_scan(item, f'{where}[{i}]', errors)
+              elif isinstance(v, dict):
+                  for k, val in v.items():
+                      secret_scan(val, f'{where}.{k}', errors)
+
+          def exact_keys(obj, expected, where):
+              if set(obj) != expected:
+                  missing = sorted(expected - set(obj))
+                  extra = sorted(set(obj) - expected)
+                  fail(f'{where} keys must be exactly {sorted(expected)} (missing={missing}, extra={extra})')
+
+          def main():
+              path = '_pages/state-demo/intelligence.json'
+              try:
+                  with open(path, 'r', encoding='utf-8') as f:
+                      d = json.load(f, parse_constant=reject_constant)
+              except ValueError as e:
+                  fail(f'not parseable JSON: {e}')
+              except OSError as e:
+                  fail(f'cannot read fixture: {e}')
+              if not isinstance(d, dict):
+                  fail('root is not an object')
+              exact_keys(d, ROOT_KEYS, 'root')
+              # version is the literal type 1 (types.ts RadarSnapshot:128).
+              # is_int rejects True (bool) and 1.0 (float); == 1 alone would not.
+              # [G] note: the TS contract is "number equal to 1" (1.0 === 1 in JS);
+              # requiring integer representation is guard hardening, not a source rule.
+              if not is_int(d['version']) or d['version'] != 1:
+                  fail('version must be the integer 1')
+              # generatedAt: ISO form ONLY — any value passes (NOT pinned to a timestamp).
+              if not is_strict_iso(d['generatedAt']):
+                  fail('generatedAt must be strict ISO 8601 with a timezone (e.g. 2026-12-02T13:31:06.691Z)')
+              if d['source'] != 'coingecko-pro':
+                  fail("source must be 'coingecko-pro'")
+              if d['mode'] != 'live':
+                  fail("mode must be 'live'")
+              tokens = d['tokens']
+              if not isinstance(tokens, list) or not 1 <= len(tokens) <= 8:
+                  fail('tokens must be an array of 1..8 items (pipeline cap MAX_TOKENS=8)')
+              screened = d['screenedOut']
+              if not isinstance(screened, list):
+                  fail('screenedOut must be an array')
+              stats = d['stats']
+              if not isinstance(stats, dict):
+                  fail('stats must be an object')
+              exact_keys(stats, STATS_KEYS, 'stats')
+              for k in sorted(STATS_KEYS):
+                  if not is_int(stats[k]) or stats[k] < 0:
+                      fail(f'stats.{k} must be a non-negative integer')
+              if stats['scored'] != len(tokens):
+                  fail('stats.scored must equal len(tokens)')
+              if stats['screenedOut'] != len(screened):
+                  fail('stats.screenedOut must equal len(screenedOut)')
+              for i, it in enumerate(screened):
+                  w = f'screenedOut[{i}]'
+                  if not isinstance(it, dict):
+                      fail(f'{w} must be an object')
+                  exact_keys(it, SCREENED_KEYS, w)
+                  if not isinstance(it['mint'], str) or not it['mint']:
+                      fail(f'{w}.mint must be a non-empty string')
+                  if it['symbol'] is not None and not isinstance(it['symbol'], str):
+                      fail(f'{w}.symbol must be a string or null')
+                  if not isinstance(it['reasons'], list) or not all(isinstance(x, str) for x in it['reasons']):
+                      fail(f'{w}.reasons must be an array of strings')
+              for i, t in enumerate(tokens):
+                  w = f'tokens[{i}]'
+                  if not isinstance(t, dict):
+                      fail(f'{w} must be an object')
+                  exact_keys(t, TOKEN_KEYS, w)
+                  if not isinstance(t['mint'], str) or not t['mint']:
+                      fail(f'{w}.mint must be a non-empty string')
+                  if t['symbol'] is not None and not isinstance(t['symbol'], str):
+                      fail(f'{w}.symbol must be a string or null')
+                  if t['name'] is not None and not isinstance(t['name'], str):
+                      fail(f'{w}.name must be a string or null')
+                  if not is_enum(t['lifecycle'], LIFECYCLE):
+                      fail(f'{w}.lifecycle not in allowlist')
+                  # primaryPool / oldestPool: string | null (types.ts:88-89).
+                  # Added in this revision — the previous guard only proved their
+                  # presence via exact_keys, not their value type.
+                  if t['primaryPool'] is not None and not isinstance(t['primaryPool'], str):
+                      fail(f'{w}.primaryPool must be a string or null')
+                  if t['oldestPool'] is not None and not isinstance(t['oldestPool'], str):
+                      fail(f'{w}.oldestPool must be a string or null')
+                  if not is_enum(t['advice'], ADVICE):
+                      fail(f'{w}.advice not in allowlist')
+                  if not is_enum(t['scoreStatus'], SCORE_STATUS):
+                      fail(f'{w}.scoreStatus not in allowlist')
+                  if not is_enum(t['confidenceBand'], CONF_BAND):
+                      fail(f'{w}.confidenceBand not in allowlist')
+                  if not is_num(t['confidencePct']) or not 0 <= t['confidencePct'] <= 100:
+                      fail(f'{w}.confidencePct must be a number 0-100')
+                  if not is_num(t['coveragePct']) or not 0 <= t['coveragePct'] <= 100:
+                      fail(f'{w}.coveragePct must be a number 0-100')
+                  comp = t['composite']
+                  if comp is not None and (not is_num(comp) or not 0 <= comp <= 100):
+                      fail(f'{w}.composite must be a number 0-100 or null')
+                  comps = t['components']
+                  if not isinstance(comps, list):
+                      fail(f'{w}.components must be an array')
+                  # Validate each component is an object BEFORE reading its fields.
+                  for j, c in enumerate(comps):
+                      if not isinstance(c, dict):
+                          fail(f'{w}.components[{j}] must be an object')
+                      if not is_enum(c.get('key'), WEIGHTS):
+                          fail(f'{w}.components[{j}].key not in allowlist')
+                  keys = sorted(c['key'] for c in comps)
+                  if keys != sorted(WEIGHTS):
+                      fail(f'{w}.components must contain exactly the keys {sorted(WEIGHTS)}')
+                  for j, c in enumerate(comps):
+                      cw = f'{w}.components[{j}]'
+                      exact_keys(c, COMP_KEYS, cw)
+                      if c['name'] != NAMES[c['key']]:
+                          fail(f"{cw}.name must be {NAMES[c['key']]}")
+                      if not is_num(c['weight']) or c['weight'] != WEIGHTS[c['key']]:
+                          fail(f"{cw}.weight must be {WEIGHTS[c['key']]}")
+                      if not is_enum(c['status'], COMP_STATUS):
+                          fail(f'{cw}.status not in allowlist')
+                      if c['score'] is not None and not is_num(c['score']):
+                          fail(f'{cw}.score must be a number or null')
+                      if c['status'] == 'COMPUTABLE':
+                          if not is_num(c['score']) or not 0 <= c['score'] <= 100:
+                              fail(f'{cw}.score must be a number 0-100 when COMPUTABLE')
+                      if c['status'] == 'NOT_COMPUTABLE' and c['score'] is not None:
+                          fail(f'{cw}.score must be null when NOT_COMPUTABLE')
+                      if c['band'] is not None and not isinstance(c['band'], str):
+                          fail(f'{cw}.band must be a string or null')
+                      if not isinstance(c['evidence'], list) or not all(isinstance(x, str) for x in c['evidence']):
+                          fail(f'{cw}.evidence must be an array of strings')
+                      if not isinstance(c['missing'], list) or not all(isinstance(x, str) for x in c['missing']):
+                          fail(f'{cw}.missing must be an array of strings')
+                  if not isinstance(t['flags'], list) or not all(isinstance(x, str) for x in t['flags']):
+                      fail(f'{w}.flags must be an array of strings')
+                  if not isinstance(t['missing'], list) or not all(isinstance(x, str) for x in t['missing']):
+                      fail(f'{w}.missing must be an array of strings')
+                  facts = t['facts']
+                  if not isinstance(facts, dict):
+                      fail(f'{w}.facts must be an object')
+                  exact_keys(facts, FACT_KEYS, f'{w}.facts')
+                  for k in FACTS_NUM_NULL:
+                      if facts[k] is not None and not is_num(facts[k]):
+                          fail(f'{w}.facts.{k} must be a number or null')
+                  if not is_int(facts['poolCount']) or facts['poolCount'] < 0:
+                      fail(f'{w}.facts.poolCount must be a non-negative integer')
+                  if facts['poolCreatedAt'] is not None and not is_strict_iso(facts['poolCreatedAt']):
+                      fail(f'{w}.facts.poolCreatedAt must be strict ISO 8601 with a timezone or null')
+                  if not is_strict_iso(t['fetchedAt']):
+                      fail(f'{w}.fetchedAt must be strict ISO 8601 with a timezone')
+              errors = []
+              secret_scan(d, 'snapshot', errors)
+              if errors:
+                  fail('; '.join(errors))
+              print(f"GUARD 2 PASS: {len(tokens)} tokens, source={d['source']}, mode={d['mode']}, generatedAt={d['generatedAt']}")
+
+          main()
+          PY
+
+      - name: Guard 3 — artifact content security scan
+        run: |
+          set -euo pipefail
+          die() { echo "GUARD 3 FAIL: $*" >&2; exit 1; }
+          test -d _pages || die '_pages is not a directory'
+          # 0. Reject non-text content BEFORE scanning: every file under _pages
+          #    must decode as UTF-8. (The artifact is 5 known text files; a binary
+          #    file has no place here. Empty files pass: b''.decode() == ''.)
+          #    A file containing NUL bytes is still valid UTF-8 and passes this
+          #    gate — it is then scanned as text by grep -a in step 1.
+          python3 - <<'PY'
+          import os
+          import sys
+          for root, _dirs, names in os.walk('_pages'):
+              for name in names:
+                  p = os.path.join(root, name)
+                  try:
+                      with open(p, 'rb') as f:
+                          f.read().decode('utf-8')
+                  except OSError as e:
+                      print(f'GUARD 3 FAIL: cannot read {p}: {e}', file=sys.stderr)
+                      sys.exit(1)
+                  except UnicodeDecodeError:
+                      print(f'GUARD 3 FAIL: non-text (non-UTF-8) content in {p}', file=sys.stderr)
+                      sys.exit(1)
+          PY
+          # 1. Scan ALL content as text (grep -a): binary bytes are scanned too,
+          #    not skipped the way -I skips them. Patterns: mirror of
+          #    snapshot.ts SECRET_RES (lines 26-33) plus the key-name assignment
+          #    and Slack patterns from scripts/check-no-secrets.sh, plus local
+          #    sensitive paths. One pattern per line; grep -f ORs them.
+          #    NOTE: the repo's own check-no-secrets.sh swallows grep errors
+          #    (2>/dev/null + || true) — it must NOT be reused here. This guard
+          #    captures grep's exit code explicitly:
+          #      0 = match found (FAIL), 1 = no match (PASS), 2 = execution error (FAIL).
+          #    An execution error is NEVER mistaken for "no matches".
+          cat > /tmp/scan-patterns.txt <<'PATTERNS'
+          CG-[A-Za-z0-9_-]{8,}
+          ghp_[A-Za-z0-9]{20,}
+          gho_[A-Za-z0-9]{20,}
+          github_pat_[A-Za-z0-9_]{20,}
+          sk-[A-Za-z0-9]{20,}
+          xox[baprs]-[A-Za-z0-9-]{10,}
+          -----BEGIN [A-Z ]*PRIVATE KEY-----
+          BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY
+          (COINGECKO_API_KEY|WALLET_SECRET_KEY|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)["']?[[:space:]]*[=:][[:space:]]*(["'][^"'\\,[:space:]]{8,}["']|[A-Za-z0-9_/${}:]{16,})
+          /home/hatch
+          /Users/
+          PATTERNS
+          set +e
+          # -n is REQUIRED: without it grep prints "file:content", and
+          # cut -d: -f1-2 would then print "file:<first colon-delimited chunk of
+          # the matched line>" — i.e. part of the matched content, which may
+          # itself contain a secret. With -n the format is "file:lineno:content"
+          # and fields 1-2 are always file + numeric line number, never content.
+          grep -r -a -n -E -f /tmp/scan-patterns.txt _pages > /tmp/scan-hits.txt 2> /tmp/scan-errors.txt
+          scan_rc=$?
+          set -e
+          case "$scan_rc" in
+            0)
+              echo 'GUARD 3 FAIL: secret-like or sensitive-path matches found (file:line only — matched text is never printed, it may contain the secret itself):' >&2
+              cut -d: -f1-2 /tmp/scan-hits.txt | sort -u >&2
+              exit 1
+              ;;
+            1)
+              echo 'GUARD 3 PASS: no secret-like or sensitive-path matches in the artifact.'
+              ;;
+            *)
+              echo "GUARD 3 FAIL: scan execution error (grep exit $scan_rc):" >&2
+              cat /tmp/scan-errors.txt >&2
+              exit 1
+              ;;
+          esac
+          # 2. An env file must never be in the artifact at all (even an empty one).
+          test ! -e _pages/.env || die '_pages/.env exists'
+          test ! -e _pages/.env.local || die '_pages/.env.local exists'
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _pages
+          # REQUIRED: include-hidden-files defaults to false, which would
+          # silently drop .nojekyll from the artifact. The 5-file manifest
+          # in §E is only honored with this set to true.
+          include-hidden-files: true
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

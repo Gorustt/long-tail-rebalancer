@@ -112,6 +112,15 @@ export interface ScoredToken {
     holderTrend7dPct: number | null;
     uniqueTradersH24: number | null;
     poolCreatedAt: string | null;
+    /**
+     * Phase 1: the discovery receipt time of the poll that produced
+     * this observation (per-poll value). Cross-poll retention is
+     * Phase 2 (checkpoint) — until then this is NOT a retained
+     * first-seen across polls. Optional (not required) so existing
+     * ScoredToken literals elsewhere keep typechecking: the field is
+     * additive and nullable (v1.1 §3.3.4); runRadar always sets it.
+     */
+    firstSeenAt?: string | null;
     poolCount: number;
     mcLiqRatio: number | null;
   };
@@ -124,6 +133,28 @@ export interface ScreenedOut {
   reasons: string[];
 }
 
+/**
+ * A merged candidate that did not get one of the 8 per-token fetch
+ * slots (MVP-P0-1-SLOT, v1.1 §3.2.4, extended v1.2 §3.5). This is an
+ * audit record of what was considered, not a screened-out token:
+ * a dropped candidate was never fetched (no observation, no score,
+ * no history observation/score row). poolCreatedAt is from the
+ * retained pool (v1.2 §3.2); firstSeenAt is the discovery receipt
+ * time of this poll in Phase 1 (no checkpoint yet).
+ */
+export interface DroppedCandidate {
+  mint: string;
+  symbol: string | null;
+  discoverySource: 'trending_pools' | 'new_pools';
+  /** Address of the retained pool (v1.2 §3.2). */
+  discoveryPoolAddress: string | null;
+  /** True when the mint also appears in the other discovery source. */
+  alsoInOtherSource: boolean;
+  poolCreatedAt: string | null;
+  firstSeenAt: string | null;
+  reason: 'slot-cap'; // the only reason in this stage
+}
+
 export interface RadarSnapshot {
   version: 1;
   generatedAt: string;
@@ -132,12 +163,37 @@ export interface RadarSnapshot {
   mode: 'live';
   tokens: ScoredToken[];
   screenedOut: ScreenedOut[];
+  /**
+   * Candidates that did not get a fetch slot (MVP-P0-1-SLOT).
+   * Optional (not required) so existing RadarSnapshot literals
+   * elsewhere keep typechecking: the field is additive (v1.1 §3.2.4);
+   * runRadar always sets it (empty array when nothing was dropped).
+   */
+  droppedCandidates?: DroppedCandidate[];
   stats: {
     discoveredPools: number;
     distinctTokens: number;
     screenedOut: number;
     scored: number;
     apiCalls: number;
+    /**
+     * MVP-P0-1 discovery stats (v1.1 §3.7). Optional (not required)
+     * so existing stats literals elsewhere keep typechecking;
+     * runRadar always sets them. newMints is NOT here — it needs a
+     * checkpoint to compare against (Phase 2).
+     */
+    discoveredPoolsTrending?: number;
+    discoveredPoolsNew?: number;
+    /** Number of dropped candidates (length of droppedCandidates). */
+    droppedCandidates?: number;
+    /** new_pools calls attempted, including failed ones. */
+    newPoolsCalls?: number;
+    /** Discovery sources that succeeded, in fetch order. */
+    discoverySources?: string[];
+    /** Fallback / cap-hit warnings for this poll (D-3, v1.1 §3.6). */
+    discoveryWarnings?: string[];
+    /** New mints whose firstSeenAt was NOT persisted because the checkpoint write failed (T32). */
+    firstSeenUnpersisted?: string[];
   };
 }
 

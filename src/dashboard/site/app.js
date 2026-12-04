@@ -3,8 +3,9 @@
    state, decision log. Public demo data comes from state-demo/ (Token Radar
    falls back to the committed Gate 3 snapshot when runtime state is absent).
    Token Radar is read-only (state/intelligence.json snapshot); the AI Chat
-   is a mock — keyword answers computed in-page from the already-loaded
-   local data, no network, no live AI. */
+   calls the Guardian Backend API (POST /api/chat, same origin) — there is
+   no in-page answer router and no LLM endpoint is ever contacted from
+   this page. */
 const chatData = { state: null, log: [], radar: null };
 async function load() {
   // Each section loads independently: a missing state.json must not block
@@ -39,9 +40,21 @@ async function load() {
     const logText = await logResp.text();
     document.getElementById('log').textContent = logText.split('\n').filter(Boolean).slice(-10).join('\n') || 'No decisions yet.';
     chatData.log = logText.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    // P0-5: demo label for the Decision Log. The <pre> above shows the
+    // last 10 lines, so the label describes exactly those displayed
+    // entries. Shown only when a displayed entry carries mode 'demo'
+    // or priceSource 'mock' — both are real fields on the stored
+    // entries (G-E10: the current log is 10 mock cycles). A live log
+    // (mode 'pro', no mock priceSource) shows no label.
+    const logLabelEl = document.getElementById('log-label');
+    if (logLabelEl) {
+      logLabelEl.hidden = !chatData.log.slice(-10).some(e => e && (e.mode === 'demo' || e.priceSource === 'mock'));
+    }
   } catch {
     document.getElementById('log').textContent = 'No decisions yet.';
     chatData.log = [];
+    const logLabelEl = document.getElementById('log-label');
+    if (logLabelEl) logLabelEl.hidden = true;
   }
   // Token Radar (P0-1/P0-2): read-only snapshot with transparency meta.
   // Primary: ../state/intelligence.json (runtime state, gitignored).
@@ -195,7 +208,7 @@ async function load() {
           <td><span class="${trendCls}">${trend}</span></td>
           <td><span class="conf-text">${confText}</span><span class="conf-bar" title="${esc(confTitle)}"><span class="conf-fill ${confBarCls}" style="width:${conf === null ? 0 : conf}%"></span></span></td>
           <td class="rationale">${rationale}</td>
-          <td><button type="button" class="actions-btn" disabled title="Token Analysis — next phase" aria-label="Actions for ${esc(t.symbol ?? 'token')} (Token Analysis — next phase)">…</button></td>
+          <td><button type="button" class="actions-btn analyze-btn" data-mint="${esc(t.mint ?? '')}" aria-label="Analyze ${esc(t.symbol ?? 'token')}">Analyze</button></td>
         </tr>`;
       }).join('');
     }
@@ -276,38 +289,478 @@ async function load() {
     }
   } catch { /* keep the breaker list as rendered */ }
 }
-const FALLBACK = "I'm a mock demo assistant (no live AI connected). I can answer about your portfolio, last decision, radar top tokens, breaker status, or safeguards — all from local files.";
-const SAFEGUARDS = 'Safeguards (dry-run only): LIVE_MAINNET is OFF and no real funds are used — trades are planned, never sent. There is no auto-exit: a tripped breaker only produces a recommendedExit, and execution needs an explicit owner EXIT_APPROVED. There is no automatic retry of a failed or unknown transaction, and an UNKNOWN outcome is fail-closed (it blocks new orders that could duplicate it). Full P-5 risk score is Stage 2 — not enforced yet. MVP trades are gated by basic size, slippage, and balance checks only.';
-function chatAnswer(q) {
-  const s = (q || '').toLowerCase();
-  const st = chatData.state, log = chatData.log, radar = chatData.radar;
-  if (/portfolio|holdings|balance/.test(s)) {
-    if (!st) return 'Portfolio data is not available yet — no state file has been written.';
-    return `Total: $${st.totalUsd}` + (st.holdings || []).map(h => `\n${h.symbol}: ${h.amount} @ $${h.priceUsd} = $${h.valueUsd}`).join('');
+// AI Chat — Guardian Backend API (Stage D3). The in-page keyword mock
+// router was REMOVED: answers come only from POST /api/chat on the same
+// origin. There is deliberately no in-page fallback: if the backend is
+// unreachable the chat says so and the rest of the dashboard keeps
+// working. The browser never contacts any LLM endpoint.
+const CHAT_UNAVAILABLE = 'Guardian backend is unavailable — start the local server (npm run build && node dist/src/server/main.js) and retry.';
+
+// P0-3: renderChatResponse takes whether the request that produced
+// this response carried a mint. When a mint was requested but the
+// backend found no stored record for it (recordFound: false), the
+// status line says so explicitly instead of a silent '—'; the
+// backend's note is shown in #chat-note as before. Without a
+// requested mint, the old behavior is kept ('—', no marker).
+function renderChatResponse(data, mintRequested) {
+  const out = document.getElementById('chat-out');
+  const statusEl = document.getElementById('chat-status');
+  const engineEl = document.getElementById('chat-engine');
+  const runIdEl = document.getElementById('chat-runid');
+  const noteEl = document.getElementById('chat-note');
+  out.textContent = data.answer;
+  // Analysis status verbatim in its own element ('—' when null,
+  // 'Not yet analyzed' when a mint was requested but has no record).
+  if (statusEl) statusEl.textContent = data.status ?? (data.recordFound === false && mintRequested ? 'Not yet analyzed' : '—');
+  if (runIdEl) runIdEl.textContent = data.runId ? `(run ${data.runId})` : '';
+  // Engine identity: 'Gemini' only when the LLM answered with a model
+  // name; anything else is the rules fallback.
+  if (engineEl) engineEl.textContent = (data.engine === 'llm' && data.model) ? 'Gemini' : 'Rules Fallback';
+  // Note shown when present. When the daily limit blocks the call, the
+  // limit message is shown FIRST and the backend note (if any) after it —
+  // the not-analyzed note must never hide the limit fact (P0-3 correction).
+  const limitNote = data.limitReached ? 'Daily chat limit reached — the answer below is the rules fallback.' : '';
+  const note = [limitNote, data.note].filter(Boolean).join(' ');
+  if (noteEl) {
+    noteEl.textContent = note;
+    noteEl.hidden = !note;
   }
-  if (/last decision|what did you do|trade/.test(s)) {
-    const last = log[log.length - 1];
-    if (!last) return 'Last-decision data is not available yet — no decision has been logged.';
-    const trades = (last.trades || []).map(t => `- ${t.trade ? `${t.trade.from} → ${t.trade.to} $${t.trade.amountUsd}` : JSON.stringify(t)} (${t.status})`).join('\n');
-    return `Last decision (${last.timestamp}): ${last.decision} — ${last.reason}` + (trades ? `\nTrades:\n${trades}` : '\nNo trades in this decision.');
-  }
-  if (/radar|top token|best token/.test(s)) {
-    if (!radar) return 'No radar data yet — no radar snapshot has been written.';
-    const top = [...(radar.tokens || [])].sort((a, b) => (b.composite ?? 0) - (a.composite ?? 0)).slice(0, 3);
-    return top.length ? `Top radar tokens (snapshot ${radar.generatedAt}):\n` + top.map(t => `${t.symbol ?? '—'} — score ${t.composite ?? 0} — ${t.advice} — ${t.lifecycle}`).join('\n') : 'Radar data is available, but the latest snapshot has no scored tokens.';
-  }
-  if (/breaker|risk|exit/.test(s)) {
-    const trips = (st && st.trips) || [];
-    const tripText = trips.length ? trips.map(t => `${t.symbol} TRIPPED — ${t.reasons.join(' ')}`).join('\n') : 'No breaker trip recorded in the current state.';
-    const last = log[log.length - 1];
-    const exits = last && last.recommendedExit ? (Array.isArray(last.recommendedExit) ? last.recommendedExit : [last.recommendedExit]) : [];
-    const exitText = exits.length ? exits.map(e => `Recommended exit (needs owner approval): ${e.asset} $${e.amountUsd}`).join('\n') : 'No recommended exit is awaiting owner approval.';
-    return `Circuit breaker:\n${tripText}\n${exitText}`;
-  }
-  if (/dry-run|dry run|real money|safe|safeguard/.test(s)) return SAFEGUARDS;
-  return FALLBACK;
 }
-document.getElementById('chat-send').addEventListener('click', () => {
-  document.getElementById('chat-out').textContent = chatAnswer(document.getElementById('chat-q').value);
+
+// P0-1: the last record rendered in #section-strategies (P0-2). The
+// 503 note references its runId when it is the recorded fixture
+// analysis for the mint just analyzed — never invented, only read
+// from a record this page actually loaded.
+let lastStrategiesRecord = null;
+
+// G-1 (D-4 Workstream B): central in-flight guard for runAnalysis.
+// ONE module-level flag is the authoritative guard — NOT the disabled
+// state of any button, because renderRadar replaces the Radar rows
+// on every sort/filter/search and a re-render can drop a row
+// button's disabled state mid-run. Checked FIRST in runAnalysis
+// (before the empty-mint check); set before the fetch; reset ONLY
+// in the finally block, so no path — including a network throw —
+// can leave it stuck. No queue: an ignored request is never run later.
+let analysisInFlight = false;
+
+// G-2 (D-4 Workstream C): the last Analysis record successfully
+// DISPLAYED by runAnalysis (after the GET re-read). The ONLY source
+// is the stored record rendered by renderAnalysisRecord — never the
+// POST body. Used ONLY as the chat fallback when the question names
+// no explicit mint or runId (Explicit Context Precedence rule 4).
+// NEVER updated on any failure path (re-read failure, 503, 400, 429,
+// network throw), so a failed analysis cannot damage the last valid
+// context. Never read by the Strategies panel (that uses
+// lastStrategiesRecord, a different record).
+let lastAnalysisMint = null;
+let lastAnalysisRunId = null;
+
+// G-2: strict runId recognizer. runIds are generated by generateRunId
+// (src/analysis/analyze.ts) as `analysis-<ISO 8601 UTC with
+// millis>-<6 lowercase hex>`. Anything that does not match exactly
+// is NOT a runId — a loose pattern would misread ordinary words
+// (R12: the bare word "analysis" must never count as a runId).
+const RUN_ID_RE = /\banalysis-\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z-[0-9a-f]{6}\b/;
+function runIdFromQuestion(q) {
+  const m = (q || '').match(RUN_ID_RE);
+  return m ? m[0] : null;
+}
+
+// P0-2: Strategies panel — renders ONE stored AnalysisRecord verbatim.
+// Data comes only from GET /api/analysis/:runId (D1, no new route).
+// Render-only: the status is never recomputed in the browser, only
+// displayed. All record strings go through textContent, never innerHTML,
+// so they are shown word-for-word and cannot inject markup. The RO-01 /
+// RO-02 line in the markup is static text reflecting the current config
+// (absoluteLiquidityThresholdUsd and momentum.* are null in
+// config/analysis.json); it is not derived from the record, because the
+// dashboard has no config source.
+function renderStrategiesRecord(record) {
+  const panel = document.getElementById('section-strategies');
+  if (!panel || !record || typeof record !== 'object') return;
+  if (typeof record.runId === 'string' && record.runId.length > 0) lastStrategiesRecord = record;
+  const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+  setText('strat-status', typeof record.status === 'string' ? record.status : '—');
+  setText('strat-mint', typeof record.mint === 'string' ? record.mint : '—');
+  setText('strat-runid', typeof record.runId === 'string' && record.runId.length > 0 ? `(run ${record.runId})` : '');
+  setText('strat-pools', typeof record.validPoolCount === 'number' ? String(record.validPoolCount) : '—');
+  const prov = [record.endpoint, record.fetchedAt, record.freshness].filter(v => typeof v === 'string' && v.length > 0);
+  setText('strat-provenance', prov.length ? prov.join(' · ') : '—');
+  // P0-5b: the source label comes ONLY from the stored record.origin.
+  // source, endpoint, URL, and server mode are NEVER read for it.
+  // A legacy record without origin reads as 'Origin unknown'.
+  const originLabel =
+    record.origin === 'live' ? 'Live'
+    : record.origin === 'fixture' ? 'Fixture'
+    : 'Origin unknown';
+  setText('strat-origin', originLabel);
+  // Quote metadata verbatim when a quote was taken; "no quote taken"
+  // (not an ambiguous "—") when the record carries none.
+  setText('strat-quote', record.quote ? JSON.stringify(record.quote) : 'no quote taken');
+  setText('strat-failure', typeof record.failureReason === 'string' ? record.failureReason : '');
+  const failureRow = document.getElementById('strat-failure-row');
+  if (failureRow) failureRow.hidden = typeof record.failureReason !== 'string' || record.failureReason.length === 0;
+  const versions = [record.scorerVersion, record.analysisRuleVersion, record.policyVersion].filter(v => typeof v === 'string' && v.length > 0);
+  setText('strat-versions', versions.length ? versions.join(' · ') : '—');
+  const reasonsEl = document.getElementById('strat-reasons');
+  if (reasonsEl) {
+    reasonsEl.innerHTML = '';
+    const reasons = Array.isArray(record.reasons) ? record.reasons : [];
+    reasons.forEach(r => {
+      const li = document.createElement('li');
+      li.textContent = r;
+      reasonsEl.appendChild(li);
+    });
+    if (reasons.length === 0) {
+      const li = document.createElement('li');
+      li.textContent = '—';
+      reasonsEl.appendChild(li);
+    }
+  }
+  const emptyEl = document.getElementById('strat-empty');
+  if (emptyEl) emptyEl.hidden = true;
+  const bodyEl = document.getElementById('strat-body');
+  if (bodyEl) bodyEl.hidden = false;
+}
+
+async function fetchStrategiesRecord(runId) {
+  try {
+    const resp = await fetch(`/api/analysis/${encodeURIComponent(runId)}`);
+    if (!resp.ok) return; // Leave the panel unchanged — never fabricate.
+    renderStrategiesRecord(await resp.json());
+  } catch { /* leave the panel unchanged */ }
+}
+
+// P0-1: Analysis trigger (Radar → Analyze). The dashboard POSTs the
+// mint to the existing POST /api/analyze route and renders the STORED
+// record (GET /api/analysis/:runId) — never the POST body alone, never
+// a recomputed status. All record strings go through textContent,
+// never innerHTML. Errors are shown honestly: 503 means no CoinGecko
+// credentials (the recorded fixture is the fallback, never a fake
+// result); 400 is a validation message; 429 is the rate limit.
+function showAnalysisNote(message) {
+  const noteEl = document.getElementById('analysis-note');
+  if (!noteEl) return;
+  noteEl.textContent = message || '';
+  noteEl.hidden = !message;
+}
+
+function renderAnalysisRecord(record) {
+  const panel = document.getElementById('section-analysis');
+  if (!panel || !record || typeof record !== 'object') return;
+  const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
+  setText('analysis-status', typeof record.status === 'string' ? record.status : '—');
+  setText('analysis-mint-out', typeof record.mint === 'string' ? record.mint : '—');
+  setText('analysis-runid', typeof record.runId === 'string' && record.runId.length > 0 ? `(run ${record.runId})` : '');
+  setText('analysis-pools', typeof record.validPoolCount === 'number' ? String(record.validPoolCount) : '—');
+  const prov = [record.endpoint, record.fetchedAt, record.freshness].filter(v => typeof v === 'string' && v.length > 0);
+  setText('analysis-provenance', prov.length ? prov.join(' · ') : '—');
+  // P0-5b: the source label comes ONLY from the stored record.origin.
+  const originLabel =
+    record.origin === 'live' ? 'Live'
+    : record.origin === 'fixture' ? 'Fixture'
+    : 'Origin unknown';
+  setText('analysis-origin', originLabel);
+  const reasonsEl = document.getElementById('analysis-reasons');
+  if (reasonsEl) {
+    reasonsEl.innerHTML = '';
+    const reasons = Array.isArray(record.reasons) ? record.reasons : [];
+    reasons.forEach(r => {
+      const li = document.createElement('li');
+      li.textContent = r;
+      reasonsEl.appendChild(li);
+    });
+    if (reasons.length === 0) {
+      const li = document.createElement('li');
+      li.textContent = '—';
+      reasonsEl.appendChild(li);
+    }
+  }
+  const emptyEl = document.getElementById('analysis-empty');
+  if (emptyEl) emptyEl.hidden = true;
+  const bodyEl = document.getElementById('analysis-body');
+  if (bodyEl) bodyEl.hidden = false;
+  showAnalysisNote('');
+}
+
+async function runAnalysis(mint) {
+  const input = document.getElementById('analyze-mint');
+  const runBtn = document.getElementById('analyze-run');
+  // G-1: central in-flight guard — checked first, before the
+  // empty-mint check: "still running" is the truer fact while a run
+  // is in flight. No queue: an ignored request is never executed later.
+  if (analysisInFlight) {
+    showAnalysisNote('An analysis is already running — please wait for it to finish.');
+    return;
+  }
+  const m = (mint || '').trim();
+  if (!m) {
+    showAnalysisNote('Paste a mint address first.');
+    return;
+  }
+  if (input) input.value = m;
+  if (runBtn) runBtn.disabled = true;
+  if (input) input.disabled = true;
+  // G-1: row buttons are disabled for UX, but the flag above is the
+  // authoritative guard — a Radar re-render can drop their disabled
+  // state mid-run, the flag cannot be dropped.
+  document.querySelectorAll('.analyze-btn').forEach((b) => { b.disabled = true; });
+  analysisInFlight = true;
+  showAnalysisNote('Analyzing…');
+  try {
+    const resp = await fetch('/api/analyze', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mint: m }),
+    });
+    let data = null;
+    try { data = await resp.json(); } catch { data = null; }
+    if (resp.status === 200 && data && typeof data.runId === 'string' && data.runId.length > 0) {
+      // Render the STORED record, not the POST body: the panel must
+      // equal the HTTP response AND the stored record. If the re-read
+      // fails, fail closed — never render an unverified result.
+      const storedResp = await fetch(`/api/analysis/${encodeURIComponent(data.runId)}`);
+      if (!storedResp.ok) {
+        showAnalysisNote('Analysis ran but the stored record could not be read back — try again.');
+        return;
+      }
+      const stored = await storedResp.json();
+      renderAnalysisRecord(stored);
+      // G-2: store the chat fallback context from the DISPLAYED
+      // record only — never from the POST body. The record was just
+      // re-read from storage and rendered, so its runId/mint are
+      // real. Also enables the "Ask AI Chat about this result"
+      // button: a record is now displayed to ask about.
+      if (typeof stored.mint === 'string' && stored.mint.length > 0 && typeof stored.runId === 'string' && stored.runId.length > 0) {
+        lastAnalysisMint = stored.mint;
+        lastAnalysisRunId = stored.runId;
+        const askBtn = document.getElementById('analyze-ask-chat');
+        if (askBtn) askBtn.disabled = false;
+      }
+      // P0-2: the run's record also feeds the Strategies panel.
+      fetchStrategiesRecord(data.runId);
+      return;
+    }
+    if (resp.status === 503) {
+      // Honest 503 (plan E-P0-1 (b)): no CoinGecko credentials — the
+      // demo runs on the recorded fixture. Never a fake result, never
+      // a generic error. The Strategies runId is shown ONLY when the
+      // Strategies record's mint equals the mint just requested
+      // (checked below); otherwise the neutral fallback claims
+      // nothing about a record for this mint.
+      let msg = 'CoinGecko credentials are unavailable (HTTP 503 COINGECKO_UNAVAILABLE) — no CoinGecko credentials — demo runs on the recorded fixture.';
+      const known = lastStrategiesRecord;
+      if (known && known.mint === m && typeof known.runId === 'string' && known.runId.length > 0) {
+        const kind = known.origin === 'fixture' ? 'fixture' : 'recorded';
+        msg += ` The ${kind} analysis (run ${known.runId}) is shown in the Strategies panel.`;
+      } else {
+        // No runId here: the Strategies record (if any) is for a
+        // different mint, or none is loaded. Never claim a record
+        // belongs to the mint just requested.
+        msg += ' No recorded analysis for this mint is shown in the Strategies panel.';
+      }
+      showAnalysisNote(msg);
+      return;
+    }
+    if (resp.status === 400) {
+      const detail = (data && typeof data.message === 'string' && data.message.length > 0) ? data.message : 'mint must be a base58 address (32 bytes)';
+      const code = (data && typeof data.error === 'string' && data.error.length > 0) ? data.error : 'INVALID_REQUEST';
+      showAnalysisNote(`Invalid mint address (HTTP 400 ${code}): ${detail}`);
+      return;
+    }
+    if (resp.status === 429) {
+      showAnalysisNote('Analysis rate limited (HTTP 429 ANALYZE_RATE_LIMITED) — at most 6 per minute. Try again shortly.');
+      return;
+    }
+    const code = (data && typeof data.error === 'string' && data.error.length > 0) ? ` ${data.error}` : '';
+    showAnalysisNote(`Analysis request failed (HTTP ${resp.status}${code}) — try again.`);
+  } catch {
+    showAnalysisNote('Guardian backend is unavailable — start the local server (npm run build && node dist/src/server/main.js) and retry.');
+  } finally {
+    // G-1: the ONLY reset of the in-flight flag — every path, success
+    // or failure (including a network throw), releases the guard.
+    analysisInFlight = false;
+    if (runBtn) runBtn.disabled = false;
+    if (input) input.disabled = false;
+    document.querySelectorAll('.analyze-btn').forEach((b) => { b.disabled = false; });
+  }
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// The backend resolves the stored AnalysisRecord ONLY from the mint /
+// runId in the request body (never from the question text), and the
+// page has no mint/runId inputs — so the mint is derived from what
+// the user already supplied in the question, using only data this
+// page already holds. 1) a base58 mint pasted verbatim in the
+// question; 2) a token symbol/name that matches exactly ONE token in
+// the already-loaded radar snapshot (ambiguous matches send no mint,
+// so a wrong record's status is never attached). Returns null when
+// no mint can be identified.
+function mintFromQuestion(q) {
+  const text = q || '';
+  const verbatim = text.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/);
+  if (verbatim) return verbatim[0];
+  const radar = chatData.radar;
+  if (radar && Array.isArray(radar.tokens)) {
+    const s = text.toLowerCase();
+    const hits = radar.tokens.filter(t => {
+      const sym = (t.symbol || '').toLowerCase();
+      const name = (t.name || '').toLowerCase();
+      if (sym && new RegExp(`\\b${escapeRegExp(sym)}\\b`).test(s)) return true;
+      if (name && s.includes(name)) return true;
+      return false;
+    });
+    if (hits.length === 1 && typeof hits[0].mint === 'string' && hits[0].mint) return hits[0].mint;
+  }
+  return null;
+}
+
+async function postChat(body) {
+  const resp = await fetch('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  let data = null;
+  try { data = await resp.json(); } catch { data = null; }
+  return { resp, data };
+}
+
+async function askChat() {
+  const input = document.getElementById('chat-q');
+  const out = document.getElementById('chat-out');
+  const sendBtn = document.getElementById('chat-send');
+  const question = (input.value || '').trim();
+  if (!question) {
+    out.textContent = 'Type a question first.';
+    return;
+  }
+  sendBtn.disabled = true;
+  out.textContent = 'Asking the Guardian backend…';
+  try {
+    // G-2/G-7 + Explicit Context Precedence (D-4 Workstream C).
+    // Explicit context from the question text ALWAYS wins over the
+    // last-displayed-Analysis fallback, and the fallback is added
+    // ONLY when the question carries NEITHER an explicit mint NOR
+    // an explicit runId (rule 4). The backend resolves runId first
+    // (runId wins over mint there too), so sending both explicit
+    // values is safe: the record used is the runId's record
+    // (rule 5). No context at all sends { question } only — the
+    // existing no-context behavior (rule 3 / P0-3).
+    const explicitMint = mintFromQuestion(question);
+    const explicitRunId = runIdFromQuestion(question);
+    const body = { question };
+    if (explicitRunId) body.runId = explicitRunId;
+    if (explicitMint) body.mint = explicitMint;
+    if (!explicitRunId && !explicitMint && lastAnalysisRunId) {
+      body.runId = lastAnalysisRunId;
+      if (lastAnalysisMint) body.mint = lastAnalysisMint;
+    }
+    // Track whether the request that produced this response carried
+    // a mint: the 400 retry below re-sends question-only.
+    let mintSent = Boolean(body.mint);
+    let { resp, data } = await postChat(body);
+    // The 400 question-only retry exists for a mint DERIVED from the
+    // question that the server rejects (e.g. a word that looked
+    // like a mint). It must NEVER fire when the request carried an
+    // explicit runId: a 400 there is an honest error about the
+    // requested record, and a retry would silently substitute the
+    // fallback record (R11). It also never fires for a fallback
+    // request: fallback values come from a stored record, so they
+    // cannot be mis-derived — a 400 there is a real error.
+    if (resp.status === 400 && explicitMint && !explicitRunId) {
+      ({ resp, data } = await postChat({ question }));
+      mintSent = false;
+    }
+    // 200 and 429 both carry the same JSON shape with a fallback
+    // answer; render it whenever a usable answer is present.
+    if (data && typeof data.answer === 'string') {
+      renderChatResponse(data, mintSent);
+      // P0-2: the chat response carries the record's runId; fetch the
+      // full stored record and render it verbatim in the Strategies
+      // panel. No runId (no record) leaves the panel unchanged.
+      if (typeof data.runId === 'string' && data.runId.length > 0) fetchStrategiesRecord(data.runId);
+      return;
+    }
+    // Honest error display (G-2/G-7, R11): a 404 for an explicit
+    // runId — or for the fallback runId — is NOT "backend
+    // unavailable" and must never be retried with the fallback.
+    // Show the server's not-found message verbatim, and clear the
+    // status line: no record was used, so a stale runId/status from
+    // an earlier answer must not stay on show.
+    if (resp.status === 404) {
+      const detail = data && typeof data.message === 'string' && data.message.length > 0 ? data.message : 'no analysis record found';
+      out.textContent = `No analysis record found (HTTP 404 NOT_FOUND): ${detail}`;
+      clearChatRecordLine();
+      return;
+    }
+    // A 400 that survives (or was never eligible for) the retry is
+    // an honest request error, not a backend outage: show it.
+    if (resp.status === 400) {
+      const code = data && typeof data.error === 'string' && data.error.length > 0 ? data.error : 'INVALID_REQUEST';
+      const detail = data && typeof data.message === 'string' && data.message.length > 0 ? data.message : 'invalid request';
+      out.textContent = `Invalid chat request (HTTP 400 ${code}): ${detail}`;
+      clearChatRecordLine();
+      return;
+    }
+    throw new Error(`chat request failed: HTTP ${resp.status}`);
+  } catch {
+    out.textContent = CHAT_UNAVAILABLE;
+  } finally {
+    sendBtn.disabled = false;
+  }
+}
+
+// G-2: no record was used for this answer, so the runId/status line
+// must not keep showing a stale record from an earlier answer.
+function clearChatRecordLine() {
+  const statusEl = document.getElementById('chat-status');
+  const runIdEl = document.getElementById('chat-runid');
+  const noteEl = document.getElementById('chat-note');
+  if (statusEl) statusEl.textContent = '—';
+  if (runIdEl) runIdEl.textContent = '';
+  if (noteEl) { noteEl.textContent = ''; noteEl.hidden = true; }
+}
+document.getElementById('chat-send').addEventListener('click', askChat);
+
+// G-7 (D-4 Workstream C): "Ask AI Chat about this result" — focus
+// ONLY. It never starts an analysis and sends no request of any
+// kind; the chat fallback context already points at the displayed
+// record (stored by runAnalysis). The button starts disabled and is
+// enabled by runAnalysis when a record is displayed, so it can
+// never link an empty context.
+const askChatBtn = document.getElementById('analyze-ask-chat');
+if (askChatBtn) askChatBtn.addEventListener('click', () => {
+  const chatSection = document.getElementById('section-chat');
+  if (chatSection && typeof chatSection.scrollIntoView === 'function') chatSection.scrollIntoView();
+  const chatQ = document.getElementById('chat-q');
+  if (chatQ) chatQ.focus();
+});
+
+// P0-1 wiring: mint input + Analyze button, and the per-row Analyze
+// buttons in the Radar table. The row handler is delegated on the
+// tbody: renderRadar replaces the rows on every sort/filter/search,
+// so per-button listeners would die on the next render.
+const analyzeRunBtn = document.getElementById('analyze-run');
+if (analyzeRunBtn) analyzeRunBtn.addEventListener('click', () => {
+  const input = document.getElementById('analyze-mint');
+  runAnalysis(input ? input.value : '');
+});
+const analyzeMintInput = document.getElementById('analyze-mint');
+if (analyzeMintInput) analyzeMintInput.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter') {
+    ev.preventDefault();
+    runAnalysis(analyzeMintInput.value);
+  }
+});
+const radarTbody = document.getElementById('radar');
+if (radarTbody) radarTbody.addEventListener('click', (ev) => {
+  const btn = ev.target && ev.target.closest ? ev.target.closest('.analyze-btn') : null;
+  if (!btn) return;
+  runAnalysis(btn.getAttribute('data-mint') || '');
 });
 load();
+

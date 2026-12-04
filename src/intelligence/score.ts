@@ -68,6 +68,11 @@ export interface MomentumInput {
   /** Latest daily candle close > open; null when OHLCV unavailable. */
   candleUp: boolean | null;
   source: string;
+  /** Source for the candle-direction line only; defaults to `source`.
+   * Price-change lines always cite `source` (the pools endpoint);
+   * the candle value comes from OHLCV, so its line cites `candleSource`
+   * (F-11: never cite the pools endpoint for the candle). */
+  candleSource?: string;
   timestamp: string;
 }
 
@@ -82,7 +87,7 @@ export function scoreMomentum(input: MomentumInput): ComponentResult {
   if (input.h1 !== null) base.evidence.push(ev('price_change h1', `${input.h1}%`, input.source, input.timestamp));
   if (input.h24 !== null) base.evidence.push(ev('price_change h24', `${input.h24}%`, input.source, input.timestamp));
   base.evidence.push(
-    ev('candle close>open', input.candleUp === null ? 'unknown' : String(input.candleUp), input.source, input.timestamp),
+    ev('candle close>open', input.candleUp === null ? 'unknown' : String(input.candleUp), input.candleSource ?? input.source, input.timestamp),
   );
   if (input.h24 === null) {
     return { ...base, status: 'NOT_COMPUTABLE', score: null, band: null, missing: ['price_change h24 missing (pool) — Momentum needs h24.'] };
@@ -203,9 +208,10 @@ export function scoreHolder(input: HolderInput): ComponentResult {
   const missing: string[] = [];
   if (input.top10Sum !== null) base.evidence.push(ev('top10_sum', `${input.top10Sum}%`, input.source, input.timestamp));
   if (input.top1Pct !== null) base.evidence.push(ev('top1_pct', `${input.top1Pct}%`, input.source, input.timestamp));
-  if (input.holderTrend7dPct !== null) {
-    base.evidence.push(ev('holder_trend_7d', `${input.holderTrend7dPct}%`, input.source, input.timestamp));
-  }
+  // No holder_trend_7d row here: the trend value is derived from the
+  // holders_chart, so its one evidence row is emitted by the caller
+  // (radar.ts) with the chart source — emitting it here too (citing
+  // top_holders) duplicated the row with the wrong provenance (F-11).
   if (input.top10Sum === null) {
     return { ...base, status: 'NOT_COMPUTABLE', score: null, band: null, missing: ['top10_sum missing — top_holders unavailable or empty.'] };
   }

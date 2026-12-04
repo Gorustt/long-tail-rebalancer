@@ -1,6 +1,6 @@
 {
   "circuitBreaker": {
-    "comment": "Per-holding exit rules. A trip sells the WHOLE holding to USDC via Jupiter (dry-run by default) and halts DCA for the cycle. DEMO-ONLY signals: 15m/1h price drops from market_chart. There is NO liquidity-removal, holder-dump, or pool sell-volume detection — those need Pro-only Analyst-key endpoints (verified working with the hackathon key, probed 2026-12-01; they return 401 without a key).",
+    "comment": "Per-holding exit rules. A trip produces a recommendedExit requiring owner EXIT_APPROVED (config/approved-exits.json) to execute — the breaker NEVER auto-sells — and halts DCA for the cycle. DEMO-ONLY signals: 15m/1h price drops from market_chart. There is NO liquidity-removal, holder-dump, or pool sell-volume detection — those need Pro-only Analyst-key endpoints (verified working with the hackathon key, probed 2026-12-01; they return 401 without a key).",
     "enabled": true,
     "priceDrop15mPct": -25,
     "priceDrop1hPct": -40
@@ -17,7 +17,7 @@
   "maxSlippageBps": 50,
   "minTradeUsd": 1,
   "smartMoney": {
-    "comment": "OPTIONAL SIGNAL ONLY. Never auto-trades. Requires an Analyst key (wallets/pnl, top_traders are Pro-only; verified working with the hackathon key, probed 2026-12-01). When enabled and the key is present, the agent posts an informational Telegram signal; it NEVER builds or sends a swap from this.",
+    "comment": "OPTIONAL SIGNAL ONLY. Never auto-trades. Requires an Analyst key (wallets/pnl, top_traders are Pro-only). NOT verified working with the hackathon key: top_traders returned 404 and wallet PnL returned zero when probed 2026-12-02, so these signals are UNVERIFIED. When enabled and the key is present, the agent posts an informational Telegram signal; it NEVER builds or sends a swap from this.",
     "enabled": false,
     "maxMirrorUsd": 0,
     "minPnl30dPct": 0,

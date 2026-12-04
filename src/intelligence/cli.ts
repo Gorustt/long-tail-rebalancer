@@ -41,7 +41,10 @@ import {
   EnvKeyTransport,
   HelperTransport,
 } from './coingecko';
-import { runRadar, buildCyclePayload, MAX_TOKENS } from './radar';
+import { runRadar, buildCyclePayload, MAX_TOKENS, RadarRun } from './radar';
+import { readCheckpoint, CheckpointCorruptError } from './discovery-checkpoint';
+import { QuotaStore } from '../analysis/quota-store';
+import { QuotaGuard } from '../analysis/quota';
 import {
   runCycle,
   retryCycle,
@@ -181,8 +184,24 @@ export interface RadarCommandOptions {
   historyDir?: string;
   /** Override the snapshot path (default: <cwd>/state/intelligence.json). */
   snapshotPath?: string;
+  /**
+   * Override the state dir (TEST-ONLY — the integration tests pass a
+   * temp dir here). The CLI never sets this: production always uses
+   * <cwd>/state. The checkpoint lives at
+   * <stateDir>/discovery/new-pools-solana.json.
+   */
+  stateDir?: string;
   /** Override the cycle start (testing only; default: now). */
   nowMs?: number;
+  /**
+   * MVP-P0-1 Phase 3: the quota guard (opt-in). When set, the guard
+   * check runs at the start of discovery (before all fetches) and
+   * the run's API calls are accounted to the guard's counter. When
+   * absent, behaviour is unchanged (no check, no accounting). The
+   * production entry (main) always constructs one; tests pass a
+   * stub/temp guard or none.
+   */
+  quotaGuard?: QuotaGuard;
 }
 
 /**
@@ -220,7 +239,7 @@ export async function runRadarCommand(
     console.error(`FATAL: ${(err as Error).message}`);
     return 1;
   }
-  const stateDir = path.join(process.cwd(), 'state');
+  const stateDir = opts.stateDir ?? path.join(process.cwd(), 'state');
   // F-4: the history dir is the test-only opts override or the default
   // <cwd>/state/history (the dir the flock wrapper locks). There is no
   // CLI flag for it, so the CLI can never be directed to a history dir
@@ -255,10 +274,82 @@ export async function runRadarCommand(
     }
   }
 
-  // Fresh cycle: run the radar, then commit.
+  // Fresh cycle: step 1 — read the discovery checkpoint BEFORE any
+  // API call (no ping, no fetch). Missing → fresh start + warning.
+  // Corrupt → REJECT (fail-closed): the file is preserved, the run
+  // aborts, and no failed cycle is recorded — same pattern as the
+  // F-3 lock-guard failure above. The checkpoint WRITE happens
+  // inside runRadar (step 6) within this lock-held process.
+  let checkpointLoad;
   try {
-    await client.ping();
-    const run = await runRadar(client, { limit: args.limit, nowMs });
+    checkpointLoad = readCheckpoint(stateDir, { nowMs });
+  } catch (err) {
+    if (err instanceof CheckpointCorruptError) {
+      console.error(`FATAL: ${err.message} (file preserved, run aborted)`);
+      return 1;
+    }
+    throw err;
+  }
+  for (const w of checkpointLoad.warnings) console.warn(`WARNING: ${w}`);
+
+  // Fresh cycle: run the radar, then commit.
+  //
+  // Phase 3 accounting: callsBefore is captured BEFORE ping, so the
+  // delta includes ping + the guard's /key call + discovery +
+  // per-token fetches. The inner try/finally wraps ONLY the API-call
+  // phase (ping + runRadar) — it runs BEFORE buildCyclePayload and
+  // runCycle, so the accounting is recorded before the snapshot or
+  // the failed-cycle record is persisted. The finally records the
+  // delta exactly once (the `accounted` flag, set before the
+  // recordCalls call) and only when a guard is present and delta > 0;
+  // a recordCalls failure is captured, never rethrown over the
+  // in-flight error. The retry path, the checkpoint-corrupt path and
+  // the lock-guard-failure path never reach this finally (no API
+  // calls, delta 0).
+  const callsBefore = client.callCount;
+  let accountingError: Error | null = null;
+  let accounted = false;
+  let run: RadarRun | null = null;
+  try {
+    try {
+      await client.ping();
+      run = await runRadar(client, {
+        limit: args.limit,
+        nowMs,
+        checkpoint: checkpointLoad.checkpoint,
+        stateDir,
+        checkpointWarnings: checkpointLoad.warnings,
+        quotaGuard: opts.quotaGuard,
+      });
+    } finally {
+      const delta = client.callCount - callsBefore;
+      if (opts.quotaGuard && delta > 0 && !accounted) {
+        accounted = true;
+        try {
+          await opts.quotaGuard.recordCalls(delta);
+        } catch (err) {
+          accountingError = err instanceof Error ? err : new Error(String(err));
+        }
+      }
+    }
+    if (run === null) {
+      // Unreachable: runRadar either returns a run or throws.
+      throw new Error('runRadar returned no run');
+    }
+    if (accountingError !== null) {
+      // Run OK + accounting FAIL: the run stands (snapshot written,
+      // exit 0) and the failure is reported in the snapshot's
+      // discoveryWarnings BEFORE persistence. The warning is pushed
+      // into the same array object that buildCyclePayload passes
+      // through as payload.snapshot, so it is in the written file
+      // (T68).
+      if (run.snapshot.stats.discoveryWarnings === undefined) {
+        run.snapshot.stats.discoveryWarnings = [];
+      }
+      run.snapshot.stats.discoveryWarnings.push(
+        `discovery-quota-accounting-failed: ${accountingError.message}`,
+      );
+    }
     const payload = buildCyclePayload(run, runId);
     const result = runCycle(historyDir, payload, { snapshotPath });
     if (args.json) {
@@ -275,7 +366,30 @@ export async function runRadarCommand(
     const message = err instanceof CoinGeckoError
       ? `${err.message}${err.status !== null ? ` (status ${err.status})` : ''}`
       : (err as Error).message;
+    // Phase 3 micro-fix (T72): preserve the discovery warnings (incl.
+    // the persistWarning) that runRadar attached to the thrown error.
+    // They die with the exception otherwise — no snapshot is built on
+    // this path. Defensive: the error may come from anywhere (e.g.
+    // ping), so only accept a real string array.
+    const rawWarnings =
+      err instanceof Error
+        ? (err as { discoveryWarnings?: unknown }).discoveryWarnings
+        : undefined;
+    const preservedWarnings: string[] =
+      Array.isArray(rawWarnings) && rawWarnings.every((w) => typeof w === 'string')
+        ? (rawWarnings as string[])
+        : [];
     try {
+      // Run FAIL + accounting FAIL: the main error is preserved and
+      // the accounting failure is reported separately, never masking
+      // the main error (T69). The failed cycle carries no snapshot.
+      // Order: radar-failed first, then the accounting warning, then
+      // the preserved discovery warnings (T72).
+      const errors = [`radar-failed: ${message}`];
+      if (accountingError !== null) {
+        errors.push(`discovery-quota-accounting-failed: ${accountingError.message}`);
+      }
+      errors.push(...preservedWarnings);
       const failedPayload: CyclePayload = {
         runId,
         startedAt,
@@ -285,7 +399,7 @@ export async function runRadarCommand(
         scoredMints: [],
         orphanMints: [],
         failedMints: [],
-        errors: [`radar-failed: ${message}`],
+        errors,
         screenedOut: [],
         snapshot: null,
       };
@@ -296,6 +410,10 @@ export async function runRadarCommand(
       // the runId was already committed). Report the original error.
       console.error(`FATAL: ${message}`);
     }
+    // Print the preserved warnings on stderr in both branches above
+    // (commit succeeded or failed) — the CLI output is the only
+    // record when the failed-cycle commit itself fails.
+    for (const w of preservedWarnings) console.error(`  ${w}`);
     return 1;
   }
 }
@@ -318,7 +436,16 @@ async function main(): Promise<number> {
     console.error(`FATAL: ${(err as Error).message}`);
     return 1;
   }
-  return runRadarCommand(client, args);
+  // MVP-P0-1 Phase 3: the production CLI always runs under the quota
+  // guard. The provider is the client's usage() (GET /key), normalized
+  // to {used, limit}; the counter is the default <cwd>/state path.
+  // The guard is opt-in at the runRadarCommand level (tests that do
+  // not pass one keep the old behaviour); main() always passes one.
+  const quotaGuard = new QuotaGuard(
+    () => client.usage().then((u) => ({ used: u.total_call_used, limit: u.monthly_call_credit })),
+    new QuotaStore(QuotaStore.defaultPath()),
+  );
+  return runRadarCommand(client, args, { quotaGuard });
 }
 
 if (require.main === module) {

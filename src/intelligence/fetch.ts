@@ -44,6 +44,26 @@ export interface TrendingCandidate {
   name: string | null;
   /** The trending pool this token was discovered from. */
   discoveryPool: PoolData;
+  /** Which discovery source provided the retained pool. Set by the fetcher. */
+  discoverySource: 'trending_pools' | 'new_pools';
+  /**
+   * Receipt time of the fetch that provided the retained pool.
+   * Set at merge in discoverCandidates (per-pool fetchedAt is carried
+   * via a local map there — PoolData has no fetchedAt field, v1.3 R-10).
+   * Null before merge.
+   */
+  discoveryFetchedAt: string | null;
+  /** Address of the retained pool (same as discoveryPool.address). Set at merge. */
+  discoveryPoolAddress: string | null;
+  /** True when the mint also appears in the other discovery source. Set at merge. */
+  alsoInOtherSource: boolean;
+  /**
+   * Phase 1: the discovery receipt time of this poll (per-poll value).
+   * Cross-poll retention is Phase 2 (checkpoint) — until then this is
+   * NOT a retained first-seen across polls, only this poll's receipt.
+   * Set at merge. Null before merge.
+   */
+  firstSeenAt: string | null;
 }
 
 export interface TokenData {
@@ -170,7 +190,80 @@ export async function fetchTrendingPools(
       if (first) symbol = first;
     }
     if (!name) name = symbol;
-    out.push({ mint, symbol, name, discoveryPool: pool });
+    out.push({
+      mint,
+      symbol,
+      name,
+      discoveryPool: pool,
+      discoverySource: 'trending_pools',
+      discoveryFetchedAt: null, // set at merge (discoverCandidates)
+      discoveryPoolAddress: pool.address,
+      alsoInOtherSource: false, // set at merge
+      firstSeenAt: null, // set at merge
+    });
+  }
+  return { data: out, fetchedAt, source };
+}
+
+/**
+ * Fetch one page of new pools (MVP-P0-1, v1.1 §3.1). Mirrors
+ * fetchTrendingPools line by line — not a rewrite.
+ *
+ * Endpoint: GET /onchain/networks/solana/new_pools, params
+ * { include: 'base_token', page } (default '1'). The cross-network
+ * form (/onchain/networks/new_pools) is NOT used — the Radar is
+ * Solana-only (hackathon edition).
+ *
+ * One page per call. The fetcher does NOT loop pagination — the loop
+ * lives in discoverCandidates (radar.ts), so each page is one
+ * countable credit. The fetcher does NOT assume response order.
+ * relationships.dex is ignored (not used in scoring, v1.1 §3.1).
+ */
+export async function fetchNewPools(
+  client: CoinGeckoClient,
+  opts?: { page?: string },
+): Promise<Fetched<TrendingCandidate[]>> {
+  const source = '/onchain/networks/solana/new_pools';
+  const page = opts?.page ?? '1';
+  const body = await client.get(source, { include: 'base_token', page });
+  const fetchedAt = new Date().toISOString();
+  const root = asRecord(body);
+  const items = Array.isArray(root?.data) ? (root.data as unknown[]) : [];
+  const included = Array.isArray(root?.included) ? (root.included as unknown[]) : [];
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const inc of included) {
+    const rec = asRecord(inc);
+    if (rec && typeof rec.id === 'string') byId.set(rec.id, rec);
+  }
+  const out: TrendingCandidate[] = [];
+  for (const item of items) {
+    const rec = asRecord(item);
+    if (!rec) continue;
+    const pool = parsePoolAttributes(rec.attributes);
+    const rel = asRecord(rec.relationships) ?? {};
+    const base = asRecord(asRecord(rel.base_token)?.data) ?? {};
+    const mint = mintFromTokenId(base.id);
+    if (!mint || !pool.address) continue;
+    const incAttrs = asRecord(byId.get(base.id as string)?.attributes) ?? {};
+    let symbol = str(incAttrs.symbol);
+    let name = str(incAttrs.name);
+    if (!symbol && pool.name) {
+      // Fallback only: pool name is "SYMBOL / QUOTE".
+      const first = pool.name.split(' / ')[0]?.trim();
+      if (first) symbol = first;
+    }
+    if (!name) name = symbol;
+    out.push({
+      mint,
+      symbol,
+      name,
+      discoveryPool: pool,
+      discoverySource: 'new_pools',
+      discoveryFetchedAt: null, // set at merge (discoverCandidates)
+      discoveryPoolAddress: pool.address,
+      alsoInOtherSource: false, // set at merge
+      firstSeenAt: null, // set at merge
+    });
   }
   return { data: out, fetchedAt, source };
 }

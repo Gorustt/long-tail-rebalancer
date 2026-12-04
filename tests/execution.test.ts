@@ -1,12 +1,30 @@
 /**
- * Fix 2 (live execution wiring) + Fix 3 (transaction confirmation).
+ * Fix 2 (live execution wiring) + Item 1 (Jupiter V2 Meta-Aggregator)
+ * + Item 6 (RPC reconciliation wired into the live path).
  *
  * Proves, with mocked fetch/RPC and NO real transaction:
- *  - dry-run never sends (no /swap POST, no sendTransaction call),
- *  - the live path reaches "ready to send" with a valid built tx and
- *    confirms it (confirmed / failed / timeout each recorded distinctly),
+ *  - dry-run never sends (no /order or /execute call, no sendTransaction),
+ *  - the live path requests an /order, validates it, signs locally,
+ *    calls /execute exactly once, reconciles via the fake RPC, and
+ *    returns the RECONCILED outcome ('confirmed' here — never
+ *    'confirmed' from the /execute response alone),
+ *  - an /execute throw or error-code return is reconciled on the
+ *    pre-send signature instead of declared failed (Item 6 correction
+ *    of Item 1's gap),
+ *  - live mode without a connection refuses BEFORE any /order call
+ *    ('quote-failed' — never send a tx that cannot be reconciled),
+ *  - a failed validation never reaches /execute,
  *  - the binary refuses a non-mock run without a keypair or public key,
  *    and mock runs stay hermetic (no state.json written).
+ *
+ * Intentional behavior changes vs the v6 version of this file:
+ *  - Time-based confirmation is DELETED (replaced by Item 6
+ *    RPC reconciliation), so its two tests are removed.
+ *  - nothing is ever sent via connection.sendTransaction — Jupiter
+ *    /execute broadcasts; sendTransaction must never be called.
+ *  - on an /execute throw the pre-send signature IS returned (the tx
+ *    may have been received despite the throw, so the signature is
+ *    needed for Item 6 reconciliation).
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -14,222 +32,388 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
+import bs58 from 'bs58';
 import {
   Connection,
   Keypair,
-  LAMPORTS_PER_SOL,
-  PublicKey,
   SystemProgram,
   TransactionMessage,
   VersionedTransaction,
 } from '@solana/web3.js';
-import { confirmSwap } from '../src/solana/jupiter';
-import { executeTrade } from '../src/actions/rebalance';
+import { buildMockOrderResponse, executeTrade } from '../src/actions/rebalance';
+import type { HoldingValue } from '../src/agent/policy';
 
 const REPO = path.join(__dirname, '..', '..');
 const PRICES = { JUP: 0.5, SOL: 100, USDC: 1 };
 
-function makeSwapTxBase64(payer: Keypair): string {
-  const msg = new TransactionMessage({
-    instructions: [
-      SystemProgram.transfer({ fromPubkey: payer.publicKey, lamports: 1, toPubkey: payer.publicKey }),
-    ],
-    payerKey: payer.publicKey,
-    recentBlockhash: '11111111111111111111111111111111',
-  }).compileToV0Message();
-  return Buffer.from(new VersionedTransaction(msg).serialize()).toString('base64');
-}
-
-interface FetchCall {
-  url: string;
-  init?: unknown;
-}
-
-function stubFetch(handler: (url: string, init?: Record<string, unknown>) => unknown) {
-  const prev = globalThis.fetch;
-  const calls: FetchCall[] = [];
-  globalThis.fetch = (async (url: unknown, init?: Record<string, unknown>) => {
-    calls.push({ init, url: String(url) });
-    return handler(String(url), init);
-  }) as typeof fetch;
-  return { calls, restore: () => void (globalThis.fetch = prev) };
-}
+/** Item 4 (MVP) revalidation fixture: SOL $620 (drift +12pp) covers the $10 test trade. */
+const HOLDINGS: HoldingValue[] = [
+  { amount: 6.2, coinId: 'solana', currentPct: 62, driftPct: 12, priceUsd: 100, symbol: 'SOL', targetPct: 50, valueUsd: 620 },
+  { amount: 100, coinId: 'usd-coin', currentPct: 10, driftPct: -20, priceUsd: 1, symbol: 'USDC', targetPct: 30, valueUsd: 100 },
+  { amount: 45, coinId: 'jupiter-exchange-solana', currentPct: 28, driftPct: 8, priceUsd: 0.5, symbol: 'JUP', targetPct: 20, valueUsd: 22.5 },
+];
 
 function okJson(body: unknown) {
   return { json: async () => body, ok: true, status: 200, text: async () => '' };
 }
 
 function stubConnection(overrides: Record<string, unknown> = {}) {
-  const calls: { method: string; args: unknown[] } = { method: '', args: [] };
   const sent: unknown[] = [];
   const conn = {
-    getSignatureStatus: async (_sig: string) => ({
-      value: { confirmationStatus: 'confirmed', err: null, slot: 999 },
-    }),
-    getTransaction: async (_sig: string, _opts: unknown) => ({ meta: { err: null } }),
+    // Fake RPC for Item 6 reconciliation: confirms on the first check.
+    getBlockHeight: async () => 123460,
+    getSignatureStatuses: async () => ({ value: [{ confirmationStatus: 'confirmed', err: null, slot: 123459 }] }),
+    getTransaction: async () => ({ meta: { err: null }, slot: 123459 }),
     sendTransaction: async (tx: unknown) => {
       sent.push(tx);
       return 'sigLIVE123';
     },
     ...overrides,
   };
-  return { calls, conn: conn as unknown as Connection, sent };
+  return { conn: conn as unknown as Connection, sent };
 }
 
-function jupiterFetch(swapB64: string) {
-  return stubFetch((url, init) => {
-    if (url.includes('/swap') && (init as { method?: string })?.method === 'POST') {
-      return okJson({ swapTransaction: swapB64 });
+/**
+ * Mock Jupiter V2 fetch: POST /order returns a valid order for the
+ * request's taker; POST /execute returns a broadcast receipt. Counts
+ * calls per endpoint. No other fetch is ever made.
+ */
+function jupiterV2Fetch(opts: { executeThrows?: boolean; executeError?: { code: number; error: string } } = {}) {
+  const calls: { endpoint: string }[] = [];
+  const fetchFn = (async (url: string, init?: Record<string, unknown>) => {
+    if (url.endsWith('/order') && (init as { method?: string })?.method === 'POST') {
+      calls.push({ endpoint: 'order' });
+      const body = JSON.parse(String(init?.body)) as { taker: string };
+      const order = buildMockOrderResponse(body.taker, '9950000', 'req-123');
+      return okJson({ ...order, lastValidBlockHeight: 123456 });
     }
-    if (url.includes('/quote')) {
-      return okJson({ inAmount: '100000000', outAmount: '9950000', priceImpactPct: '0.1', routePlan: [] });
+    if (url.endsWith('/execute') && (init as { method?: string })?.method === 'POST') {
+      calls.push({ endpoint: 'execute' });
+      if (opts.executeThrows) throw new Error('simulated /execute network failure');
+      if (opts.executeError) return okJson(opts.executeError);
+      return okJson({ signature: 'sigEXEC', status: 'ok' });
     }
     throw new Error(`unexpected fetch: ${url}`);
-  });
+  }) as unknown as typeof fetch;
+  return { calls, fetchFn };
 }
 
 const TRADE = { amountUsd: 10, from: 'SOL', reason: 'test', to: 'USDC' };
 
 test('dry-run + mockQuotes: planned only — no fetch, no send', async () => {
   const { conn, sent } = stubConnection();
-  const { calls, restore } = stubFetch(() => {
-    throw new Error('fetch must not be called with mockQuotes');
+  const r = await executeTrade(TRADE, {
+    cluster: 'devnet',
+    connection: conn,
+    executionMode: 'dry-run',
+    fetchFn: (async () => {
+      throw new Error('fetch must not be called with mockQuotes');
+    }) as unknown as typeof fetch,
+    keypair: Keypair.generate(),
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: true,
+    prices: PRICES,
   });
-  try {
-    const r = await executeTrade(TRADE, {
-      cluster: 'devnet',
-      connection: conn,
-      executionMode: 'dry-run',
-      keypair: Keypair.generate(),
-      maxSlippageBps: 50,
-      mockQuotes: true,
-      prices: PRICES,
-    });
-    assert.equal(r.status, 'dry-run-planned');
-    assert.equal(r.txSignature, undefined);
-    assert.equal(sent.length, 0, 'sendTransaction must never be called in dry-run');
-    assert.equal(calls.length, 0, 'no network at all with mockQuotes');
-  } finally {
-    restore();
-  }
+  assert.equal(r.status, 'dry-run-planned');
+  assert.equal(r.txSignature, undefined);
+  assert.equal(sent.length, 0, 'sendTransaction must never be called in dry-run');
 });
 
-test('dry-run + real quote fetch: GETs the quote, never POSTs /swap, never sends', async () => {
+test('dry-run without mockQuotes: still never calls the network (mock order path)', async () => {
   const { conn, sent } = stubConnection();
-  const { calls, restore } = jupiterFetch(makeSwapTxBase64(Keypair.generate()));
-  try {
-    const r = await executeTrade(TRADE, {
-      cluster: 'devnet',
-      connection: conn,
-      executionMode: 'dry-run',
-      keypair: Keypair.generate(),
-      maxSlippageBps: 50,
-      mockQuotes: false,
-      prices: PRICES,
-    });
-    assert.equal(r.status, 'dry-run-planned');
-    assert.ok(calls.some((c) => c.url.includes('/quote')), 'quote GET happened');
-    assert.equal(calls.some((c) => c.url.includes('/swap')), false, 'no /swap POST in dry-run');
-    assert.equal(sent.length, 0, 'sendTransaction must never be called in dry-run');
-  } finally {
-    restore();
-  }
+  const r = await executeTrade(TRADE, {
+    cluster: 'devnet',
+    connection: conn,
+    executionMode: 'dry-run',
+    fetchFn: (async () => {
+      throw new Error('fetch must not be called in dry-run');
+    }) as unknown as typeof fetch,
+    keypair: Keypair.generate(),
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
+  });
+  assert.equal(r.status, 'dry-run-planned');
+  assert.equal(r.txSignature, undefined);
+  assert.equal(sent.length, 0, 'sendTransaction must never be called in dry-run');
+  assert.ok(r.quote, 'a mock quote is still planned');
 });
 
-test('live path: builds a valid tx, sends once, confirms via receipt', async () => {
+test('live path: /order + validate + sign + /execute once, reconciled to confirmed', async () => {
   const kp = Keypair.generate();
   const { conn, sent } = stubConnection();
-  const { restore } = jupiterFetch(makeSwapTxBase64(kp));
-  try {
-    const r = await executeTrade(TRADE, {
-      cluster: 'mainnet-beta',
-      confirmTimeoutMs: 5000,
-      connection: conn,
-      executionMode: 'live',
-      keypair: kp,
-      maxSlippageBps: 50,
-      mockQuotes: false,
-      prices: PRICES,
-    });
-    assert.equal(r.status, 'confirmed');
-    assert.equal(r.txSignature, 'sigLIVE123');
-    assert.equal(r.confirmation?.status, 'confirmed');
-    assert.equal(sent.length, 1, 'exactly one send');
-    assert.ok(sent[0] instanceof VersionedTransaction, 'sent value is a built VersionedTransaction');
-  } finally {
-    restore();
-  }
-});
-
-test('confirmSwap: timeout -> "timeout", never recorded as success', async () => {
-  const { conn } = stubConnection({
-    getSignatureStatus: async () => ({ value: null }),
+  const { calls, fetchFn } = jupiterV2Fetch();
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: conn,
+    executionMode: 'live',
+    fetchFn,
+    keypair: kp,
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
   });
-  const out = await confirmSwap(conn, 'sigTIMEOUT', 120, 10);
-  assert.equal(out.status, 'timeout');
-  assert.match(out.error, /No confirmation within 120ms/);
+  assert.equal(r.status, 'confirmed', 'fake RPC confirms on first check — reconciled outcome, never from /execute alone');
+  assert.equal(r.reconciliation?.outcome, 'confirmed');
+  assert.equal(r.reconciliation?.checks.length, 1);
+  assert.ok(r.txSignature, 'pre-send signature returned');
+  assert.equal(r.requestId, 'req-123');
+  assert.equal(r.lastValidBlockHeight, 123456);
+  assert.equal(sent.length, 0, 'Jupiter /execute broadcasts — sendTransaction is never used');
+  assert.deepEqual(
+    calls.map((c) => c.endpoint),
+    ['order', 'execute'],
+    'exactly one /order and one /execute',
+  );
+  // The returned signature is the signature of the signed tx, not a
+  // value invented by the mock: re-derive it from the mock order.
+  const msg = new TransactionMessage({
+    instructions: [
+      SystemProgram.transfer({ fromPubkey: kp.publicKey, lamports: 0, toPubkey: kp.publicKey }),
+    ],
+    payerKey: kp.publicKey,
+    recentBlockhash: '11111111111111111111111111111111',
+  }).compileToV0Message();
+  const tx = new VersionedTransaction(msg);
+  tx.sign([kp]);
+  assert.equal(
+    r.txSignature,
+    bs58.encode(tx.signatures[0] as Uint8Array),
+    'returned signature is the real signature of the signed tx',
+  );
 });
 
-test('confirmSwap: on-chain error -> "failed"', async () => {
-  const { conn } = stubConnection({
-    getSignatureStatus: async () => ({
-      value: { confirmationStatus: 'confirmed', err: { InstructionError: [0, { Custom: 1 }] }, slot: 7 },
-    }),
-  });
-  const out = await confirmSwap(conn, 'sigFAIL', 5000, 10);
-  assert.equal(out.status, 'failed');
-  assert.match(out.error, /failed on-chain/);
-});
-
-test('executeTrade live: send throws -> "failed", no signature recorded', async () => {
+test('executeTrade live: /execute throws -> reconciled on the pre-send signature (confirmed here, not failed)', async () => {
   const kp = Keypair.generate();
-  const { conn } = stubConnection({
-    sendTransaction: async () => {
-      throw new Error('simulated send failure');
-    },
+  const { conn } = stubConnection();
+  const { calls, fetchFn } = jupiterV2Fetch({ executeThrows: true });
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: conn,
+    executionMode: 'live',
+    fetchFn,
+    keypair: kp,
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
   });
-  const { restore } = jupiterFetch(makeSwapTxBase64(kp));
-  try {
-    const r = await executeTrade(TRADE, {
-      cluster: 'mainnet-beta',
-      connection: conn,
-      executionMode: 'live',
-      keypair: kp,
-      maxSlippageBps: 50,
-      mockQuotes: false,
-      prices: PRICES,
-    });
-    assert.equal(r.status, 'failed');
-    assert.equal(r.txSignature, undefined);
-    assert.match(r.error ?? '', /Send failed/);
-  } finally {
-    restore();
-  }
+  // Item 6 correction of Item 1's gap: a throw does not prove the tx
+  // never landed — the fake RPC confirms it, so the outcome is
+  // 'confirmed', not 'failed'. No /execute retry either way.
+  assert.equal(r.status, 'confirmed');
+  assert.equal(r.reconciliation?.outcome, 'confirmed');
+  assert.ok(r.txSignature, 'signature is kept: the tx may have been received despite the throw');
+  assert.match(r.error ?? '', /Execute failed/);
+  assert.match(r.error ?? '', /reconciled outcome: confirmed/);
+  assert.equal(calls.filter((c) => c.endpoint === 'execute').length, 1, '/execute is never retried');
 });
 
-test('executeTrade live: confirmation timeout -> "unknown" with signature (never a success)', async () => {
+test('executeTrade live: /execute returns an error code -> reconciled; failed receipt stays failed', async () => {
   const kp = Keypair.generate();
+  // Fake RPC: the tx never landed cleanly — receipt carries meta.err.
   const { conn } = stubConnection({
-    getSignatureStatus: async () => ({ value: null }),
+    getSignatureStatuses: async () => ({ value: [null] }),
+    getTransaction: async () => ({ meta: { err: 'InstructionError' }, slot: 123459 }),
   });
-  const { restore } = jupiterFetch(makeSwapTxBase64(kp));
-  try {
-    const r = await executeTrade(TRADE, {
-      cluster: 'mainnet-beta',
-      confirmTimeoutMs: 120,
-      connection: conn,
-      executionMode: 'live',
-      keypair: kp,
-      maxSlippageBps: 50,
-      mockQuotes: false,
-      prices: PRICES,
-    });
-    assert.equal(r.status, 'unknown');
-    assert.equal(r.txSignature, 'sigLIVE123');
-    assert.equal(r.confirmation?.status, 'timeout');
-  } finally {
-    restore();
-  }
+  const { fetchFn } = jupiterV2Fetch({ executeError: { code: 4001, error: 'SIMULATION_FAILED' } });
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: conn,
+    executionMode: 'live',
+    fetchFn,
+    keypair: kp,
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
+  });
+  assert.equal(r.status, 'failed');
+  assert.equal(r.reconciliation?.outcome, 'failed');
+  assert.match(r.error ?? '', /SIMULATION_FAILED/);
+  assert.match(r.error ?? '', /reconciled outcome: failed/);
+  assert.ok(r.txSignature);
+});
+
+test('executeTrade live: fake RPC confirms -> Stage E persisted with outcome confirmed', async () => {
+  const kp = Keypair.generate();
+  const { conn } = stubConnection();
+  const { fetchFn } = jupiterV2Fetch();
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-exec-stagee-'));
+  const { createIntent, createIntentStore, loadIntents, persistIntent } = await import('../src/agent/intent');
+  const intent = createIntent({
+    amountRaw: '1000000',
+    cycleId: 'p0-test',
+    fromMint: 'So11111111111111111111111111111111111111112',
+    kind: 'rebalance',
+    reason: 'test',
+    toMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  });
+  persistIntent(stateDir, intent);
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: conn,
+    executionMode: 'live',
+    fetchFn,
+    intentId: intent.intentId,
+    intentStore: createIntentStore(stateDir),
+    keypair: kp,
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
+  });
+  assert.equal(r.status, 'confirmed');
+  const stored = loadIntents(stateDir).find((i) => i.intentId === intent.intentId);
+  assert.equal(stored?.result?.outcome, 'confirmed');
+  assert.equal(stored?.status, 'completed');
+  assert.equal(stored?.result?.signature, r.txSignature);
+});
+
+test('executeTrade live: null RPC past LVBH+margin -> expired-unresolved + Stage E expired_unresolved', async () => {
+  const kp = Keypair.generate();
+  // Fake RPC: null statuses + null receipts, heights climbing past
+  // LVBH (123456) + 20 on two distinct heights -> expired_unresolved.
+  let height = 123500;
+  const { conn } = stubConnection({
+    getBlockHeight: async () => ++height,
+    getSignatureStatuses: async () => ({ value: [null] }),
+    getTransaction: async () => null,
+  });
+  const { fetchFn } = jupiterV2Fetch();
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-exec-expired-'));
+  const { createIntent, createIntentStore, loadIntents, persistIntent } = await import('../src/agent/intent');
+  const intent = createIntent({
+    amountRaw: '1000000',
+    cycleId: 'p0-test',
+    fromMint: 'So11111111111111111111111111111111111111112',
+    kind: 'rebalance',
+    reason: 'test',
+    toMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  });
+  persistIntent(stateDir, intent);
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: conn,
+    executionMode: 'live',
+    fetchFn,
+    intentId: intent.intentId,
+    intentStore: createIntentStore(stateDir),
+    keypair: kp,
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
+  });
+  assert.equal(r.status, 'expired-unresolved');
+  assert.equal(r.reconciliation?.outcome, 'expired_unresolved');
+  assert.equal(r.reconciliation?.checks.length, 2, 'expired needs checks on >= 2 distinct heights');
+  const stored = loadIntents(stateDir).find((i) => i.intentId === intent.intentId);
+  assert.equal(stored?.result?.outcome, 'expired_unresolved');
+  // Item 5 maps expired_unresolved back to status 'unknown' (fail-closed:
+  // the tx may still have landed) — the UNKNOWN lock stays engaged.
+  assert.equal(stored?.status, 'unknown');
+});
+
+test('executeTrade live without a connection -> quote-failed BEFORE any /order call', async () => {
+  const kp = Keypair.generate();
+  const { calls, fetchFn } = jupiterV2Fetch();
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: undefined,
+    executionMode: 'live',
+    fetchFn,
+    keypair: kp,
+    maxSlippageBps: 50,
+    driftThresholdPct: 5,
+    holdings: HOLDINGS,
+    kind: 'rebalance',
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
+  });
+  assert.equal(r.status, 'quote-failed');
+  assert.match(r.error ?? '', /needs a connection for reconciliation/);
+  assert.equal(r.txSignature, undefined);
+  assert.deepEqual(calls, [], 'no /order call without a reconciliation path');
+});
+
+test('executeTrade live: insufficient balance -> quote-failed, NO fetch call', async () => {
+  const kp = Keypair.generate();
+  const { conn } = stubConnection();
+  let fetchCalls = 0;
+  const fetchFn = (async () => {
+    fetchCalls++;
+    throw new Error('fetch must not be called after a failed revalidation');
+  }) as unknown as typeof fetch;
+  // SOL holding is only $5 — the $10 trade cannot be covered.
+  const poorHoldings: HoldingValue[] = [
+    { amount: 0.05, coinId: 'solana', currentPct: 62, driftPct: 12, priceUsd: 100, symbol: 'SOL', targetPct: 50, valueUsd: 5 },
+  ];
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: conn,
+    driftThresholdPct: 5,
+    executionMode: 'live',
+    fetchFn,
+    holdings: poorHoldings,
+    keypair: kp,
+    kind: 'rebalance',
+    maxSlippageBps: 50,
+    minTradeUsd: 1,
+    mockQuotes: false,
+    prices: PRICES,
+  });
+  assert.equal(r.status, 'quote-failed');
+  assert.match(r.error ?? '', /insufficient balance/);
+  assert.equal(fetchCalls, 0, 'no /order call after a failed pre-order revalidation');
+  assert.equal(r.txSignature, undefined);
+});
+
+test('executeTrade live: missing revalidation inputs -> quote-failed BEFORE any /order call', async () => {
+  const kp = Keypair.generate();
+  const { conn } = stubConnection();
+  const { calls, fetchFn } = jupiterV2Fetch();
+  const r = await executeTrade(TRADE, {
+    cluster: 'mainnet-beta',
+    connection: conn,
+    executionMode: 'live',
+    fetchFn,
+    keypair: kp,
+    maxSlippageBps: 50,
+    mockQuotes: false,
+    prices: PRICES,
+    // holdings / minTradeUsd / driftThresholdPct deliberately omitted:
+    // fail-closed — refuse to trade without a balance check.
+  });
+  assert.equal(r.status, 'quote-failed');
+  assert.match(r.error ?? '', /revalidation inputs missing \(holdings, minTradeUsd, driftThresholdPct\)/);
+  assert.deepEqual(calls, [], 'no /order call without revalidation inputs');
+  assert.equal(r.txSignature, undefined);
 });
 
 function runBinary(args: string[], extraEnv: Record<string, string | undefined>): { code: number | null; out: string } {
@@ -254,7 +438,7 @@ test('binary: non-mock dry-run without a keypair or public key FAILS LOUDLY (no 
   assert.match(out, /refusing to fall back to mock/i);
 });
 
-test('binary: --mock run succeeds, logs a breaker trip, no DCA on first run, no state.json written', () => {
+test('binary: --mock run succeeds, logs a breaker trip as recommendedExit (no auto-exit without EXIT_APPROVED), no DCA on first run, no state.json written', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-mock-'));
   const { code, out } = runBinary(['--dry-run', '--mock'], { STATE_DIR: tmp, WALLET_SECRET_KEY: undefined });
   assert.equal(code, 0, `mock run must exit 0, got: ${out.slice(-500)}`);
@@ -266,9 +450,20 @@ test('binary: --mock run succeeds, logs a breaker trip, no DCA on first run, no 
     trades: { trade: { from: string; to: string } }[];
     txConfirmed: string[];
     txOutcomes: unknown[];
+    recommendedExit?: { asset: string; amountUsd: number; expiresAt: string; createdAt: string }[];
   };
   assert.equal(entry.decision, 'circuit-breaker');
-  assert.ok(entry.trades.some((t) => t.trade.from === 'JUP' && t.trade.to === 'USDC'), 'breaker exit trade present');
+  // A2/D4: a breaker trip produces a recommendedExit, NEVER an automatic trade.
+  // No config/approved-exits.json exists in the mock run, so no exit executes.
+  assert.equal(entry.trades.some((t) => t.trade.from === 'JUP' && t.trade.to === 'USDC'), false, 'no auto-exit trade without EXIT_APPROVED (A2/D4)');
+  assert.ok(Array.isArray(entry.recommendedExit) && entry.recommendedExit.length === 1, 'one recommendedExit recorded');
+  assert.equal(entry.recommendedExit[0].asset, 'JUP');
+  assert.equal(entry.recommendedExit[0].amountUsd, 40.5);
+  assert.equal(
+    new Date(entry.recommendedExit[0].expiresAt).getTime() - new Date(entry.recommendedExit[0].createdAt).getTime(),
+    24 * 3600 * 1000,
+    'recommendedExit expires 24h after creation (A3)',
+  );
   assert.equal(entry.trades.some((t) => t.trade.from === 'USDC' && t.trade.to === 'SOL'), false, 'no DCA trade on first run (anchored, not fired)');
   assert.deepEqual(entry.txConfirmed, []);
   assert.deepEqual(entry.txOutcomes, []);

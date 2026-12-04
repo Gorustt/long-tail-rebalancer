@@ -1,0 +1,412 @@
+/**
+ * Guardian AI v2 — HTTP routes (Stage D1).
+ *
+ * node:http only, no new dependencies, same-origin only (no CORS
+ * headers anywhere). No generic proxy endpoint. No response ever
+ * includes an API key or an env value.
+ *
+ * Rate limit (POST /api/analyze): 6 requests per minute per server
+ * process, in-memory sliding window (see AnalyzeRateLimiter).
+ * Body cap: 64 KiB on every JSON POST body.
+ */
+import * as fs from 'fs';
+import * as http from 'http';
+import * as path from 'path';
+import bs58 from 'bs58';
+import { answerQuestion } from '../chat/engine';
+import type { ChatProvider } from '../chat/provider';
+import { ChatLimits } from '../chat/limits';
+import { analyzeToken } from '../analysis/analyze';
+import { buildClient } from '../intelligence/cli';
+import type { CoinGeckoClient } from '../intelligence/coingecko';
+import type { AccountInfoReader } from '../analysis/validate';
+import { Cache } from '../analysis/cache';
+import { loadAnalysisConfig } from '../analysis/config';
+import { findAnalysisByRunId, findLatestAnalysisByMint, type AnalysisRecord } from '../analysis/history';
+import { QuotaGuard } from '../analysis/quota';
+import { QuotaStore } from '../analysis/quota-store';
+import type { Cluster } from '../analysis/types';
+
+/** Maximum JSON body size: 64 KiB. Larger bodies get 413. */
+export const MAX_BODY_BYTES = 64 * 1024;
+
+/** POST /api/analyze limit: 6 requests per minute per server process. */
+export const ANALYZE_RATE_LIMIT_PER_MINUTE = 6;
+
+/** Sliding window for one minute, in milliseconds. */
+const ANALYZE_RATE_WINDOW_MS = 60 * 1000;
+
+/**
+ * In-memory sliding-window rate limiter. The clock is injectable
+ * so tests can drive the window without waiting a real minute.
+ */
+export class AnalyzeRateLimiter {
+  private readonly hits: number[] = [];
+  constructor(private readonly nowFn: () => number = () => Date.now()) {}
+
+  /** True when this request is within the limit (and counts it). */
+  allow(): boolean {
+    const now = this.nowFn();
+    while (this.hits.length > 0 && this.hits[0] <= now - ANALYZE_RATE_WINDOW_MS) {
+      this.hits.shift();
+    }
+    if (this.hits.length >= ANALYZE_RATE_LIMIT_PER_MINUTE) return false;
+    this.hits.push(now);
+    return true;
+  }
+}
+
+export interface ServerDeps {
+  stateDir: string;
+  analysisDir: string;
+  policyPath: string;
+  analysisConfigPath: string;
+  chatLimits: ChatLimits;
+  provider: ChatProvider | null;
+  analyzeLimiter: AnalyzeRateLimiter;
+  dashboardDir: string;
+  /**
+   * Explicit demo mode for the chat privacy guard (Stage D
+   * follow-up): true only when the operator asserted the state
+   * dir holds synthetic demo data (GUARDIAN_DEMO_MODE). Never
+   * inferred from a path. Default false.
+   */
+  demoMode: boolean;
+  /**
+   * Explicit record provenance (P0-5b) for POST /api/analyze.
+   * REQUIRED, no default, never inferred from the injected client
+   * or connection: the caller declares 'live' (production) or
+   * 'fixture' (test/seam) when the server is constructed.
+   */
+  analyzeOrigin: 'live' | 'fixture';
+  /**
+   * Test-only injection for POST /api/analyze (Stage D
+   * follow-up): a CoinGecko client and RPC reader supplied by
+   * tests. When undefined, production behavior is unchanged
+   * (buildClient() + live RPC via analyzeToken defaults).
+   */
+  analyzeClient?: CoinGeckoClient | null;
+  analyzeConnection?: AccountInfoReader | null;
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  const text = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': 'application/json' });
+  res.end(text);
+}
+
+function sendError(res: http.ServerResponse, status: number, error: string, message?: string): void {
+  sendJson(res, status, message !== undefined ? { error, message } : { error });
+}
+
+function readBody(req: http.IncomingMessage): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let tooLarge = false;
+    req.on('data', (chunk: Buffer) => {
+      if (tooLarge) return;
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        tooLarge = true;
+        reject(Object.assign(new Error('body too large'), { code: 'BODY_TOO_LARGE' }));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (!tooLarge) resolve(Buffer.concat(chunks));
+    });
+    req.on('error', (err) => reject(err));
+  });
+}
+
+async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+  const raw = await readBody(req);
+  return JSON.parse(raw.toString('utf-8')) as unknown;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function isValidMint(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    return bs58.decode(value).length === 32;
+  } catch {
+    return false;
+  }
+}
+
+function isValidRunId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    !value.includes('/') &&
+    !value.includes('..')
+  );
+}
+
+async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, deps: ServerDeps): Promise<void> {
+  let body: unknown;
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'BODY_TOO_LARGE') {
+      sendError(res, 413, 'BODY_TOO_LARGE');
+      return;
+    }
+    sendError(res, 400, 'INVALID_REQUEST', 'body must be valid JSON');
+    return;
+  }
+  if (!isRecord(body)) {
+    sendError(res, 400, 'INVALID_REQUEST', 'body must be a JSON object');
+    return;
+  }
+  const question = body.question;
+  if (typeof question !== 'string' || question.trim().length === 0 || question.length > 2000) {
+    sendError(res, 400, 'INVALID_REQUEST', 'question must be a non-empty string of at most 2000 characters');
+    return;
+  }
+  if (body.mint !== undefined && !isValidMint(body.mint)) {
+    sendError(res, 400, 'INVALID_REQUEST', 'mint must be a base58 address (32 bytes)');
+    return;
+  }
+  if (body.runId !== undefined && !isValidRunId(body.runId)) {
+    sendError(res, 400, 'INVALID_REQUEST', 'runId must be a non-empty string without "/" or ".."');
+    return;
+  }
+  // Resolve the stored record (never recomputed): runId wins, else
+  // the latest record for the mint, else no record.
+  let record: AnalysisRecord | null = null;
+  if (typeof body.runId === 'string') {
+    record = findAnalysisByRunId(deps.analysisDir, body.runId);
+    if (record === null) {
+      sendError(res, 404, 'NOT_FOUND', `no analysis record with runId "${body.runId}"`);
+      return;
+    }
+  } else if (typeof body.mint === 'string') {
+    record = findLatestAnalysisByMint(deps.analysisDir, body.mint);
+  }
+  // Daily limit (Stage D3) is enforced INSIDE answerQuestion via
+  // the injected chatLimits: it checks BEFORE the provider is
+  // called, and a blocked request returns limitReached: true with
+  // a rules-fallback answer. The routes layer must NOT check the
+  // limit itself — that would consume two units per request. It
+  // only maps limitReached onto HTTP 429 with the same JSON body.
+  const answer = await answerQuestion(question, deps.stateDir, {
+    provider: deps.provider,
+    chatLimits: deps.chatLimits,
+    analysisRecord: record,
+    demoMode: deps.demoMode,
+  });
+  const limitReached = answer.limitReached === true;
+  // P0-3: explicit "not yet analyzed" marker. A mint was requested
+  // but no stored record exists for it: the response carries
+  // recordFound: false plus a note saying so. Additive only — the
+  // old shape is preserved (old clients ignore recordFound), the
+  // record resolution above is unchanged (runId wins, then latest
+  // record for the mint, then null), and the status is still
+  // verbatim from the stored record. A chat without a mint keeps
+  // the old behavior: no not-analyzed note (there is no mint to
+  // have analyzed). When the engine also supplied a note (e.g. the
+  // privacy note), both are kept, not-analyzed first.
+  const notAnalyzedNote =
+    typeof body.mint === 'string' && record === null
+      ? 'no analysis record for this mint yet — run an analysis first'
+      : undefined;
+  const note = [notAnalyzedNote, answer.note].filter((n) => n !== undefined).join(' ');
+  sendJson(res, limitReached ? 429 : 200, {
+    answer: answer.answer,
+    engine: answer.engine,
+    ...(answer.model !== undefined ? { model: answer.model } : {}),
+    ...(note.length > 0 ? { note } : {}),
+    status: record?.status ?? null,
+    runId: record?.runId ?? null,
+    recordFound: record !== null,
+    limitReached,
+  });
+}
+
+async function handleAnalyze(req: http.IncomingMessage, res: http.ServerResponse, deps: ServerDeps): Promise<void> {
+  // P0-5b fail-closed (defense in depth): a server built without an
+  // explicit analyzeOrigin declaration must never run an analysis.
+  // Unreachable in typed code (the field is required), but it
+  // closes JS callers and future drift. No record is written.
+  if (deps.analyzeOrigin === undefined) {
+    sendError(res, 500, 'ANALYSIS_FAILED', 'analysis origin is not declared');
+    return;
+  }
+  let body: unknown;
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'BODY_TOO_LARGE') {
+      sendError(res, 413, 'BODY_TOO_LARGE');
+      return;
+    }
+    sendError(res, 400, 'INVALID_REQUEST', 'body must be valid JSON');
+    return;
+  }
+  if (!isRecord(body)) {
+    sendError(res, 400, 'INVALID_REQUEST', 'body must be a JSON object');
+    return;
+  }
+  if (!isValidMint(body.mint)) {
+    sendError(res, 400, 'INVALID_REQUEST', 'mint must be a base58 address (32 bytes)');
+    return;
+  }
+  if (body.amountUsdc !== undefined) {
+    if (
+      typeof body.amountUsdc !== 'string' ||
+      !/^\d+(\.\d+)?$/.test(body.amountUsdc) ||
+      Number(body.amountUsdc) <= 0
+    ) {
+      sendError(res, 400, 'INVALID_REQUEST', 'amountUsdc must be a decimal string greater than zero');
+      return;
+    }
+  }
+  if (body.cluster !== undefined && body.cluster !== 'mainnet-beta' && body.cluster !== 'devnet') {
+    sendError(res, 400, 'INVALID_REQUEST', "cluster must be 'mainnet-beta' or 'devnet'");
+    return;
+  }
+  if (!deps.analyzeLimiter.allow()) {
+    sendError(res, 429, 'ANALYZE_RATE_LIMITED', 'too many analyze requests — at most 6 per minute');
+    return;
+  }
+  let client: CoinGeckoClient;
+  if (deps.analyzeClient !== undefined && deps.analyzeClient !== null) {
+    // Test-only injection (Stage D follow-up): the injected client
+    // replaces buildClient() entirely; no credentials are read.
+    client = deps.analyzeClient;
+  } else {
+    try {
+      client = buildClient();
+    } catch {
+      sendError(res, 503, 'COINGECKO_UNAVAILABLE', 'no CoinGecko credentials are configured');
+      return;
+    }
+  }
+  let config;
+  try {
+    config = loadAnalysisConfig(deps.analysisConfigPath);
+  } catch (err) {
+    sendError(res, 500, 'ANALYSIS_FAILED', (err as Error).message);
+    return;
+  }
+  try {
+    const quotaStore = new QuotaStore(path.join(deps.stateDir, 'quota-counter.json'));
+    const quotaGuard = new QuotaGuard(async () => {
+      const u = await client.usage();
+      return { used: u.total_call_used, limit: u.monthly_call_credit };
+    }, quotaStore);
+    const result = await analyzeToken(body.mint as string, {
+      client,
+      origin: deps.analyzeOrigin,
+      cluster: (body.cluster as Cluster | undefined) ?? 'mainnet-beta',
+      amountUsdc: typeof body.amountUsdc === 'string' ? body.amountUsdc : undefined,
+      // Test-only RPC injection (Stage D follow-up): undefined
+      // keeps the production default (live RPC via validateMint).
+      connection: deps.analyzeConnection ?? undefined,
+      ...(config.jupiterTaker !== null
+        ? {
+            quote: {
+              taker: config.jupiterTaker,
+              apiKey: process.env.JUPITER_API_KEY,
+            },
+          }
+        : {}),
+      cache: new Cache(),
+      quotaGuard,
+      config,
+      stateDir: deps.analysisDir,
+    });
+    sendJson(res, 200, result);
+  } catch {
+    sendError(res, 500, 'ANALYSIS_FAILED', 'analysis failed');
+  }
+}
+
+function handleAnalysisByRunId(res: http.ServerResponse, deps: ServerDeps, runId: string): void {
+  if (!isValidRunId(runId)) {
+    sendError(res, 400, 'INVALID_REQUEST', 'runId must be a non-empty string without "/" or ".."');
+    return;
+  }
+  const record = findAnalysisByRunId(deps.analysisDir, runId);
+  if (record === null) {
+    sendError(res, 404, 'NOT_FOUND', `no analysis record with runId "${runId}"`);
+    return;
+  }
+  sendJson(res, 200, record);
+}
+
+/** Serve one dashboard file, only when it exists inside the dashboard dir. */
+function handleStatic(res: http.ServerResponse, deps: ServerDeps, fileName: string, contentType: string): void {
+  const resolved = path.resolve(deps.dashboardDir, fileName);
+  const root = path.resolve(deps.dashboardDir);
+  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    sendError(res, 404, 'NOT_FOUND');
+    return;
+  }
+  if (!fs.existsSync(resolved)) {
+    sendError(res, 404, 'NOT_FOUND');
+    return;
+  }
+  try {
+    const body = fs.readFileSync(resolved);
+    res.writeHead(200, { 'Content-Type': contentType });
+    res.end(body);
+  } catch {
+    sendError(res, 404, 'NOT_FOUND');
+  }
+}
+
+/**
+ * Route one request. Unknown methods and routes get 404; bodies
+ * over the cap get 413; malformed JSON gets 400. No response body
+ * ever contains an API key or env value.
+ */
+export async function handleRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  deps: ServerDeps,
+): Promise<void> {
+  const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+  const pathname = url.pathname;
+  const method = req.method ?? 'GET';
+  try {
+    if (method === 'POST' && pathname === '/api/chat') {
+      await handleChat(req, res, deps);
+      return;
+    }
+    if (method === 'POST' && pathname === '/api/analyze') {
+      await handleAnalyze(req, res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname.startsWith('/api/analysis/')) {
+      const runId = decodeURIComponent(pathname.slice('/api/analysis/'.length));
+      if (runId.length === 0 || runId.includes('/')) {
+        sendError(res, 404, 'NOT_FOUND');
+        return;
+      }
+      handleAnalysisByRunId(res, deps, runId);
+      return;
+    }
+    if (method === 'GET' && pathname === '/') {
+      handleStatic(res, deps, 'index.html', 'text/html; charset=utf-8');
+      return;
+    }
+    if (method === 'GET' && pathname === '/app.js') {
+      handleStatic(res, deps, 'app.js', 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (method === 'GET' && pathname === '/style.css') {
+      handleStatic(res, deps, 'style.css', 'text/css; charset=utf-8');
+      return;
+    }
+    sendError(res, 404, 'NOT_FOUND');
+  } catch {
+    if (!res.headersSent) sendError(res, 500, 'ANALYSIS_FAILED', 'request failed');
+  }
+}

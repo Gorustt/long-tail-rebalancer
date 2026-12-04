@@ -18,6 +18,7 @@
  * endpoint + a probe.
  */
 import * as fs from 'fs';
+import type { RecommendedExit } from './exit-approval';
 
 export interface TargetAsset {
   coinId: string;
@@ -227,13 +228,18 @@ export function evaluateCircuitBreaker(policy: Policy, signals: BreakerSignals):
 // ---------------------------------------------------------------------------
 // Decision merge: rebalance + DCA + breaker trips into one trade list.
 // A breaker trip for a holding OVERRIDES everything else for that holding:
-// its rebalance sell is dropped (the breaker exit sells the whole holding)
-// and DCA is halted for the whole cycle while any risk is detected.
+// its rebalance sell is dropped (never re-buy what is exiting) — but the
+// breaker itself produces NO trade. Per D4 / A2 / A3, a trip only produces
+// a RecommendedExit; execution requires an explicit owner EXIT_APPROVED
+// matched by src/agent/exit-approval.ts (wired in index.ts, Item 5).
+// DCA is halted for the whole cycle while any risk is detected.
 // ---------------------------------------------------------------------------
 
 export interface CombinedDecision {
   kind: Decision['kind'];
   trades: RebalanceTrade[];
+  /** Breaker trips as recommendations only — NEVER trades (D4 / A2). */
+  recommendedExits: RecommendedExit[];
   /** True when a breaker trip halted DCA this cycle. */
   dcaHalted: boolean;
   haltReason?: string;
@@ -246,20 +252,30 @@ export function combineDecisions(
   dca: Decision | null,
   trips: BreakerTrip[],
   valued: HoldingValue[],
+  opts?: { cycleId?: string; nowMs?: number },
 ): CombinedDecision {
   const trippedSymbols = new Set(trips.map((t) => t.symbol));
-  // Breaker exit supersedes ANY rebalance trade touching the tripped
+  // Breaker trip supersedes ANY rebalance trade touching the tripped
   // holding — selling it (already exiting) or buying it (would re-buy
   // what the breaker just exited).
   const trades = rebalance.trades.filter((t) => !trippedSymbols.has(t.from) && !trippedSymbols.has(t.to));
+  // D4: a trip produces a recommendedExit, NOT a trade. The exit trade
+  // itself is created by index.ts (Item 5) ONLY when matchApprovedExit
+  // returns an owner approval — never here.
+  const nowMs = opts?.nowMs ?? Date.now();
+  const cycleId = opts?.cycleId ?? '';
+  const recommendedExits: RecommendedExit[] = [];
   for (const trip of trips) {
     const holding = valued.find((h) => h.symbol === trip.symbol);
     if (holding && holding.valueUsd >= policy.minTradeUsd) {
-      trades.push({
+      recommendedExits.push({
         amountUsd: Math.round(holding.valueUsd * 100) / 100,
-        from: trip.symbol,
-        reason: `Circuit breaker tripped: ${trip.reasons.join(' ')}`,
-        to: 'USDC',
+        asset: trip.symbol,
+        breakerSignal: trip.reasons.join(' '),
+        createdAt: new Date(nowMs).toISOString(),
+        cycleId,
+        expiresAt: new Date(nowMs + 24 * 3600 * 1000).toISOString(),
+        reason: 'Circuit breaker tripped: ' + trip.reasons.join(' '),
       });
     }
   }
@@ -282,5 +298,5 @@ export function combineDecisions(
   if (dca) reasonParts.push(dca.reason);
   if (haltReason) reasonParts.push(haltReason);
   for (const t of trips) reasonParts.push(`BREAKER ${t.symbol}: ${t.reasons.join(' ')}`);
-  return { dcaHalted, haltReason, kind, reasonParts, trades };
+  return { dcaHalted, haltReason, kind, reasonParts, recommendedExits, trades };
 }

@@ -189,4 +189,60 @@ export class CoinGeckoClient {
       throw new CoinGeckoError('CoinGecko ping failed (unexpected response)', null);
     }
   }
+
+  /**
+   * API usage monitor (Pro-only, GET /key) — the source of truth for
+   * the hybrid quota guard (AD-29). Returns the plan's monthly call
+   * credit and the total calls used in the current period. Throws
+   * CoinGeckoError when /key is unavailable or the response shape is
+   * unexpected (the guard treats that as "unavailable" and falls
+   * back to the persistent counter).
+   *
+   * Added by P0 Stage A3. The consolidation of the two CoinGecko
+   * clients (this one vs src/coingecko/client.ts) is a separate
+   * owner decision (plan v1.1 G-8) and is NOT made here:
+   * src/coingecko/client.ts is untouched by Stage A.
+   *
+   * Accepted /key shapes (Stage B fix, 2026-12-03): the Pro API
+   * returns the used count as `current_total_monthly_calls`
+   * (verified live 2026-12-03 14:25 UTC against the Analyst key:
+   * plan "Other", monthly_call_credit 500000,
+   * current_total_monthly_calls 319, no `total_call_used` field).
+   * The older `total_call_used` field is still accepted when
+   * present, and `api_key_current_total_monthly_calls` /
+   * `api_key_monthly_call_credit` are accepted as fallbacks. The
+   * returned object is always the normalized shape below.
+   */
+  async usage(): Promise<{ plan: string; monthly_call_credit: number; total_call_used: number }> {
+    const body = await this.get('/key');
+    if (!body || typeof body !== 'object') {
+      throw new CoinGeckoError('CoinGecko /key returned an unexpected response', null);
+    }
+    const b = body as {
+      plan?: unknown;
+      monthly_call_credit?: unknown;
+      api_key_monthly_call_credit?: unknown;
+      total_call_used?: unknown;
+      current_total_monthly_calls?: unknown;
+      api_key_current_total_monthly_calls?: unknown;
+    };
+    const used =
+      typeof b.total_call_used === 'number'
+        ? b.total_call_used
+        : typeof b.current_total_monthly_calls === 'number'
+          ? b.current_total_monthly_calls
+          : typeof b.api_key_current_total_monthly_calls === 'number'
+            ? b.api_key_current_total_monthly_calls
+            : undefined;
+    const credit =
+      typeof b.monthly_call_credit === 'number'
+        ? b.monthly_call_credit
+        : typeof b.api_key_monthly_call_credit === 'number'
+          ? b.api_key_monthly_call_credit
+          : undefined;
+    if (typeof b.plan !== 'string' || credit === undefined || used === undefined) {
+      throw new CoinGeckoError('CoinGecko /key returned an unexpected response', null);
+    }
+    return { plan: b.plan, monthly_call_credit: credit, total_call_used: used };
+  }
 }

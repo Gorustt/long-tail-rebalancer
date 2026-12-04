@@ -1,0 +1,61 @@
+/**
+ * AI Chat CLI — ask the Guardian a question from the command line.
+ *
+ *   node dist/src/chat/cli.js [--stateDir <dir>] [--policy <path>] <question...>
+ *
+ * stateDir defaults to `state`. The policy path defaults to
+ * `POLICY_PATH` or `config/policy.json` (same as the agent).
+ *
+ * When CHAT_API_KEY (plus optional CHAT_API_BASE_URL / CHAT_MODEL) is
+ * set, the question is answered by the configured LLM provider from
+ * grounded Guardian context. Otherwise — or when the provider fails —
+ * the deterministic rule-based responder answers. The last line always
+ * says which engine answered.
+ *
+ * Read-only: this CLI never signs, sends, approves, or executes
+ * anything.
+ */
+import { answerQuestion } from './engine';
+import { ChatLimits } from './limits';
+
+function usage(): void {
+  console.error('Usage: node dist/src/chat/cli.js [--stateDir <dir>] [--policy <path>] <question...>');
+  console.error('  Env (LLM provider, optional): CHAT_API_KEY, CHAT_API_BASE_URL, CHAT_MODEL, CHAT_TIMEOUT_MS');
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2);
+  let stateDir = 'state';
+  let policyPath: string | undefined;
+  const questionParts: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--stateDir' && i + 1 < argv.length) {
+      stateDir = argv[i + 1];
+      i += 1;
+    } else if (argv[i] === '--policy' && i + 1 < argv.length) {
+      policyPath = argv[i + 1];
+      i += 1;
+    } else if (argv[i] === '--help' || argv[i] === '-h') {
+      usage();
+      return;
+    } else {
+      questionParts.push(argv[i]);
+    }
+  }
+  const question = questionParts.join(' ').trim();
+  if (question.length === 0) {
+    usage();
+    process.exitCode = 1;
+    return;
+  }
+  // The CLI enforces the daily chat limit (Stage D3) via a default
+  // ChatLimits counter at state/chat-limits.json.
+  const result = await answerQuestion(question, stateDir, { chatLimits: new ChatLimits(), policyPath });
+  console.log(result.answer);
+  console.log(`\n[engine: ${result.engine}${result.model ? ` (${result.model})` : ''}${result.note ? ` — ${result.note}` : ''}]`);
+}
+
+main().catch((e) => {
+  console.error(`chat failed: ${e instanceof Error ? e.message : String(e)}`);
+  process.exitCode = 1;
+});

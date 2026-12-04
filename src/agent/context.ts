@@ -49,6 +49,17 @@ export function loadPublicKeyFromEnv(): PublicKey | null {
 }
 
 /**
+ * Jupiter Swap API V2 key (D-P0-2, Free Tier). Returns undefined when
+ * unset — the Guardian then runs keyless (0.5 RPS). Never throws on
+ * unset, and the value is NEVER logged or printed anywhere.
+ */
+export function loadJupiterApiKeyFromEnv(): string | undefined {
+  const raw = process.env.JUPITER_API_KEY;
+  if (!raw || raw.trim() === '') return undefined;
+  return raw.trim();
+}
+
+/**
  * Read-only mode can never execute: force dry-run even when
  * EXECUTION_MODE=live was requested. Signing mode honours the
  * requested mode (dry-run default; live only when explicitly set).

@@ -96,6 +96,7 @@ test('combineDecisions: no trips — DCA included, rebalance intact', () => {
   const dca = decideDca(policy, t0 + 25 * HOUR, t0, 100);
   const c = combineDecisions(policy, rebalance, dca, [], valued);
   assert.equal(c.dcaHalted, false);
+  assert.deepEqual(c.recommendedExits, [], 'no trips => no recommended exits');
   assert.ok(c.trades.some((t) => t.from === 'USDC' && t.to === 'SOL'), 'DCA trade present');
   assert.ok(c.trades.some((t) => t.from === 'SOL'), 'rebalance sell present');
 });
@@ -109,16 +110,37 @@ test('combineDecisions: breaker trip halts DCA and supersedes the rebalance sell
   // SOL trips: rebalance also wants to sell SOL (overweight) — the breaker exit must win.
   const trips = [evaluateCircuitBreaker(policy, { priceDrop1hPct: -50, symbol: 'SOL' })];
   assert.equal(trips[0].tripped, true);
-  const c = combineDecisions(policy, rebalance, dca, trips, valued);
+  const c = combineDecisions(policy, rebalance, dca, trips, valued, { cycleId: 'cycle-test-1', nowMs: t0 });
   assert.equal(c.kind, 'circuit-breaker');
   assert.equal(c.dcaHalted, true);
   assert.match(c.haltReason ?? '', /DCA halted/);
   assert.equal(c.trades.some((t) => t.from === 'USDC' && t.to === 'SOL'), false, 'no DCA trade while halted');
-  const solTrades = c.trades.filter((t) => t.from === 'SOL');
-  assert.equal(solTrades.length, 1, 'exactly one SOL trade: the breaker exit');
-  assert.equal(solTrades[0].to, 'USDC');
-  assert.ok(solTrades[0].amountUsd >= 899, 'exit sells the whole holding');
-  assert.match(solTrades[0].reason, /Circuit breaker tripped/);
+  // INTENTIONALLY CHANGED (Item 2 / D4 / A2): a trip must NOT produce a
+  // trade. It produces a recommendedExit; execution needs an owner
+  // EXIT_APPROVED matched by exit-approval.ts (Item 5 wires it in).
+  assert.equal(c.trades.some((t) => t.from === 'SOL'), false, 'no auto-exit trade for the tripped holding');
+  assert.equal(c.recommendedExits.length, 1, 'exactly one recommended exit');
+  const rec = c.recommendedExits[0];
+  assert.equal(rec.asset, 'SOL');
+  assert.ok(rec.amountUsd >= 899, 'exit recommends the whole holding');
+  assert.match(rec.reason, /Circuit breaker tripped/);
+  assert.equal(rec.breakerSignal, trips[0].reasons.join(' '));
+  assert.equal(rec.cycleId, 'cycle-test-1');
+  assert.equal(rec.createdAt, new Date(t0).toISOString());
+  assert.equal(rec.expiresAt, new Date(t0 + 24 * HOUR).toISOString(), 'A3: recommendation expires 24h after creation');
+});
+
+test('combineDecisions: breaker trip below minTradeUsd produces no recommended exit', () => {
+  const valued = valueHoldings(policy, [
+    { amount: 6.2, coinId: 'solana', priceUsd: 145, symbol: 'SOL' },
+    { amount: 100, coinId: 'usd-coin', priceUsd: 1, symbol: 'USDC' },
+    { amount: 0.5, coinId: 'jupiter-exchange-solana', priceUsd: 0.9, symbol: 'JUP' }, // $0.45 < minTradeUsd $1
+  ]);
+  const rebalance = decideRebalance(policy, valued);
+  const trips = [evaluateCircuitBreaker(policy, { priceDrop15mPct: -30, symbol: 'JUP' })];
+  const c = combineDecisions(policy, rebalance, null, trips, valued);
+  assert.deepEqual(c.recommendedExits, [], 'holding below minTradeUsd => no exit recommended');
+  assert.equal(c.trades.some((t) => t.from === 'JUP' || t.to === 'JUP'), false, 'no trade touching the tripped holding');
 });
 
 test('combineDecisions: breaker trip also drops the rebalance BUY of the tripped holding', () => {
@@ -129,7 +151,13 @@ test('combineDecisions: breaker trip also drops the rebalance BUY of the tripped
   const trips = [evaluateCircuitBreaker(policy, { priceDrop15mPct: -30, symbol: 'JUP' })];
   const c = combineDecisions(policy, rebalance, null, trips, valued);
   assert.equal(c.trades.some((t) => t.to === 'JUP'), false, 'no re-buy of the tripped holding');
-  assert.ok(c.trades.some((t) => t.from === 'JUP' && t.to === 'USDC'), 'breaker exit present');
+  // INTENTIONALLY CHANGED (Item 2 / D4 / A2): no auto-exit trade — the
+  // trip yields a recommendedExit instead (see previous test for the
+  // full field assertions).
+  assert.equal(c.trades.some((t) => t.from === 'JUP'), false, 'no auto-exit trade for the tripped holding');
+  assert.equal(c.recommendedExits.length, 1);
+  assert.equal(c.recommendedExits[0].asset, 'JUP');
+  assert.equal(c.recommendedExits[0].amountUsd, 40.5, 'whole JUP holding recommended');
 });
 
 test('policy fixture has no holder/liquidity breaker fields (removed by fix 4)', () => {

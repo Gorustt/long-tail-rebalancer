@@ -9,19 +9,30 @@
  * response body). The run fails only when discovery fails or when zero
  * tokens can be scored.
  *
- * Call budget (v0): 1 discovery + 5 calls per distinct token
- * (token, pools, top_holders, holders_chart, ohlcv on the largest
- * pool). trades/range is deliberately NOT fetched in v0 — no v0
- * component consumes it (net flow is Topic/S4 work).
+ * Call budget (MVP-P0-1): 1 trending_pools + 1–5 new_pools discovery
+ * calls + 5 calls per distinct token (token, pools, top_holders,
+ * holders_chart, ohlcv on the largest pool). trades/range is
+ * deliberately NOT fetched in v0 — no v0 component consumes it
+ * (net flow is Topic/S4 work).
  */
 import { CoinGeckoClient, CoinGeckoError } from './coingecko';
+import { QuotaGuard } from '../analysis/quota';
+import {
+  applyDiscoveryToCheckpoint,
+  emptyCheckpoint,
+  writeCheckpoint,
+  CheckpointV3,
+  MintSighting,
+} from './discovery-checkpoint';
 import {
   fetchTrendingPools,
+  fetchNewPools,
   fetchToken,
   fetchTokenPools,
   fetchTopHolders,
   fetchHoldersChart,
   fetchPoolOhlcv,
+  Fetched,
   PoolData,
   TrendingCandidate,
 } from './fetch';
@@ -36,6 +47,7 @@ import {
 } from './history';
 import {
   ComponentResult,
+  DroppedCandidate,
   RadarSnapshot,
   ScoredToken,
   ScreenedOut,
@@ -62,6 +74,357 @@ import {
 
 export const MAX_TOKENS = 8;
 
+/** MVP-P0-1 (v1.1 §3.5.3, D-4): page cap for the new_pools loop. */
+export const MAX_NEW_POOLS_PAGES = 5;
+/**
+ * Pools per new_pools page (Gate 4 probe returned 20 on page 1;
+ * v1.1 §3.5.4 counts 5 pages as 100 pools). A page shorter than this
+ * is the last page — the loop stops.
+ */
+export const NEW_POOLS_PAGE_SIZE = 20;
+/** MVP-P0-1-SLOT quotas (v1.1 §3.2.3, D-2): 4 NEW / 4 TRENDING, with fill. */
+export const NEW_SLOT_QUOTA = 4;
+export const TRENDING_SLOT_QUOTA = 4;
+
+/** Short status for a discovery failure: a number, or 'network'. */
+function statusOf(err: unknown): string {
+  if (err instanceof CoinGeckoError) return err.status === null ? 'network' : String(err.status);
+  return 'network';
+}
+
+/** Describe a discovery failure for the both-sources-failed error. */
+function describeErr(err: unknown): string {
+  if (err instanceof CoinGeckoError) return err.status === null ? 'network' : `status ${err.status}`;
+  return err instanceof Error ? err.message : 'unknown';
+}
+
+/**
+ * One pool as carried by a discovery fetch, with the receipt time of
+ * the fetch that returned it. Per-pool fetchedAt is carried via a
+ * local map in discoverCandidates — PoolData has no fetchedAt field
+ * (v1.3 R-10).
+ */
+interface PoolWithReceipt {
+  pool: PoolData;
+  fetchedAt: string;
+  symbol: string | null;
+  name: string | null;
+}
+
+/**
+ * Retention, step 1 (v1.5 §1.2, D-2b option (a)): among one mint's
+ * pools, keep the OLDEST (earliest poolCreatedAt). Null poolCreatedAt
+ * loses to a known value; ties (same timestamp, or both null) break
+ * by pool address ascending. Deterministic: independent of response
+ * order. The retained pool is the mint's representative — it is the
+ * pool the provenance cites and the pool whose poolCreatedAt orders
+ * the NEW partition.
+ */
+function oldestPoolEntry(entries: PoolWithReceipt[]): PoolWithReceipt {
+  const sorted = [...entries].sort((a, b) => {
+    const ca = a.pool.createdAt;
+    const cb = b.pool.createdAt;
+    if (ca === null && cb === null) return (a.pool.address ?? '').localeCompare(b.pool.address ?? '');
+    if (ca === null) return 1;
+    if (cb === null) return -1;
+    const d = Date.parse(ca) - Date.parse(cb);
+    if (d !== 0) return d;
+    return (a.pool.address ?? '').localeCompare(b.pool.address ?? '');
+  });
+  return sorted[0];
+}
+
+/**
+ * NEW ordering, step 2 (v1.2 §1.2, v1.3 §2.2, v1.5 §1.2): order
+ * mints by the RETAINED pool's poolCreatedAt, DESCENDING (newest
+ * first). Ties break by mint ascending (lexicographic). Null
+ * poolCreatedAt goes LAST (after all known values; among nulls, mint
+ * ascending). This is the ranking step — it never re-picks the pool
+ * (step 1 already did that).
+ */
+function compareNew(a: TrendingCandidate, b: TrendingCandidate): number {
+  const ca = a.discoveryPool.createdAt;
+  const cb = b.discoveryPool.createdAt;
+  if (ca === null && cb === null) return a.mint.localeCompare(b.mint);
+  if (ca === null) return 1;
+  if (cb === null) return -1;
+  const d = Date.parse(cb) - Date.parse(ca);
+  if (d !== 0) return d;
+  return a.mint.localeCompare(b.mint);
+}
+
+/**
+ * Result of one discovery round (both sources, merged, allocated).
+ * Fase 2: firstSeenAt on the candidates is the checkpoint value
+ * (retained across polls, or the poll receipt for a new mint);
+ * cross-poll retention lives in the checkpoint, not in-memory.
+ */
+export interface DiscoveryResult {
+  /** Selected candidates (≤ MAX_TOKENS): NEW-selected, then TRENDING-selected. */
+  candidates: TrendingCandidate[];
+  droppedCandidates: DroppedCandidate[];
+  /** Pools returned by trending_pools (page 1), including duplicates per mint. */
+  discoveredPoolsTrending: number;
+  /** Pools returned by new_pools across all fetched pages. */
+  discoveredPoolsNew: number;
+  /** new_pools calls attempted, including failed ones. */
+  newPoolsCalls: number;
+  /** Discovery sources that succeeded, in fetch order. */
+  discoverySources: string[];
+  /** Fallback / cap-hit warnings for this poll (D-3, v1.1 §3.6). */
+  discoveryWarnings: string[];
+  /**
+   * MVP-P0-1 Fase 2: the checkpoint after this poll's discovery
+   * step 5 (firstSeenAt retained / recorded, lastSeenAt updated
+   * for every candidate seen on the fetched pages — selected,
+   * dropped, screened-out, failed-fetch, all of them).
+   */
+  checkpoint: CheckpointV3;
+  /** Mints that got their firstSeenAt in this poll (new to the checkpoint). */
+  newFirstSeenMints: string[];
+}
+
+/**
+ * Discovery for one poll: fetch trending_pools (page 1) + new_pools
+ * (pages 1..MAX_NEW_POOLS_PAGES, safe strategy — all pages until the
+ * cap, an empty page, or a short page; no early-stop on age, v1.1
+ * §3.5.3), merge + dedupe by mint, allocate MVP-P0-1-SLOT.
+ *
+ * D-3 fallback (v1.1 §3.6): the run continues with whichever source
+ * succeeded. It fails ONLY when BOTH sources fail. A new_pools
+ * failure on page 2+ keeps the pages already fetched (partial).
+ *
+ * Merge rules (v1.1 §3.2.3, v1.2 §3, v1.3 §2.2, v1.5 §1.2):
+ * - one mint = one candidate; the new_pools candidate wins a
+ *   cross-source mint (dual-source mints count on the NEW side);
+ * - the retained pool is the mint's OLDEST pool among its new_pools
+ *   pools (D-2b option (a)); for trending-only mints, the oldest
+ *   among its trending_pools pools;
+ * - NEW is ordered by the retained pool's poolCreatedAt DESCENDING
+ *   (newest first), ties by mint ascending, null last; TRENDING is
+ *   ordered by API order (first appearance);
+ * - quota 4 NEW / 4 TRENDING, with fill: an unused slot on one side
+ *   goes to the other side's next candidate.
+ */
+export async function discoverCandidates(
+  client: CoinGeckoClient,
+  opts: { checkpoint?: CheckpointV3 | null; nowMs?: number; quotaGuard?: QuotaGuard } = {},
+): Promise<DiscoveryResult> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const warnings: string[] = [];
+
+  // --- Phase 3 (quota guard): the check runs BEFORE all discovery
+  // fetches, at the start of discoverCandidates. 'blocked' → hard
+  // stop (no trending request, no new_pools request — the error
+  // propagates and the run fails). 'cache-only' → skip new_pools,
+  // continue trending-only + warning. 'ok' → both sources. No guard
+  // injected (opt-in) → behaviour unchanged (no check, no warning).
+  // A persistWarning (the /key result could not be stored) is
+  // surfaced as a warning; it never changes the decision.
+  let skipNewPools = false;
+  if (opts.quotaGuard) {
+    const check = await opts.quotaGuard.check();
+    if (check.decision === 'blocked') {
+      throw new Error('discovery-quota-blocked: quota state unverifiable');
+    }
+    if (check.decision === 'cache-only') {
+      skipNewPools = true;
+      warnings.push(
+        `discovery-quota-guard-tripped: cache-only (${check.source}) used ${check.used}/${check.limit}`,
+      );
+    }
+    if (check.persistWarning) {
+      warnings.push(`discovery-quota-persist-failed: ${check.persistWarning}`);
+    }
+  }
+
+  // --- trending_pools (one call, page 1) ---
+  let trending: Fetched<TrendingCandidate[]> | null = null;
+  let trendingErr: unknown = null;
+  try {
+    trending = await fetchTrendingPools(client);
+  } catch (err) {
+    trendingErr = err;
+  }
+
+  // --- new_pools loop (pages 1..MAX_NEW_POOLS_PAGES) ---
+  // Skipped entirely when the guard said 'cache-only'.
+  const newPages: Fetched<TrendingCandidate[]>[] = [];
+  let newPoolsCalls = 0;
+  let newErr: unknown = null;
+  if (!skipNewPools) {
+    for (let page = 1; page <= MAX_NEW_POOLS_PAGES; page++) {
+      try {
+        newPoolsCalls += 1;
+        const p = await fetchNewPools(client, { page: String(page) });
+        newPages.push(p);
+        if (p.data.length === 0) break; // empty page: end of the result set
+        if (p.data.length < NEW_POOLS_PAGE_SIZE) break; // short page: last page
+      } catch (err) {
+        if (page === 1) {
+          newErr = err;
+        } else {
+          // Partial: pages already fetched are kept and used.
+          warnings.push(
+            `discovery-new-pools-partial: fetched ${newPages.length} pages, page ${page} failed (${statusOf(err)})`,
+          );
+        }
+        break;
+      }
+    }
+  }
+
+  // --- D-3: both sources failed -> the run fails ---
+  if (trending === null && newPages.length === 0) {
+    if (skipNewPools) {
+      // new_pools was skipped by the guard (cache-only), not failed —
+      // the error must say so, not claim new_pools failed.
+      throw new Error(
+        `discovery failed: trending_pools (${describeErr(trendingErr)}) and new_pools skipped by quota guard (cache-only)`,
+      );
+    }
+    throw new Error(
+      `discovery failed: trending_pools (${describeErr(trendingErr)}) and new_pools (${describeErr(newErr)})`,
+    );
+  }
+  if (trending === null) warnings.push(`discovery-trending-pools-failed: ${statusOf(trendingErr)}`);
+  if (newErr !== null) warnings.push(`discovery-new-pools-failed: ${statusOf(newErr)}`);
+  if (
+    newPages.length === MAX_NEW_POOLS_PAGES &&
+    newPages[newPages.length - 1].data.length >= NEW_POOLS_PAGE_SIZE
+  ) {
+    warnings.push('discovery-new-pools-cap-hit: fetched 5 pages (100 pools), more pages may exist');
+  }
+
+  // --- group pools per mint per source (first-appearance order kept) ---
+  const newByMint = new Map<string, PoolWithReceipt[]>();
+  for (const page of newPages) {
+    for (const c of page.data) {
+      const list = newByMint.get(c.mint) ?? [];
+      list.push({ pool: c.discoveryPool, fetchedAt: page.fetchedAt, symbol: c.symbol, name: c.name });
+      newByMint.set(c.mint, list);
+    }
+  }
+  const trendingByMint = new Map<string, PoolWithReceipt[]>();
+  if (trending !== null) {
+    for (const c of trending.data) {
+      const list = trendingByMint.get(c.mint) ?? [];
+      list.push({ pool: c.discoveryPool, fetchedAt: trending.fetchedAt, symbol: c.symbol, name: c.name });
+      trendingByMint.set(c.mint, list);
+    }
+  }
+
+  // --- merge: one candidate per mint; new_pools wins a cross-source mint ---
+  const merged: TrendingCandidate[] = [];
+  for (const [mint, pools] of newByMint) {
+    const retained = oldestPoolEntry(pools);
+    merged.push({
+      mint,
+      symbol: retained.symbol,
+      name: retained.name,
+      discoveryPool: retained.pool,
+      discoverySource: 'new_pools',
+      discoveryFetchedAt: retained.fetchedAt,
+      discoveryPoolAddress: retained.pool.address,
+      alsoInOtherSource: trendingByMint.has(mint),
+      // Placeholder until step 5 overwrites it from the checkpoint
+      // (retained firstSeenAt, or the poll receipt for a new mint).
+      firstSeenAt: retained.fetchedAt,
+    });
+  }
+  for (const [mint, pools] of trendingByMint) {
+    if (newByMint.has(mint)) continue; // already merged on the NEW side
+    const retained = oldestPoolEntry(pools);
+    merged.push({
+      mint,
+      symbol: retained.symbol,
+      name: retained.name,
+      discoveryPool: retained.pool,
+      discoverySource: 'trending_pools',
+      discoveryFetchedAt: retained.fetchedAt,
+      discoveryPoolAddress: retained.pool.address,
+      alsoInOtherSource: false,
+      // Placeholder until step 5 overwrites it from the checkpoint
+      // (retained firstSeenAt, or the poll receipt for a new mint).
+      firstSeenAt: retained.fetchedAt,
+    });
+  }
+
+  // --- Step 5 (v1.2 §4.5, Fase 2): record EVERY candidate in the
+  // checkpoint BEFORE any fetch/scoring (step 7) — selected,
+  // dropped, screened-out, failed-fetch, all of them. firstSeenAt
+  // is retained from the checkpoint (immutable) or is the poll
+  // receipt for a new mint; lastSeenAt is updated for every mint
+  // re-sighted on the fetched pages (any source, any pool), and
+  // for every pool address on those pages. The checkpoint is the
+  // SOLE persistent record of firstSeenAt for non-scored
+  // candidates (no history backup — accepted MVP limitation).
+  const sightings: MintSighting[] = [];
+  for (const [mint, pools] of newByMint) {
+    sightings.push({
+      mint,
+      source: 'new_pools',
+      pools: pools.map((p) => ({ address: p.pool.address, receipt: p.fetchedAt, createdAt: p.pool.createdAt })),
+    });
+  }
+  for (const [mint, pools] of trendingByMint) {
+    sightings.push({
+      mint,
+      source: 'trending_pools',
+      pools: pools.map((p) => ({ address: p.pool.address, receipt: p.fetchedAt, createdAt: p.pool.createdAt })),
+    });
+  }
+  const startingCheckpoint = opts.checkpoint ?? emptyCheckpoint(nowIso);
+  const applied = applyDiscoveryToCheckpoint(startingCheckpoint, sightings, nowMs);
+  const checkpoint = applied.checkpoint;
+  for (const c of merged) {
+    const entry = checkpoint.firstSeen[c.mint];
+    if (entry) c.firstSeenAt = entry.firstSeenAt;
+  }
+
+  // --- partition, order, quota 4/4 with fill ---
+  const newPart = merged.filter((c) => c.discoverySource === 'new_pools').sort(compareNew);
+  // TRENDING keeps API order (first appearance in the trending response).
+  const trendingPart = merged.filter((c) => c.discoverySource === 'trending_pools');
+  const newTake = Math.min(NEW_SLOT_QUOTA, newPart.length);
+  const trendingTake = Math.min(TRENDING_SLOT_QUOTA, trendingPart.length);
+  const newSelected = newPart.slice(0, newTake + Math.max(0, TRENDING_SLOT_QUOTA - trendingTake));
+  const trendingSelected = trendingPart.slice(0, trendingTake + Math.max(0, NEW_SLOT_QUOTA - newTake));
+  const selected = [...newSelected, ...trendingSelected].slice(0, MAX_TOKENS);
+  const selectedMints = new Set(selected.map((c) => c.mint));
+  // Dropped: NEW drops in NEW order, then TRENDING drops in API order.
+  const droppedCandidates: DroppedCandidate[] = [
+    ...newPart.filter((c) => !selectedMints.has(c.mint)),
+    ...trendingPart.filter((c) => !selectedMints.has(c.mint)),
+  ].map((c) => ({
+    mint: c.mint,
+    symbol: c.symbol,
+    discoverySource: c.discoverySource,
+    discoveryPoolAddress: c.discoveryPoolAddress,
+    alsoInOtherSource: c.alsoInOtherSource,
+    poolCreatedAt: c.discoveryPool.createdAt,
+    firstSeenAt: c.firstSeenAt,
+    reason: 'slot-cap' as const,
+  }));
+
+  const discoverySources: string[] = [];
+  if (trending !== null) discoverySources.push('trending_pools');
+  if (newPages.length > 0) discoverySources.push('new_pools');
+
+  return {
+    candidates: selected,
+    droppedCandidates,
+    discoveredPoolsTrending: trending !== null ? trending.data.length : 0,
+    discoveredPoolsNew: newPages.reduce((s, p) => s + p.data.length, 0),
+    newPoolsCalls,
+    discoverySources,
+    discoveryWarnings: warnings,
+    checkpoint,
+    newFirstSeenMints: applied.newFirstSeenMints,
+  };
+}
+
 interface TokenDatasets {
   candidate: TrendingCandidate;
   token: Awaited<ReturnType<typeof fetchToken>>['data'] | null;
@@ -76,13 +439,14 @@ interface TokenDatasets {
   ohlcvFetchedAt: string | null;
   fetchErrors: string[];
   /**
-   * Discovery (trending_pools) receipt time + endpoint. The discovery
-   * pool is the fallback when the per-token pools fetch fails (or
-   * returns no pools); in that case the observation's pool data came
-   * from trending_pools, so the provenance must record it (F-2).
-   * Null only if the discovery info was not passed (defensive — in
-   * runRadar it is always set, since discovery always precedes the
-   * per-token fetches).
+   * Discovery receipt time + endpoint, per candidate (v1.1 §3.4):
+   * the receipt time of the fetch that provided the candidate's
+   * RETAINED pool, and that pool's source ('trending_pools' or
+   * 'new_pools'). The discovery pool is the fallback when the
+   * per-token pools fetch fails (or returns no pools); in that case
+   * the observation's pool data came from the discovery pool, so the
+   * provenance must record it (F-2). Null only if the discovery info
+   * was not passed (defensive — discoverCandidates always sets it).
    */
   discoveryFetchedAt: string | null;
   discoverySource: string | null;
@@ -113,7 +477,6 @@ function oldestPool(pools: PoolData[]): PoolData | null {
 async function fetchOneToken(
   client: CoinGeckoClient,
   candidate: TrendingCandidate,
-  discovery: { source: string; fetchedAt: string } | null,
 ): Promise<TokenDatasets> {
   const ds: TokenDatasets = {
     candidate,
@@ -128,8 +491,10 @@ async function fetchOneToken(
     ohlcv: null,
     ohlcvFetchedAt: null,
     fetchErrors: [],
-    discoveryFetchedAt: discovery?.fetchedAt ?? null,
-    discoverySource: discovery?.source ?? null,
+    // Per-candidate discovery info (v1.1 §3.4): the receipt time and
+    // source of the fetch that provided the retained pool.
+    discoveryFetchedAt: candidate.discoveryFetchedAt,
+    discoverySource: candidate.discoverySource,
     assembledAt: null,
   };
   const note = (label: string, err: unknown): void => {
@@ -305,7 +670,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
   const candleUp = candles.length > 0 ? candles[0].close > candles[0].open : null;
 
   const components: ComponentResult[] = [
-    scoreMomentum({ h1, h24, candleUp, source: poolsSrc, timestamp: ts(ds.poolsFetchedAt) }),
+    scoreMomentum({ h1, h24, candleUp, source: poolsSrc, candleSource: ohlcvSrc, timestamp: ts(ds.poolsFetchedAt) }),
     scoreLiquidity({
       totalReserve: totalReserveUsd,
       poolCount,
@@ -373,10 +738,12 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
     ...ds.fetchErrors,
   ];
   // F-2: if the discovery pool is used as the fallback but its receipt
-  // time is unavailable, the provenance cannot record trending_pools.
-  // Never fabricate a timestamp — record the limitation instead.
+  // time is unavailable, the provenance cannot record the discovery
+  // source. Never fabricate a timestamp — record the limitation instead.
   if (ds.pools.length === 0 && !ds.discoveryFetchedAt) {
-    missing.push('provenance incomplete: discovery pool used but trending_pools timestamp unavailable.');
+    missing.push(
+      `provenance incomplete: discovery pool used but ${ds.discoverySource ?? 'discovery'} timestamp unavailable.`,
+    );
   }
   if (totalReserveUsd === null && screenReserve !== null) {
     missing.push('total_reserve_in_usd missing on token — screening reserve taken from largest pool.');
@@ -417,6 +784,10 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
       holderTrend7dPct,
       uniqueTradersH24,
       poolCreatedAt,
+      // Fase 2: the checkpoint value (retained across polls, or the
+      // poll receipt for a new mint). Evidence only, never a
+      // scoring input (v1.1 §3.3.4).
+      firstSeenAt: candidate.firstSeenAt,
       poolCount: poolCount ?? 0,
       mcLiqRatio,
     },
@@ -457,13 +828,19 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
   const provenance: RadarObservation['provenance'] = [];
   // F-2: discovery fallback. When the per-token pools fetch failed (or
   // returned no pools), the pool data came from the discovery pool
-  // (trending_pools) — so trending_pools is a source that was actually
-  // used and must be recorded, with its own receipt time. It is listed
-  // FIRST (discovery precedes every per-token fetch). The pools
-  // endpoint is NOT listed here when its fetch failed (poolsFetchedAt
-  // is null) — the two sources are never conflated.
+  // (trending_pools or new_pools, per the candidate) — so that source
+  // is a source that was actually used and must be recorded, with its
+  // own receipt time. It is listed FIRST (discovery precedes every
+  // per-token fetch). The pools endpoint is NOT listed here when its
+  // fetch failed (poolsFetchedAt is null) — the two sources are never
+  // conflated. Provenance endpoints are full API paths (as before:
+  // the candidate's discoverySource is the short name, mapped here).
   if (ds.pools.length === 0 && ds.discoveryFetchedAt && ds.discoverySource) {
-    provenance.push({ endpoint: ds.discoverySource, fetchedAt: ds.discoveryFetchedAt, timeSource: 'receipt' });
+    const endpoint =
+      ds.discoverySource === 'new_pools'
+        ? '/onchain/networks/solana/new_pools'
+        : '/onchain/networks/solana/trending_pools';
+    provenance.push({ endpoint, fetchedAt: ds.discoveryFetchedAt, timeSource: 'receipt' });
   }
   if (ds.tokenFetchedAt) provenance.push({ endpoint: tokenSrc, fetchedAt: ds.tokenFetchedAt, timeSource: 'receipt' });
   if (ds.poolsFetchedAt) provenance.push({ endpoint: poolsSrc, fetchedAt: ds.poolsFetchedAt, timeSource: 'receipt' });
@@ -482,6 +859,23 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
 export interface RadarOptions {
   limit?: number;
   nowMs?: number;
+  /**
+   * MVP-P0-1 Fase 2: the checkpoint loaded by the caller (step 1,
+   * cli.ts). Step 5 uses it for firstSeenAt retention; step 6
+   * writes it back when `stateDir` is set.
+   */
+  checkpoint?: CheckpointV3 | null;
+  /** When set, the checkpoint is written (step 6) inside this run. */
+  stateDir?: string;
+  /** Warnings from the step-1 checkpoint load (missing/migration) to carry into the snapshot. */
+  checkpointWarnings?: string[];
+  /**
+   * MVP-P0-1 Phase 3: the quota guard (opt-in). When set, the guard
+   * check runs at the start of discoverCandidates (before all
+   * discovery fetches); 'blocked' hard-stops the run, 'cache-only'
+   * skips new_pools. When absent, behaviour is unchanged.
+   */
+  quotaGuard?: QuotaGuard;
 }
 
 export async function runRadar(
@@ -492,22 +886,50 @@ export async function runRadar(
   const nowMs = opts.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
-  const trending = await fetchTrendingPools(client);
-  const seen = new Map<string, TrendingCandidate>();
-  for (const c of trending.data) {
-    if (!seen.has(c.mint)) seen.set(c.mint, c);
+  // Discovery: both sources, merged + deduped + allocated (MVP-P0-1).
+  // Fails only when BOTH sources fail (D-3); a single-source failure
+  // falls back to the other source inside discoverCandidates. Phase 3:
+  // when a guard is passed, its check runs first inside
+  // discoverCandidates ('blocked' hard-stops, 'cache-only' skips
+  // new_pools).
+  const discovery = await discoverCandidates(client, { checkpoint: opts.checkpoint, nowMs, quotaGuard: opts.quotaGuard });
+  const candidates = discovery.candidates;
+
+  // Step 6 (v1.2 §4.5): atomic checkpoint write BEFORE any
+  // fetch/scoring (step 7), so every candidate recorded in step 5
+  // persists even if the run fails later. The write happens inside
+  // the lock-held process (the CLI holds the cycle lock for the
+  // whole Node run). A write failure does NOT fail the run
+  // (fail-open, v1.2 §4.2–§4.3): warnings are recorded, the new
+  // mints' firstSeenAt is reported unpersisted, and the run
+  // continues in-memory.
+  const discoveryWarnings: string[] = [
+    ...(opts.checkpointWarnings ?? []),
+    ...discovery.discoveryWarnings,
+  ];
+  let firstSeenUnpersisted: string[] | undefined;
+  if (opts.stateDir) {
+    try {
+      const written = writeCheckpoint(opts.stateDir, discovery.checkpoint, nowMs);
+      discoveryWarnings.push(...written.warnings);
+      firstSeenUnpersisted = [];
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      discoveryWarnings.push(`discovery-checkpoint-write-failed: ${reason}`);
+      if (discovery.newFirstSeenMints.length > 0) {
+        discoveryWarnings.push(
+          `discovery-firstseen-unpersisted: ${discovery.newFirstSeenMints.join(', ')}`,
+        );
+        firstSeenUnpersisted = [...discovery.newFirstSeenMints];
+      }
+    }
   }
-  const candidates = [...seen.values()];
-  // Discovery receipt time + endpoint (F-2): passed to every token so
-  // the provenance can record trending_pools when the discovery pool
-  // is used as the fallback.
-  const discovery = { source: trending.source, fetchedAt: trending.fetchedAt };
 
   // Fetch per-token data, 4 at a time (gentle on the API).
   const datasets: TokenDatasets[] = [];
   for (let i = 0; i < candidates.length; i += 4) {
     const batch = candidates.slice(i, i + 4);
-    const results = await Promise.all(batch.map((c) => fetchOneToken(client, c, discovery)));
+    const results = await Promise.all(batch.map((c) => fetchOneToken(client, c)));
     datasets.push(...results);
   }
 
@@ -525,7 +947,15 @@ export async function runRadar(
     if (screened) screenedOut.push(screened);
   }
   if (scored.length === 0) {
-    throw new Error('Meme Radar v0: no token could be scored (all screened out or failed).');
+    // Phase 3 micro-fix (T72): preserve the discovery warnings (incl.
+    // the persistWarning) on this failure path. runRadarCommand reads
+    // them from the thrown error and surfaces them in the failed-cycle
+    // record + on stderr. Without this, the warnings die with the
+    // exception — no snapshot is built on this path, and the CLI catch
+    // cannot see them.
+    const err = new Error('Meme Radar v0: no token could be scored (all screened out or failed).');
+    (err as Error & { discoveryWarnings?: string[] }).discoveryWarnings = discoveryWarnings;
+    throw err;
   }
 
   // Second pass: symbol duplicates affect advice (same inputs, only
@@ -541,6 +971,25 @@ export async function runRadar(
   }
 
   const ranked = rankTokens(scored).slice(0, limit);
+  const stats: RadarSnapshot['stats'] = {
+    // Pools discovered across both sources (before dedupe).
+    discoveredPools: discovery.discoveredPoolsTrending + discovery.discoveredPoolsNew,
+    // Distinct mints after merge (selected + dropped).
+    distinctTokens: candidates.length + discovery.droppedCandidates.length,
+    screenedOut: screenedOut.length,
+    scored: ranked.length,
+    apiCalls: client.callCount,
+    discoveredPoolsTrending: discovery.discoveredPoolsTrending,
+    discoveredPoolsNew: discovery.discoveredPoolsNew,
+    droppedCandidates: discovery.droppedCandidates.length,
+    newPoolsCalls: discovery.newPoolsCalls,
+    discoverySources: discovery.discoverySources,
+    discoveryWarnings,
+  };
+  // Only present when a checkpoint write was attempted (T32): the
+  // field must not appear as an `undefined` own key, which would
+  // break the strict stats deep-equal in the existing T5 test.
+  if (firstSeenUnpersisted !== undefined) stats.firstSeenUnpersisted = firstSeenUnpersisted;
   const snapshot: RadarSnapshot = {
     version: 1,
     generatedAt: nowIso,
@@ -548,13 +997,8 @@ export async function runRadar(
     mode: 'live',
     tokens: ranked,
     screenedOut,
-    stats: {
-      discoveredPools: trending.data.length,
-      distinctTokens: candidates.length,
-      screenedOut: screenedOut.length,
-      scored: ranked.length,
-      apiCalls: client.callCount,
-    },
+    droppedCandidates: discovery.droppedCandidates,
+    stats,
   };
   return {
     snapshot,

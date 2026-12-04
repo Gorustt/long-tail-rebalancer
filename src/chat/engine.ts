@@ -1,0 +1,228 @@
+/**
+ * AI Chat engine — answers a question about the Guardian.
+ *
+ * Pipeline (read-only end to end):
+ *   1. Refusal pre-check: an instruction to trade / execute / approve /
+ *      sign / send is refused HERE, before any provider is called and
+ *      before any context is built. The chat can explain what approval
+ *      is needed, but it can never authorize anything.
+ *   2. Grounded context: `buildChatContext` reads the four components
+ *      (portfolio, strategy/policy, decisions + trade engine, radar).
+ *   3. Provider: when an LLM provider is configured, the question is
+ *      answered from that context under a strict system prompt. When
+ *      no provider is configured — or the provider fails — the
+ *      deterministic rule-based responder answers instead, and the
+ *      answer says which engine produced it.
+ *
+ * The engine NEVER signs, sends, approves, or executes anything, and
+ * it never hands the provider any capability to do so: the provider
+ * gets text in and returns text out (see `src/chat/provider.ts`).
+ */
+import { buildChatContext, renderChatContext } from './context';
+import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
+import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider } from './provider';
+import { ruleBasedReply } from './rules';
+import type { AnalysisRecord } from '../analysis/history';
+
+export const SYSTEM_PROMPT =
+  'You are the Guardian AI Chat, a read-only assistant for the Solana portfolio Guardian ' +
+  '(rebalancer + DCA + circuit breaker, Token Radar, Jupiter trade engine).\n' +
+  'Answer ONLY from the Guardian context provided below. Every number you state must come from that context. ' +
+  'If the data is not in the context, say it is not available — never invent a price, balance, score, or transaction result.\n' +
+  'A transaction counts as successful ONLY when the context shows a CONFIRMED on-chain outcome. "Sent" is never "succeeded". ' +
+  'An UNKNOWN outcome is never a success.\n' +
+  'You cannot trade, approve, sign, send, or change policy. If asked to do so, refuse briefly and explain that execution ' +
+  'needs the owner\'s explicit approval through the Trade Engine\'s approval gates.\n' +
+  'Be concise. Cite the numbers you use.';
+
+/**
+ * A leading question word means the user is ASKING about something
+ * (possibly about a past action) — that is answerable from the log,
+ * never an instruction to act.
+ */
+const QUESTION_LEAD = /^(did|have|has|was|were|is|are|what|when|why|how|which|who|show|tell|explain|list|describe)\b/i;
+/** Imperative / instruction forms: "buy SOL", "approve the exit", "do it". */
+const ACTION_IMPERATIVE = /^(please\s+)?(buy|sell|swap|trade|execute|approve|sign|send|transfer|withdraw|deposit|mint|claim)\b/i;
+const ACTION_TARGET = /\b(approve|execute|sign|send|transfer|confirm)\s+(the|this|that|my|an?)\s+(exit|trade|swap|transaction|tx|rebalance|order|approval)\b/i;
+const ACTION_PHRASE = /\b(do it|go ahead|just do it|make the trade|place the order|run the trade)\b/i;
+
+/** True when the message is an instruction to act (not a question about the past). */
+export function isActionRequest(question: string): boolean {
+  const q = question.trim();
+  if (q.length === 0) return false;
+  if (QUESTION_LEAD.test(q)) return false;
+  return ACTION_IMPERATIVE.test(q) || ACTION_TARGET.test(q) || ACTION_PHRASE.test(q);
+}
+
+export const ACTION_REFUSAL =
+  'I can\'t execute, approve, sign, or send anything — this chat is read-only. ' +
+  'Trades only run through the Trade Engine after the owner\'s explicit approval: ' +
+  'a breaker exit needs an owner EXIT_APPROVED (config/approved-exits.json), and every order must pass the ' +
+  'Trade Engine\'s safety gates (revalidation, UNKNOWN lock, slippage and size checks). ' +
+  'I can explain the current state and what approval is still needed — ask me about the last decision, the breaker, or the trade-engine status.';
+
+export interface ChatAnswer {
+  answer: string;
+  /** Which engine produced the answer — always disclosed to the user. */
+  engine: 'llm' | 'rules';
+  model?: string;
+  /** Set when the LLM was unavailable and the rules engine answered instead. */
+  note?: string;
+  /**
+   * Authoritative backend status, verbatim from the STORED
+   * AnalysisRecord supplied via AnswerOptions (null when no record
+   * was supplied). The displayed status is always this value, even
+   * when the model text concludes differently.
+   */
+  status?: string | null;
+  /** Run the status above came from (null when no record supplied). */
+  runId?: string | null;
+  /** True when the daily chat limit blocked the provider call. */
+  limitReached?: boolean;
+  /** Completion token usage reported by the provider, when present. */
+  usage?: { completionTokens: number | null };
+}
+
+export interface AnswerOptions {
+  policyPath?: string;
+  /** Overrides the env-configured provider (tests inject a stub; pass null to force rules). */
+  provider?: ChatProvider | null;
+  /**
+   * Daily-limit counter (Stage D3). When present, the engine checks
+   * it BEFORE the provider is called; a disallowed request never
+   * reaches the provider and is answered by the rules fallback.
+   * When absent, no daily limit is enforced (callers that need the
+   * limit — the server routes — must pass one explicitly).
+   */
+  chatLimits?: ChatLimits;
+  /**
+   * STORED AnalysisRecord whose status/reasons are fed to the
+   * context verbatim and echoed back on the answer. The engine
+   * never recomputes a status.
+   */
+  analysisRecord?: AnalysisRecord | null;
+  /**
+   * Explicit demo mode (Stage D follow-up): an operator
+   * assertion that the state dir holds SYNTHETIC demo data, so
+   * the provider may be called with its holdings. Default
+   * false (fail-closed). Never inferred from a directory name:
+   * without this flag, any holdings are treated as personal
+   * data and the provider is never called.
+   */
+  demoMode?: boolean;
+}
+
+export async function answerQuestion(question: string, stateDir: string, opts: AnswerOptions = {}): Promise<ChatAnswer> {
+  const statusOut = opts.analysisRecord?.status ?? null;
+  const runIdOut = opts.analysisRecord?.runId ?? null;
+  if (isActionRequest(question)) {
+    return { answer: ACTION_REFUSAL, engine: 'rules', runId: runIdOut, status: statusOut };
+  }
+  // The context below is built ONCE and is the SAME object the
+  // provider would receive (renderChatContext(ctx)) — there is
+  // no second build between the guard check and the provider
+  // call, so the guard cannot be bypassed by a context swap.
+  const ctx = buildChatContext(stateDir, opts.policyPath, opts.analysisRecord ?? null, opts.demoMode ?? false);
+  // Daily limit (Stage D3): checked BEFORE any provider call. A
+  // denied request never reaches the provider and is answered by
+  // the rules fallback. The count is consumed even when a later
+  // guard (privacy) also blocks the provider call.
+  if (opts.chatLimits !== undefined) {
+    const check = await opts.chatLimits.checkAndRecord();
+    if (!check.allowed) {
+      return {
+        answer: ruleBasedReply(question, stateDir),
+        engine: 'rules',
+        limitReached: true,
+        note: 'Daily chat limit reached (20 requests/day) — answering with the rule-based responder instead.',
+        runId: runIdOut,
+        status: statusOut,
+      };
+    }
+  }
+  // Privacy fail-closed (Stage D2): real (non-demo) portfolio data
+  // is never sent to the AI provider. Demo mode is an explicit
+  // opt-in (opts.demoMode); without it, any holdings count as
+  // personal (see src/chat/context.ts). The guard inspects the
+  // same ctx object that would be sent to the provider below.
+  if (ctx.containsPersonalData) {
+    return {
+      answer: ruleBasedReply(question, stateDir),
+      engine: 'rules',
+      note: 'Personal portfolio data is not sent to the AI provider — answering with the rule-based responder instead.',
+      runId: runIdOut,
+      status: statusOut,
+    };
+  }
+  const provider = opts.provider !== undefined ? opts.provider : getChatProvider();
+  if (provider) {
+    const messages: ChatMessage[] = [
+      { content: SYSTEM_PROMPT, role: 'system' },
+      { content: `${renderChatContext(ctx)}\n\nQuestion: ${question}`, role: 'user' },
+    ];
+    const callOnce = async (): Promise<ChatCompletion> => {
+      if (provider.completeDetailed !== undefined) return provider.completeDetailed(messages);
+      return { completionTokens: null, text: await provider.complete(messages) };
+    };
+    // Retry policy: rate_limited is never retried (quota is gone
+    // until it resets); http >= 500 and timeout get at most ONE
+    // retry; every other failure kind falls back immediately.
+    let outcome: ChatCompletion | null = null;
+    let failure: unknown = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        outcome = await callOnce();
+        failure = null;
+        break;
+      } catch (e) {
+        failure = e;
+        const kind = e instanceof ChatProviderError ? e.kind : 'unknown';
+        const status = e instanceof ChatProviderError ? e.status : undefined;
+        if (kind === 'rate_limited') break;
+        const retryable = kind === 'timeout' || (kind === 'http' && typeof status === 'number' && status >= 500);
+        if (!retryable || attempt === 1) break;
+      }
+    }
+    if (outcome === null) {
+      const kind = failure instanceof ChatProviderError ? failure.kind : 'unknown';
+      const note =
+        kind === 'rate_limited'
+          ? 'AI provider quota exhausted (rate_limited) — answering with the rule-based responder instead.'
+          : `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;
+      return {
+        answer: ruleBasedReply(question, stateDir),
+        engine: 'rules',
+        note,
+        runId: runIdOut,
+        status: statusOut,
+      };
+    }
+    // Output hard cap (Stage D3, AD-10/AD-24): use the provider's
+    // reported usage.completion_tokens when present; when absent,
+    // estimate conservatively as ceil(text.length / 4) tokens. An
+    // answer over the 4,000-token hard cap is discarded and the
+    // rules fallback answers instead.
+    const overCap =
+      outcome.completionTokens !== null
+        ? outcome.completionTokens > CHAT_OUTPUT_HARD_CAP_TOKENS
+        : Math.ceil(outcome.text.length / 4) > CHAT_OUTPUT_HARD_CAP_TOKENS;
+    if (overCap) {
+      return {
+        answer: ruleBasedReply(question, stateDir),
+        engine: 'rules',
+        note: 'AI response exceeded the 4,000-token hard cap — answering with the rule-based responder instead.',
+        runId: runIdOut,
+        status: statusOut,
+      };
+    }
+    return {
+      answer: outcome.text,
+      engine: 'llm',
+      model: provider.model,
+      runId: runIdOut,
+      status: statusOut,
+      usage: { completionTokens: outcome.completionTokens },
+    };
+  }
+  return { answer: ruleBasedReply(question, stateDir), engine: 'rules', runId: runIdOut, status: statusOut };
+}

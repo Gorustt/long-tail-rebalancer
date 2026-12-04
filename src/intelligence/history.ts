@@ -238,6 +238,12 @@ function validateFacts(f: unknown, errors: string[], where: string): void {
   if (facts.poolCreatedAt !== null && !isIso(facts.poolCreatedAt)) {
     errors.push(`${where}.poolCreatedAt must be an ISO timestamp or null`);
   }
+  // MVP-P0-1 Fase 2: firstSeenAt is ISO-or-null-or-absent (same
+  // pattern as poolCreatedAt). Old history rows without the field
+  // stay valid — no history schema bump.
+  if (facts.firstSeenAt !== undefined && facts.firstSeenAt !== null && !isIso(facts.firstSeenAt)) {
+    errors.push(`${where}.firstSeenAt must be an ISO timestamp or null`);
+  }
   if (typeof facts.poolCount !== 'number' || !Number.isInteger(facts.poolCount) || facts.poolCount < 0) {
     errors.push(`${where}.poolCount must be a non-negative integer`);
   }

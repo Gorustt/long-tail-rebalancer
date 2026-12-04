@@ -102,6 +102,27 @@
         <p class="attrib" id="radar-counts"></p>
       </div>
     </section>
+    <section id="section-analysis">
+      <h2>Analysis</h2>
+      <p>Run an analysis for a token from the Radar or paste a mint address. Results come from the Guardian backend (POST /api/analyze); the status is shown exactly as stored — never recomputed here.</p>
+      <p>
+        <label class="visually-hidden" for="analyze-mint">Mint address to analyze</label>
+        <input id="analyze-mint" type="text" placeholder="Paste a Solana mint address…" aria-label="Mint address to analyze">
+        <button id="analyze-run" type="button">Analyze</button>
+        <button id="analyze-ask-chat" type="button" disabled>Ask AI Chat about this result</button>
+      </p>
+      <p id="analysis-note" hidden></p>
+      <p id="analysis-empty">No analysis run yet — pick a token in the Radar or paste a mint address above.</p>
+      <div id="analysis-body" hidden>
+        <p>Status: <span id="analysis-status">—</span> <span id="analysis-runid"></span></p>
+        <p>Mint: <span id="analysis-mint-out">—</span></p>
+        <p>Reasons:</p>
+        <ul id="analysis-reasons"></ul>
+        <p>Valid pools: <span id="analysis-pools">—</span></p>
+        <p>Provenance: <span id="analysis-provenance">—</span></p>
+        <p>Source: <span id="analysis-origin">—</span></p>
+      </div>
+    </section>
     <section id="section-holdings">
       <h2>Holdings</h2>
       <p id="meta">Loading…</p>
@@ -116,14 +137,36 @@
     <section id="section-log">
       <h2>Decision log</h2>
       <p class="attrib">Price inputs: Data by <a href="https://www.coingecko.com/">CoinGecko</a> API</p>
+      <p id="log-label" hidden>demo data (mock)</p>
       <pre id="log">Loading…</pre>
     </section>
     <section id="section-chat">
-      <h2>AI Chat (mock)</h2>
-      <p>Mock demo assistant — answers from local files only, no live AI.</p>
-      <input id="chat-q" type="text" placeholder="Ask about your portfolio, last decision, radar, breaker, or safeguards…" aria-label="Ask the mock assistant">
+      <h2>AI Chat</h2>
+      <p>Answers come from the Guardian backend (AI Chat engine). It never trades or approves anything.</p>
+      <input id="chat-q" type="text" placeholder="Ask about your portfolio, last decision, radar, breaker, strategy, trade-engine status, or why an action was rejected…" aria-label="Ask the assistant">
       <button id="chat-send" type="button">Ask</button>
-      <pre id="chat-out">Ask about your portfolio, last decision, radar top tokens, breaker status, or safeguards.</pre>
+      <p>Analysis status: <span id="chat-status">—</span> <span id="chat-runid"></span></p>
+      <p>Engine: <span id="chat-engine">—</span></p>
+      <p id="chat-note" hidden></p>
+      <pre id="chat-out">Ask about your portfolio, last decision, radar top tokens, breaker status, strategy, trade-engine status, or why an action was rejected.</pre>
+    </section>
+    <section id="section-strategies">
+      <h2>Strategies</h2>
+      <p>Renders one stored analysis record verbatim. Status is never recomputed here — it is displayed exactly as stored by the Analysis Engine.</p>
+      <p id="strat-ro">LAYAK DIPANTAU unreachable: RO-01 threshold not set; RO-02 standard not decided</p>
+      <p id="strat-empty">No analysis record loaded yet — ask the AI Chat about a token.</p>
+      <div id="strat-body" hidden>
+        <p>Status: <span id="strat-status">—</span> <span id="strat-runid"></span></p>
+        <p>Mint: <span id="strat-mint">—</span></p>
+        <p>Reasons:</p>
+        <ul id="strat-reasons"></ul>
+        <p>Valid pools: <span id="strat-pools">—</span></p>
+        <p>Provenance: <span id="strat-provenance">—</span></p>
+        <p>Source: <span id="strat-origin">—</span></p>
+        <p>Quote: <span id="strat-quote">no quote taken</span></p>
+        <p id="strat-failure-row" hidden>Failure reason: <span id="strat-failure"></span></p>
+        <p>Versions: <span id="strat-versions">—</span></p>
+      </div>
     </section>
     <section id="section-faq">
       <h2>FAQ</h2>

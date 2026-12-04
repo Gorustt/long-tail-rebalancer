@@ -32,6 +32,16 @@ export interface LogEntry {
   breakerTrips: unknown[];
   smartMoneySignals: unknown[];
   totalUsd: number;
+  /** Item 5 (A7 Option B): cycle/intent/approval traceability. All optional — existing callers keep compiling. */
+  cycleId?: string;
+  chain?: string;
+  requestId?: string;
+  router?: string;
+  riskScore?: unknown;
+  recommendedExit?: unknown;
+  revalidation?: unknown;
+  approvalId?: string;
+  intentId?: string;
 }
 
 export class DecisionLog {
@@ -42,8 +52,20 @@ export class DecisionLog {
     this.file = path.join(stateDir, 'decisions.jsonl');
   }
 
+  /**
+   * Append with fsync (Item 5, D-18): open/write/fsync/close, so a
+   * logged decision survives a crash. The audit trail is fail-closed:
+   * readAll still throws on an unparseable line — a corrupt log must
+   * abort, never silently drop decisions.
+   */
   append(entry: LogEntry): void {
-    fs.appendFileSync(this.file, JSON.stringify(entry) + '\n');
+    const fd = fs.openSync(this.file, 'a');
+    try {
+      fs.writeSync(fd, JSON.stringify(entry) + '\n');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   readAll(): LogEntry[] {

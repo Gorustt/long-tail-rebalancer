@@ -1,25 +1,71 @@
 /**
- * Jupiter swap API (v6, free, no key).
- * https://quote-api.jup.ag/v6 — quote, then swap-transaction.
+ * Jupiter Swap API V2 — Meta-Aggregator (/order + /execute).
+ * https://api.jup.ag/swap/v2
+ *
+ * Replaces the v6 legacy integration (/quote + /swap).
+ * Per D-P0-1 (APPROVED): Meta-Aggregator only — router ∈ {metis, dflow,
+ * okx}, JupiterZ excluded, transactionVersion pinned to 0, and every
+ * /order response is validated fail-closed BEFORE any signing
+ * (see validateOrderResponse and the 12 D-P0-1 safeguards).
  *
  * IMPORTANT — Jupiter is MAINNET-ONLY. Its docs have no devnet support
  * and no cluster parameter; devnet mints have no mainnet liquidity to
- * route against, so a devnet swap via Jupiter cannot execute. The
- * previous comment claiming devnet support was wrong and is removed.
+ * route against, so a devnet swap via Jupiter cannot execute.
  * Live execution therefore requires mainnet (LIVE_MAINNET=1) and is
  * out of scope for the cron loop — the approved $2–5 mainnet micro-swap
  * is a separate, explicitly approved step, never an automatic action.
  *
- * Dry-run (default): returns the planned swap (quote + route) WITHOUT
- * building or sending a transaction. Live mode builds the Versioned
- * transaction from the swap API, signs+sends it, and then CONFIRMS it
- * (see confirmSwap) — a trade is only "confirmed" after the receipt
- * is verified, never merely because it was sent.
+ * Dry-run (default): no network call is made at all — the caller builds
+ * a mock order and validates it with the same fail-closed checks.
+ * Live mode: /order → validate → sign locally → /execute (single
+ * attempt, NEVER retried — a retry could double-send). The returned
+ * signature only proves the tx was SENT, not confirmed; confirmation
+ * is Item 6 (RPC reconciliation), never a time-based poll here.
+ *
+ * SECURITY (D-P0-1 safeguard 12): signed transaction bytes are NEVER
+ * logged, persisted, or returned. Only the signature (base58) and the
+ * UNSIGNED tx bytes (Stage B) leave this module.
  */
-import { Connection, Keypair, VersionedTransaction } from '@solana/web3.js';
+import { VersionedTransaction } from '@solana/web3.js';
+import bs58 from 'bs58';
 
-const JUP_QUOTE_API = 'https://quote-api.jup.ag/v6';
+export const JUP_V2_API = 'https://api.jup.ag/swap/v2';
 
+/** Routers the Meta-Aggregator may use (D-P0-1 safeguard 5). JupiterZ is excluded. */
+export const ALLOWED_ROUTERS = ['metis', 'dflow', 'okx'] as const;
+
+export interface OrderRequest {
+  inputMint: string;
+  outputMint: string;
+  /** Raw units, as a decimal string. */
+  amount: string;
+  /** Taker public key (base58) — must be the Guardian wallet. */
+  taker: string;
+  slippageBps?: number;
+}
+
+export interface OrderResponse {
+  transaction: string | null;
+  requestId: string;
+  outAmount: string;
+  router: string;
+  transactionVersion: number;
+  mode?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  lastValidBlockHeight?: number;
+  signatureFeePayer?: string;
+  gasless?: boolean;
+}
+
+export interface ExecuteResponse {
+  signature?: string;
+  status?: string;
+  error?: string;
+  code?: number;
+}
+
+/** PlannedSwap: the order-derived quote the agent acts on. */
 export interface PlannedSwap {
   inputMint: string;
   outputMint: string;
@@ -27,135 +73,182 @@ export interface PlannedSwap {
   outAmount: string; // raw units (quoted)
   priceImpactPct: number;
   routePlan: unknown;
+  requestId?: string;
+  router?: string;
+  transactionVersion?: number;
+  lastValidBlockHeight?: number;
 }
 
-export async function getQuote(
-  inputMint: string,
-  outputMint: string,
-  amountRaw: number,
-  slippageBps = 50,
-): Promise<PlannedSwap> {
-  const url = new URL(`${JUP_QUOTE_API}/quote`);
-  url.searchParams.set('inputMint', inputMint);
-  url.searchParams.set('outputMint', outputMint);
-  url.searchParams.set('amount', String(Math.floor(amountRaw)));
-  url.searchParams.set('slippageBps', String(slippageBps));
-  // Retry transient failures (429/5xx/network). 4xx fails immediately:
-  // a bad request will not fix itself by retrying.
+type FetchFn = typeof fetch;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function apiKeyHeaders(apiKey?: string): Record<string, string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (apiKey) headers['x-api-key'] = apiKey;
+  return headers;
+}
+
+/**
+ * POST /order — request an unsigned swap transaction from the
+ * Meta-Aggregator. Retries transient failures (429/5xx/network, 3
+ * attempts with backoff); 4xx fails immediately — a bad request will
+ * not fix itself by retrying. The caller MUST run
+ * validateOrderResponse() on the result before signing anything.
+ */
+export async function getOrder(
+  req: OrderRequest,
+  opts: { apiKey?: string; fetchFn?: FetchFn } = {},
+): Promise<OrderResponse> {
+  const fetchFn = opts.fetchFn ?? globalThis.fetch;
+  const body = JSON.stringify({
+    amount: req.amount,
+    excludeRouters: 'jupiterz',
+    inputMint: req.inputMint,
+    maxSupportedTransactionVersion: 0,
+    outputMint: req.outputMint,
+    slippageBps: req.slippageBps ?? 50,
+    taker: req.taker,
+  });
   let lastErr: Error | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetch(url.toString());
+      const res = await fetchFn(`${JUP_V2_API}/order`, {
+        body,
+        headers: apiKeyHeaders(opts.apiKey),
+        method: 'POST',
+      });
       if (res.ok) {
-        const q = (await res.json()) as {
-          inAmount: string;
-          outAmount: string;
-          priceImpactPct: string;
-          routePlan: unknown;
-        };
-        return {
-          inAmount: q.inAmount,
-          inputMint,
-          outAmount: q.outAmount,
-          outputMint,
-          priceImpactPct: Number(q.priceImpactPct),
-          routePlan: q.routePlan,
-        };
+        return (await res.json()) as OrderResponse;
       }
       if (res.status === 429 || res.status >= 500) {
-        lastErr = new Error(`Jupiter quote ${res.status} (attempt ${attempt + 1}/3)`);
-        await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+        lastErr = new Error(`Jupiter /order ${res.status} (attempt ${attempt + 1}/3)`);
+        await sleep(1000 * (attempt + 1));
         continue;
       }
-      throw new Error(`Jupiter quote ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      throw new Error(`Jupiter /order ${res.status}: ${(await res.text()).slice(0, 200)}`);
     } catch (err) {
-      if (err instanceof Error && err.message.startsWith('Jupiter quote')) throw err;
+      if (err instanceof Error && err.message.startsWith('Jupiter /order')) throw err;
       lastErr = err instanceof Error ? err : new Error(String(err));
-      await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+      await sleep(1000 * (attempt + 1));
     }
   }
-  throw lastErr ?? new Error('Jupiter quote failed');
+  throw lastErr ?? new Error('Jupiter /order failed');
 }
-
-export async function executeSwap(
-  connection: Connection,
-  keypair: Keypair,
-  quote: unknown,
-): Promise<string> {
-  const res = await fetch(`${JUP_QUOTE_API}/swap`, {
-    body: JSON.stringify({
-      quoteResponse: quote,
-      userPublicKey: keypair.publicKey.toBase58(),
-      wrapAndUnwrapSol: true,
-    }),
-    headers: { 'Content-Type': 'application/json' },
-    method: 'POST',
-  });
-  if (!res.ok) throw new Error(`Jupiter swap ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const { swapTransaction } = (await res.json()) as { swapTransaction: string };
-  const tx = VersionedTransaction.deserialize(Buffer.from(swapTransaction, 'base64'));
-  tx.sign([keypair]);
-  // NOTE: send is deliberately NOT retried — a retry could double-send.
-  // The returned signature only proves the tx was SENT, not confirmed;
-  // callers must run confirmSwap() before recording any success.
-  return connection.sendTransaction(tx);
-}
-
-export type ConfirmationOutcome =
-  | { status: 'confirmed'; slot: number }
-  | { status: 'failed'; slot: number; error: string }
-  | { status: 'timeout'; error: string };
 
 /**
- * Confirm a sent transaction: poll getSignatureStatus until the tx is
- * confirmed/finalized, then verify the receipt (getTransaction) has no
- * error. Only 'confirmed' means the trade happened. 'failed' means the
- * tx landed but errored on-chain. 'timeout' means sent-but-unknown —
- * never record it as a success; a human must check the signature.
+ * POST /execute — submit a signed transaction for broadcast.
+ * SINGLE ATTEMPT, never retried: a retry could double-send
+ * (D-P0-1 safeguard 11). On HTTP error throws with a body snippet.
+ * On a 200 response carrying an error code, returns it (does NOT
+ * throw) so the caller can record the failure.
  */
-export async function confirmSwap(
-  connection: Connection,
-  signature: string,
-  timeoutMs = 60_000,
-  pollIntervalMs = 2000,
-): Promise<ConfirmationOutcome> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    let status: Awaited<ReturnType<typeof connection.getSignatureStatus>> | undefined;
-    try {
-      status = await connection.getSignatureStatus(signature);
-    } catch {
-      // Transient RPC error: keep polling until the deadline.
-    }
-    const v = status?.value;
-    if (v && (v.confirmationStatus === 'confirmed' || v.confirmationStatus === 'finalized')) {
-      if (v.err) {
-        return { error: `Transaction failed on-chain: ${JSON.stringify(v.err)}`, slot: v.slot, status: 'failed' };
-      }
-      try {
-        const receipt = await connection.getTransaction(signature, {
-          commitment: 'confirmed',
-          maxSupportedTransactionVersion: 0,
-        });
-        if (!receipt) {
-          return {
-            error: 'Status says confirmed but getTransaction returned no receipt.',
-            status: 'timeout',
-          };
-        }
-        if (receipt.meta?.err) {
-          return {
-            error: `Transaction failed on-chain: ${JSON.stringify(receipt.meta.err)}`,
-            slot: v.slot,
-            status: 'failed',
-          };
-        }
-        return { slot: v.slot, status: 'confirmed' };
-      } catch (err) {
-        return { error: `Receipt fetch failed: ${String(err)}`, status: 'timeout' };
-      }
-    }
-    await new Promise((r) => setTimeout(r, pollIntervalMs));
+export async function executeOrder(
+  signedTxBase64: string,
+  requestId: string,
+  opts: { apiKey?: string; fetchFn?: FetchFn } = {},
+): Promise<ExecuteResponse> {
+  const fetchFn = opts.fetchFn ?? globalThis.fetch;
+  const res = await fetchFn(`${JUP_V2_API}/execute`, {
+    body: JSON.stringify({ requestId, signedTransaction: signedTxBase64 }),
+    headers: apiKeyHeaders(opts.apiKey),
+    method: 'POST',
+  });
+  if (!res.ok) {
+    throw new Error(`Jupiter /execute ${res.status}: ${(await res.text()).slice(0, 200)}`);
   }
-  return { error: `No confirmation within ${timeoutMs}ms for ${signature}.`, status: 'timeout' };
+  return (await res.json()) as ExecuteResponse;
+}
+
+/** Deserialize a base64 unsigned (or signed) VersionedTransaction. Throws on bad input. */
+export function deserializeTx(txBase64: string): VersionedTransaction {
+  return VersionedTransaction.deserialize(Buffer.from(txBase64, 'base64'));
+}
+
+/**
+ * Required signers of a transaction, as base58 addresses:
+ * message.staticAccountKeys[0..numRequiredSignatures).
+ */
+export function getRequiredSigners(txBase64: string): string[] {
+  const tx = deserializeTx(txBase64);
+  const n = tx.message.header.numRequiredSignatures;
+  return tx.message.staticAccountKeys.slice(0, n).map((k) => k.toBase58());
+}
+
+/** Base58 signature of tx.signatures[0] — call only after signing. Throws when unsigned. */
+export function extractSignature(tx: VersionedTransaction): string {
+  const sig = tx.signatures[0];
+  if (!sig || sig.length === 0) {
+    throw new Error('extractSignature: transaction has no signature (sign it first)');
+  }
+  return bs58.encode(sig);
+}
+
+/**
+ * Fail-closed validation of an /order response (D-P0-1 safeguards 3–8).
+ * Throws an Error naming the violated check on ANY of:
+ *  - errorCode present
+ *  - transaction null/empty, or not deserializable
+ *  - transactionVersion !== 0 (response field AND deserialized tx)
+ *  - signatureFeePayer !== taker (missing/null/different)
+ *  - gasless !== false (missing/null/true)
+ *  - router outside {metis, dflow, okx}
+ *  - required signers !== exactly 1
+ *  - the single required signer !== taker
+ *  - deserialized tx fee payer (staticAccountKeys[0]) !== taker
+ * Never returns a partial pass: any violation aborts the trade.
+ */
+export function validateOrderResponse(resp: OrderResponse, taker: string): void {
+  if (resp.errorCode) {
+    throw new Error(
+      `Order validation failed: errorCode present (${resp.errorCode}${resp.errorMessage ? `: ${resp.errorMessage}` : ''})`,
+    );
+  }
+  if (!resp.transaction || resp.transaction.trim() === '') {
+    throw new Error('Order validation failed: transaction is null or empty');
+  }
+  let tx: VersionedTransaction;
+  try {
+    tx = deserializeTx(resp.transaction);
+  } catch (err) {
+    throw new Error(`Order validation failed: transaction not deserializable (${String(err)})`);
+  }
+  if (resp.transactionVersion !== 0) {
+    throw new Error(
+      `Order validation failed: transactionVersion is ${resp.transactionVersion}, expected 0`,
+    );
+  }
+  if (tx.version !== 0) {
+    throw new Error(`Order validation failed: deserialized transaction version is ${tx.version}, expected 0`);
+  }
+  if (resp.signatureFeePayer !== taker) {
+    throw new Error(
+      `Order validation failed: signatureFeePayer is ${resp.signatureFeePayer ?? 'missing'}, expected taker ${taker}`,
+    );
+  }
+  if (resp.gasless !== false) {
+    throw new Error(`Order validation failed: gasless is ${String(resp.gasless)}, expected false`);
+  }
+  if (!(ALLOWED_ROUTERS as readonly string[]).includes(resp.router)) {
+    throw new Error(
+      `Order validation failed: router '${resp.router}' not in {${ALLOWED_ROUTERS.join(', ')}}`,
+    );
+  }
+  const signers = getRequiredSigners(resp.transaction);
+  if (signers.length !== 1) {
+    throw new Error(
+      `Order validation failed: required signers is ${signers.length}, expected exactly 1`,
+    );
+  }
+  if (signers[0] !== taker) {
+    throw new Error(
+      `Order validation failed: required signer is ${signers[0]}, expected taker ${taker}`,
+    );
+  }
+  const feePayer = tx.message.staticAccountKeys[0]?.toBase58();
+  if (feePayer !== taker) {
+    throw new Error(`Order validation failed: fee payer is ${feePayer}, expected taker ${taker}`);
+  }
 }
