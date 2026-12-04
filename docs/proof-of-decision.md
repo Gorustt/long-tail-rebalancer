@@ -19,14 +19,19 @@ model, for one token + one preset:
   the limit). A missing quote or a missing score can never
   allow.
 
-**Price-impact limits are PROPOSED, not locked** (owner approval
-pending): Safe 1%, Balanced 2%, Degen 5% of the preset's SOL
-size (Safe 0.25, Balanced 0.5, Degen 1 SOL). They live in
-`PROPOSED_PRICE_IMPACT_LIMITS_PCT`, not in the locked p2-v2
-config. Live reference: a 0.5 SOL SOL→QI quote on 2026-12-05
-showed |impact| ≈ 0.011% — real trending tokens sit far inside
-even the Safe limit, so the limits only bind on genuinely thin
-pools.
+**Price-impact limits are LOCKED** (owner approval 2026-12-05):
+Safe 1%, Balanced 2%, Degen 5% of the preset's SOL size (Safe
+0.25, Balanced 0.5, Degen 1 SOL). They live in `config/radar.json`
+under `decision` (version `d1-v1`), versioned separately from the
+radar thresholds (`p2-v2`) — locking them never re-opens the radar
+config. A decision record carries both versions as `p2-v2/d1-v1`.
+Live reference: a 0.5 SOL SOL→QI quote on 2026-12-05 showed
+|impact| ≈ 0.011% — real trending tokens sit far inside even the
+Safe limit, so the limits only bind on genuinely thin pools.
+Confirmation waits on HTTP polling (`getSignatureStatuses`),
+not on a websocket: `confirmTransaction` hung for 3+ minutes on
+2026-12-05 while the memo tx was already confirmed on devnet
+(this VM's egress breaks wss).
 
 ## The quote
 
@@ -64,7 +69,7 @@ its proof fields; the record content and hash never change.
 
 The memo text is `guardian-decision <sha256hex>` (64 hex
 chars), sent via the Memo program
-(`MemoSq4gqABAXKb96qnH8TysNcWxHyDzeBnC6E4iYr6`) as a
+(`MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr`) as a
 transaction with a SINGLE Memo instruction — no transfers, no
 other instructions, fee ~5,000 lamports, paid by the devnet
 memo wallet. Hash-only, no-funds memo txs are pre-approved

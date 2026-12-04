@@ -686,6 +686,20 @@ async function getRadarCall(input: Record<string, unknown>, ctx: RadarToolContex
       blocked.push(entry);
     }
   }
+  // One entry per mint (first occurrence wins). The snapshot can
+  // carry the same mint twice when a token is scored by two paths
+  // in one cycle; the list must never show it twice. Distinct
+  // mints sharing a symbol (live 2026-12-05: two "Organic"
+  // tokens) are NOT deduped — they are different tokens, and the
+  // renderer disambiguates them by mint.
+  const dedupeByMint = <T extends { mint: string }>(entries: T[]): T[] => {
+    const seen = new Set<string>();
+    return entries.filter((e) => {
+      if (seen.has(e.mint)) return false;
+      seen.add(e.mint);
+      return true;
+    });
+  };
   return {
     preset,
     thresholds: {
@@ -699,8 +713,8 @@ async function getRadarCall(input: Record<string, unknown>, ctx: RadarToolContex
     configVersion: cfg.version,
     ...(fromFile ? {} : { configFallback: 'config file missing or corrupt — using compiled p2-v2 defaults' }),
     generatedAt: snapshot.generatedAt,
-    passing: passing.slice(0, 10),
-    blocked: blocked.slice(0, 10),
+    passing: dedupeByMint(passing).slice(0, 10),
+    blocked: dedupeByMint(blocked).slice(0, 10),
   };
 }
 

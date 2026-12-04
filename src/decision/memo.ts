@@ -88,14 +88,54 @@ export async function getDevnetBalance(connection: Connection, publicKey: Public
 }
 
 /**
+ * Wait for a signature to confirm WITHOUT websockets. The stock
+ * confirmTransaction() subscribes over wss, and this VM's egress
+ * breaks wss (TLS "wrong version number" — live 2026-12-05: a
+ * memo tx landed on devnet and was confirmed, but
+ * confirmTransaction hung in a reconnect loop for 3+ minutes
+ * while the tx was already on-chain, and the caller never
+ * returned). Poll getSignatureStatuses over plain HTTPS instead.
+ * Throws when the tx is rejected on-chain, or when the timeout
+ * elapses without a confirmed/finalized status.
+ */
+export async function waitForMemoConfirmation(
+  connection: Connection,
+  signature: string,
+  timeoutMs = 60_000,
+  pollMs = 1000,
+): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    const { value } = await connection.getSignatureStatuses([signature]);
+    const status = value[0];
+    if (status !== null && status !== undefined) {
+      if (status.err !== null && status.err !== undefined) {
+        throw new Error(`sendMemo: devnet rejected the memo tx: ${JSON.stringify(status.err)}`);
+      }
+      if (status.confirmationStatus === 'confirmed' || status.confirmationStatus === 'finalized') return;
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error('sendMemo: timed out waiting for devnet confirmation');
+    }
+    await new Promise((resolve) => setTimeout(resolve, pollMs));
+  }
+}
+
+/**
  * Send one hash memo to devnet. Builds a transaction with a
  * SINGLE Memo instruction (no transfers, no other instructions),
  * signs with the devnet keypair, sends, and waits for
- * confirmation. Returns the transaction signature. Throws on any
- * failure — the caller keeps the record 'pending' and retries
- * later; a failed broadcast is never reported as anchored.
+ * confirmation (HTTP polling — see waitForMemoConfirmation).
+ * Returns the transaction signature. Throws on any failure —
+ * the caller keeps the record 'pending' and retries later; a
+ * failed broadcast is never reported as anchored.
  */
-export async function sendMemo(connection: Connection, keypair: Keypair, message: string): Promise<string> {
+export async function sendMemo(
+  connection: Connection,
+  keypair: Keypair,
+  message: string,
+  confirmTimeoutMs = 60_000,
+): Promise<string> {
   const instruction = new TransactionInstruction({
     data: Buffer.from(message, 'utf-8'),
     keys: [],
@@ -106,10 +146,7 @@ export async function sendMemo(connection: Connection, keypair: Keypair, message
   tx.add(instruction);
   tx.sign(keypair);
   const signature = await connection.sendRawTransaction(tx.serialize(), { skipPreflight: false });
-  const conf = await connection.confirmTransaction(signature, 'confirmed');
-  if (conf.value.err !== null && conf.value.err !== undefined) {
-    throw new Error(`sendMemo: devnet rejected the memo tx: ${JSON.stringify(conf.value.err)}`);
-  }
+  await waitForMemoConfirmation(connection, signature, confirmTimeoutMs);
   return signature;
 }
 

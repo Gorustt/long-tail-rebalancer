@@ -239,6 +239,45 @@ test('renderRadarList renders passing and blocked with the block reason', () => 
   assert.equal(renderRadarList({ preset: 'balanced', passing: [] }), null);
 });
 
+test('renderRadarList disambiguates two different tokens sharing a symbol, and dedupes one mint twice', () => {
+  // Live 2026-12-05: two different "Organic" mints, both passing
+  // Balanced with identical scores, rendered as two identical
+  // lines. They are different tokens — both stay, with the mint
+  // prefix telling them apart.
+  const text = renderRadarList({
+    preset: 'balanced',
+    thresholds: { safetyMin: 70, opportunityMin: 60 },
+    passing: [
+      { mint: '5476LRjpVnKqoTPP9PPT8AzNBk15u5KviGcW8Chypump', symbol: 'Organic', safety: 80, safetyConfidence: 42.9, opportunity: 63.2, opportunityConfidence: 45, lowConfidence: false, scoring: 'full' },
+      { mint: '6TfxJpNgsaS8DL1zGYcuArKRfEcqwdrENc5nAU8vCx3A', symbol: 'Organic', safety: 80, safetyConfidence: 42.9, opportunity: 63.2, opportunityConfidence: 45, lowConfidence: false, scoring: 'full' },
+      { mint: '6TfxJpNgsaS8DL1zGYcuArKRfEcqwdrENc5nAU8vCx3A', symbol: 'Organic', safety: 80, safetyConfidence: 42.9, opportunity: 63.2, opportunityConfidence: 45, lowConfidence: false, scoring: 'full' },
+      { mint: 'BB843oCDKgqZyQXiGfF5RAHF1ZYsEBQx8oxGq5dPZqHq', symbol: 'BB84', safety: 80, safetyConfidence: 83.3, opportunity: 62.7, opportunityConfidence: 100, lowConfidence: false, scoring: 'full' },
+    ],
+    blocked: [],
+  });
+  assert.ok(text !== null);
+  assert.match(text, /Organic \(5476…\): Safety 80/);
+  assert.match(text, /Organic \(6Tfx…\): Safety 80/);
+  // The same mint twice collapses to one line.
+  assert.equal((text.match(/Organic \(6Tfx…\)/g) ?? []).length, 1);
+  // A unique symbol renders bare, with no mint prefix.
+  assert.match(text, /- BB84: Safety 80/);
+  assert.doesNotMatch(text, /BB84 \(/);
+});
+
+test('renderTrendingList disambiguates two different tokens sharing a symbol', () => {
+  const text = renderTrendingList({
+    asOf: '2026-12-05T03:40:00.000Z',
+    tokens: [
+      { mint: '5476LRjpVnKqoTPP9PPT8AzNBk15u5KviGcW8Chypump', symbol: 'Organic', safety: 80, safetyConfidence: 42.9, opportunity: 63.2, opportunityConfidence: 45, lowConfidence: false, scoring: 'full' },
+      { mint: '6TfxJpNgsaS8DL1zGYcuArKRfEcqwdrENc5nAU8vCx3A', symbol: 'Organic', safety: 80, safetyConfidence: 42.9, opportunity: 63.2, opportunityConfidence: 45, lowConfidence: false, scoring: 'full' },
+    ],
+  });
+  assert.ok(text !== null);
+  assert.match(text, /1\. Organic \(5476…\): Safety 80/);
+  assert.match(text, /2\. Organic \(6Tfx…\): Safety 80/);
+});
+
 test('renderFlagHistory cites the flag time in WIB and the current snapshot', () => {
   const text = renderFlagHistory(
     {

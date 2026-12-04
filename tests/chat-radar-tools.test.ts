@@ -644,6 +644,21 @@ test('get_radar rejects an unknown preset', async () => {
   });
 });
 
+test('get_radar dedupes by mint: the same mint scored twice in one snapshot appears once', async () => {
+  const fx = fixture();
+  const snap = JSON.parse(fs.readFileSync(path.join(fx.stateDir, 'intelligence.json'), 'utf-8')) as RadarSnapshot;
+  const bb84 = snap.tokens.find((t) => t.mint === MINT_BB84);
+  assert.ok(bb84 !== undefined);
+  assert.ok(bb84.opportunity !== null && bb84.opportunity !== undefined);
+  // The same mint, scored a second time in the same cycle (two
+  // paths) — the list must show it once, not twice.
+  snap.tokens.push({ ...bb84, opportunity: { ...bb84.opportunity, score: 71 } });
+  fs.writeFileSync(path.join(fx.stateDir, 'intelligence.json'), JSON.stringify(snap));
+  const out = (await callRadarTool('get_radar', { preset: 'balanced' }, fx.ctx)) as Record<string, unknown>;
+  const passing = out.passing as Record<string, unknown>[];
+  assert.equal(passing.filter((t) => t.mint === MINT_BB84).length, 1);
+});
+
 test('the real locked config carries the p2-v2 presets (drift guard)', () => {
   const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
   assert.equal(cfg.version, 'p2-v2');

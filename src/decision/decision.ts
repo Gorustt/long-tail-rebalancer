@@ -5,7 +5,7 @@
  * A decision is computed by the ENGINE, never by the model: a token
  * is allowed for a preset iff it passes that preset's locked
  * thresholds AND carries no danger signal AND a live Jupiter
- * quote-only shows a price impact below the proposed limit. Anything
+ * quote-only shows a price impact below the locked limit. Anything
  * else blocks, with the reason spelled out. The decision record is
  * stored locally (state/decision-records/YYYY-MM-DD.jsonl) and its
  * sha256 — over a canonical JSON form — is what goes on devnet as a
@@ -30,41 +30,27 @@ export const PRESET_SOL_LAMPORTS: Record<DecisionPreset, number> = {
 };
 
 /**
- * PROPOSED price-impact limits (percent), per preset.
- *
- * PROPOSED — NOT locked. The owner has not approved these numbers
- * yet (P4 task: "usulkan batas price impact dengan alasan, jangan
- * dikunci sebelum owner setuju"). The engine uses them as the
- * default so decisions can be computed and demonstrated, but they
- * are a proposal, not a config value: they live here in code, NOT
- * in the locked p2-v2 config, and the report proposes them for the
- * owner's decision.
- *
- * Reasoning for the tiers: the Safe preset already demands the
- * highest Safety bar (85), so it also demands the cleanest
- * execution — a 1% impact on a 0.25 SOL trade means the pool is
- * deep enough that the Guardian's own entry does not move the
- * price. Balanced (2%) trades a little slippage for access to
- * younger, thinner runners. Degen (5%) accepts the worst
- * execution of the three because it chases the earliest entries,
- * where a thin pool is the norm — but 5% still caps the damage
- * from entering a pool that is mostly the Guardian's own trade.
- * Live reference: a 0.5 SOL SOL→QI quote on 2026-12-05 showed
- * |priceImpactPct| ≈ 0.011% on a Meteora DLMM route — real
- * trending tokens are far inside even the Safe limit, so these
- * limits only bind on genuinely thin pools.
+ * Price-impact limits (percent), per preset — LOCKED in config,
+ * never restated here. They live in config/radar.json under
+ * `decision` (version d1-v1, owner approval 2026-12-05): Safe 1,
+ * Balanced 2, Degen 5. The service reads them from the loaded
+ * config and passes the limit in; the pure decision below takes
+ * it as a required input so no hidden default can ever decide.
+ * (Before the lock they lived here as PROPOSED_...; the proposal
+ * is now the locked value.)
  */
-export const PROPOSED_PRICE_IMPACT_LIMITS_PCT: Record<DecisionPreset, number> = {
-  safe: 1,
-  balanced: 2,
-  degen: 5,
-};
 
 /** Wrapped SOL mint (Jupiter input mint for SOL). */
 export const SOL_MINT = 'So11111111111111111111111111111111111111112';
 
-/** Memo program (Solana Memo program, same on devnet and mainnet). */
-export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxHyDzeBnC6E4iYr6';
+/** Memo program (Solana Memo program, same on devnet and mainnet).
+ * Verified live on devnet 2026-12-05 via getAccountInfo:
+ * executable, owned by BPFLoader2. NOTE: the address ending
+ * `...HyDzeBnC6E4iYr6` (same 29-char prefix, different tail) does
+ * NOT exist on devnet — it was used here until 2026-12-05 and every
+ * sendMemo simulation failed with "program does not exist". Do not
+ * "fix" this back to that tail. */
+export const MEMO_PROGRAM_ID = 'MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr';
 
 /** Devnet Explorer link for a transaction signature. */
 export function devnetExplorerTxUrl(signature: string): string {
@@ -115,9 +101,9 @@ export interface DecisionRecord {
   /** Every reason for the verdict, in order (preset fail, danger, quote, impact). */
   reasons: string[];
   quote: DecisionQuote | null;
-  /** The price-impact limit applied (percent) — from PROPOSED_PRICE_IMPACT_LIMITS_PCT until the owner locks one. */
+  /** The price-impact limit applied (percent) — from the locked decision config (d1-v1), passed in by the caller. */
   priceImpactLimitPct: number;
-  /** Locked radar config version the thresholds came from (e.g. 'p2-v2'). */
+  /** Config versions the decision was computed under: radar version / decision version (e.g. 'p2-v2/d1-v1'). */
   configVersion: string;
   /** When the decision was computed (ISO). */
   decidedAt: string;
@@ -170,8 +156,8 @@ export interface ComputeDecisionInput {
   dangers: string[];
   /** Live Jupiter quote, or null when no quote could be obtained. */
   quote: DecisionQuote | null;
-  /** The price-impact limit applied; defaults to the proposed limit for the preset. */
-  priceImpactLimitPct?: number;
+  /** The price-impact limit applied (percent) — required, read from the locked decision config by the caller. */
+  priceImpactLimitPct: number;
   configVersion: string;
   decidedAt: string;
 }
@@ -185,7 +171,7 @@ export interface ComputeDecisionInput {
  */
 export function computeDecision(input: ComputeDecisionInput): { verdict: 'allow' | 'block'; reasons: string[] } {
   const reasons: string[] = [];
-  const limit = input.priceImpactLimitPct ?? PROPOSED_PRICE_IMPACT_LIMITS_PCT[input.preset];
+  const limit = input.priceImpactLimitPct;
   if (input.presetVerdict.verdict !== 'pass') {
     reasons.push(input.presetVerdict.reason);
   }
@@ -222,7 +208,7 @@ export function buildDecisionRecord(input: ComputeDecisionInput): DecisionRecord
     verdict,
     reasons,
     quote: input.quote,
-    priceImpactLimitPct: input.priceImpactLimitPct ?? PROPOSED_PRICE_IMPACT_LIMITS_PCT[input.preset],
+    priceImpactLimitPct: input.priceImpactLimitPct,
     configVersion: input.configVersion,
     decidedAt: input.decidedAt,
   };

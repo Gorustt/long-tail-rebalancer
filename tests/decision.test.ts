@@ -15,11 +15,11 @@ import {
   buildDecisionRecord,
   canonicalJson,
   hashDecisionRecord,
-  PROPOSED_PRICE_IMPACT_LIMITS_PCT,
   type ComputeDecisionInput,
   type DecisionQuote,
   type DecisionRecord,
 } from '../src/decision/decision';
+import { DEFAULT_RADAR_CONFIG } from '../src/intelligence/radar-scores';
 import { DecisionService } from '../src/decision/service';
 import type { Connection } from '@solana/web3.js';
 
@@ -41,13 +41,14 @@ function quote(overrides: Partial<DecisionQuote> = {}): DecisionQuote {
 
 function input(overrides: Partial<ComputeDecisionInput> = {}): ComputeDecisionInput {
   return {
-    configVersion: 'p2-v2',
+    configVersion: 'p2-v2/d1-v1',
     dangers: [],
     decidedAt: '2026-12-05T04:00:00.000Z',
     mint: 'BB84mint11111111111111111111111111111111',
     opportunityScore: 70.8,
     preset: 'balanced',
     presetVerdict: { reason: 'Safety 80 >= 70, Opportunity 70.8 >= 60', verdict: 'pass' },
+    priceImpactLimitPct: 2,
     quote: quote(),
     safetyConfidence: 50,
     safetyScore: 80,
@@ -82,12 +83,12 @@ test('hashDecisionRecord changes when any decision field changes', () => {
   assert.notEqual(hashDecisionRecord(record({ decidedAt: '2026-12-05T04:00:01.000Z' })), base);
 });
 
-test('computeDecision: allow when the preset passes, no danger, and the quote impact is inside the proposed limit', () => {
+test('computeDecision: allow when the preset passes, no danger, and the quote impact is inside the locked limit', () => {
   const r = record();
   assert.equal(r.verdict, 'allow');
   assert.deepEqual(r.reasons, []);
-  assert.equal(r.priceImpactLimitPct, PROPOSED_PRICE_IMPACT_LIMITS_PCT.balanced);
-  assert.equal(r.configVersion, 'p2-v2');
+  assert.equal(r.priceImpactLimitPct, 2);
+  assert.equal(r.configVersion, 'p2-v2/d1-v1');
 });
 
 test('computeDecision: block with the preset reason when the preset fails', () => {
@@ -131,10 +132,19 @@ test('computeDecision: a missing score blocks', () => {
   assert.ok(r.reasons.some((reason) => reason.includes('Missing score')));
 });
 
-test('proposed price-impact limits are tiered (Safe strictest, Degen loosest) and not locked in config', () => {
-  assert.ok(PROPOSED_PRICE_IMPACT_LIMITS_PCT.safe < PROPOSED_PRICE_IMPACT_LIMITS_PCT.balanced);
-  assert.ok(PROPOSED_PRICE_IMPACT_LIMITS_PCT.balanced < PROPOSED_PRICE_IMPACT_LIMITS_PCT.degen);
-  for (const v of Object.values(PROPOSED_PRICE_IMPACT_LIMITS_PCT)) {
+test('computeDecision: the price-impact limit is an input, not a hidden default — the same quote blocks at 1% and allows at 2%', () => {
+  const impact = quote({ priceImpactPct: 1.5 });
+  assert.equal(record({ priceImpactLimitPct: 1, quote: impact }).verdict, 'block');
+  assert.equal(record({ priceImpactLimitPct: 2, quote: impact }).verdict, 'allow');
+});
+
+test('locked decision limits (config d1-v1) are tiered: Safe strictest, Degen loosest', () => {
+  const lim = DEFAULT_RADAR_CONFIG.decision.priceImpactLimitsPct;
+  assert.deepEqual(lim, { safe: 1, balanced: 2, degen: 5 });
+  assert.equal(DEFAULT_RADAR_CONFIG.decision.version, 'd1-v1');
+  assert.ok(lim.safe < lim.balanced);
+  assert.ok(lim.balanced < lim.degen);
+  for (const v of Object.values(lim)) {
     assert.equal(typeof v, 'number');
     assert.ok(v > 0 && v <= 10);
   }
@@ -205,6 +215,11 @@ test('DecisionService: one GET /order, no /execute, no swap — the decision quo
   assert.equal(outcome.card.verdict, 'allow');
   assert.equal(outcome.card.quote?.router, 'metis');
   assert.deepEqual(outcome.card.quote?.routeLabels, ['Meteora DLMM']);
+  // The limit and the version come from the locked config
+  // (the temp repo root has no config file, so the compiled
+  // defaults apply: d1-v1 limits, p2-v2/d1-v1 version).
+  assert.equal(outcome.record.priceImpactLimitPct, 2);
+  assert.equal(outcome.record.configVersion, 'p2-v2/d1-v1');
   // The live API sends priceImpactPct as a string — the service
   // parses it to a number (live 2026-12-05: a number-only check
   // silently dropped it and blocked every decision).

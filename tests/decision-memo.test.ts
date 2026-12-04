@@ -23,6 +23,7 @@ import {
   readFlagTipHash,
   readPendingDecisionRecords,
   sendMemo,
+  waitForMemoConfirmation,
   type FlagAnchorRow,
 } from '../src/decision/memo';
 import { MEMO_PROGRAM_ID, hashDecisionRecord, type DecisionRecord, type StoredDecisionRecord } from '../src/decision/decision';
@@ -33,7 +34,7 @@ function tmpDir(prefix: string): string {
 
 function storedRecord(overrides: Partial<DecisionRecord> = {}): StoredDecisionRecord {
   const record: DecisionRecord = {
-    configVersion: 'p2-v2',
+    configVersion: 'p2-v2/d1-v1',
     decidedAt: '2026-12-05T04:00:00.000Z',
     mint: 'BB84mint11111111111111111111111111111111',
     opportunityScore: 70.8,
@@ -52,11 +53,14 @@ function storedRecord(overrides: Partial<DecisionRecord> = {}): StoredDecisionRe
   return { ...record, memoTx: null, proofStatus: 'pending', recordHash: hashDecisionRecord(record) };
 }
 
-/** A fake devnet connection: records every memo tx it is asked to send, never touches a network. */
+/** A fake devnet connection: records every memo tx it is asked to send, never touches a network — and deliberately has NO confirmTransaction method, so any websocket-based confirmation path fails loudly. Confirmation is HTTP polling via getSignatureStatuses. */
 class FakeConnection {
   public sent: Buffer[] = [];
   public balanceLamports: number;
+  public statusCalls = 0;
   private sigCounter = 0;
+  /** Statuses returned in order by getSignatureStatuses; null = not yet known. Defaults to confirmed at once. */
+  public statuses: ({ confirmationStatus: string; err: unknown } | null)[] = [{ confirmationStatus: 'confirmed', err: null }];
 
   constructor(balanceLamports: number) {
     this.balanceLamports = balanceLamports;
@@ -76,8 +80,10 @@ class FakeConnection {
     return `sig-test-${this.sigCounter}`;
   }
 
-  async confirmTransaction(): Promise<{ value: { err: null } }> {
-    return { value: { err: null } };
+  async getSignatureStatuses(): Promise<{ value: ({ confirmationStatus: string; err: unknown } | null)[] }> {
+    const i = Math.min(this.statusCalls, this.statuses.length - 1);
+    this.statusCalls += 1;
+    return { value: [this.statuses[i]] };
   }
 }
 
@@ -114,6 +120,27 @@ test('loadDevnetKeypair: refuses an unset path, a missing file, bad JSON, and a 
   const short = path.join(tmpDir('lt-memo-keys-'), 'short.json');
   fs.writeFileSync(short, JSON.stringify(Array.from(Keypair.generate().secretKey.slice(0, 32))));
   assert.throws(() => loadDevnetKeypair(short, repoRoot), /64 bytes/);
+});
+
+test('sendMemo: confirms over HTTP polling and never touches websockets — the fake connection has no confirmTransaction at all', async () => {
+  const fake = new FakeConnection(1_000_000);
+  assert.equal('confirmTransaction' in fake, false);
+  const sig = await sendMemo(asConnection(fake), Keypair.generate(), 'guardian-decision abc123');
+  assert.equal(sig, 'sig-test-1');
+  assert.equal(fake.statusCalls, 1, 'one HTTP status poll confirms it');
+});
+
+test('waitForMemoConfirmation: polls until the tx is confirmed, throws when rejected, throws on timeout', async () => {
+  const slow = new FakeConnection(1_000_000);
+  slow.statuses = [null, null, { confirmationStatus: 'confirmed', err: null }];
+  await waitForMemoConfirmation(asConnection(slow), 'sig-test-1', 5000, 1);
+  assert.equal(slow.statusCalls, 3);
+  const bad = new FakeConnection(1_000_000);
+  bad.statuses = [{ confirmationStatus: 'processed', err: { InstructionError: [0, 'InvalidAccountData'] } }];
+  await assert.rejects(waitForMemoConfirmation(asConnection(bad), 'sig-test-1', 5000, 1), /rejected/);
+  const never = new FakeConnection(1_000_000);
+  never.statuses = [null];
+  await assert.rejects(waitForMemoConfirmation(asConnection(never), 'sig-test-1', 30, 5), /timed out/);
 });
 
 test('sendMemo: exactly one Memo instruction, no transfers, fee payer is the devnet wallet', async () => {

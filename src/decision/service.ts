@@ -7,7 +7,7 @@
  *      response carries transaction: null and this service never
  *      calls /execute, never builds a swap, never signs one.
  *   2. Engine decision (computeDecision): preset verdict + danger
- *      + quote + proposed price-impact limit.
+ *      + quote + the locked price-impact limit (config d1-v1).
  *   3. The decision record is stored locally (state/decision-
  *      records/) with proofStatus 'pending'.
  *   4. The pending-memo queue drains (oldest first) when a funded
@@ -30,7 +30,6 @@ import {
   devnetExplorerTxUrl,
   hashDecisionRecord,
   PRESET_SOL_LAMPORTS,
-  PROPOSED_PRICE_IMPACT_LIMITS_PCT,
   SOL_MINT,
   type DecisionPreset,
   type DecisionQuote,
@@ -198,15 +197,20 @@ export class DecisionService {
     // block reason says the quote was unavailable.
     const { quote } = await fetchSolQuote(input.mint, input.preset, this.fetchFn);
     const quoteForRecord: DecisionQuote | null = quote;
-    // Config version the thresholds came from: the locked
-    // config/radar.json (p2-v2), falling back to the compiled
-    // defaults when the file is unreadable.
-    let configVersion = DEFAULT_RADAR_CONFIG.version;
+    // Config the decision was computed under: the locked
+    // config/radar.json (radar thresholds p2-v2 + decision
+    // limits d1-v1), falling back to the compiled defaults
+    // when the file is unreadable. The record carries both
+    // versions (p2-v2/d1-v1); the limit comes from the config,
+    // never from a constant in code.
+    let cfg = DEFAULT_RADAR_CONFIG;
     try {
-      configVersion = loadRadarConfig(path.join(this.repoRoot, 'config', 'radar.json')).version;
+      cfg = loadRadarConfig(path.join(this.repoRoot, 'config', 'radar.json'));
     } catch {
-      configVersion = DEFAULT_RADAR_CONFIG.version;
+      cfg = DEFAULT_RADAR_CONFIG;
     }
+    const configVersion = `${cfg.version}/${cfg.decision.version}`;
+    const priceImpactLimitPct = cfg.decision.priceImpactLimitsPct[input.preset];
     const record: DecisionRecord = buildDecisionRecord({
       configVersion,
       dangers: input.dangers,
@@ -215,6 +219,7 @@ export class DecisionService {
       opportunityScore: input.opportunityScore,
       preset: input.preset,
       presetVerdict: input.presetVerdict,
+      priceImpactLimitPct,
       quote: quoteForRecord,
       safetyConfidence: input.safetyConfidence,
       safetyScore: input.safetyScore,
@@ -249,7 +254,7 @@ export class DecisionService {
           : `Guardian blocks ${input.preset}: ${record.reasons.join('; ')}.`,
       proofStatus: anchored ? 'anchored' : 'pending',
       quote: quoteForRecord,
-      reason: record.verdict === 'allow' ? 'Passes the preset, no danger, price impact inside the proposed limit.' : record.reasons.join('; '),
+      reason: record.verdict === 'allow' ? 'Passes the preset, no danger, price impact inside the locked limit.' : record.reasons.join('; '),
       verdict: record.verdict,
     };
     if (!anchored) {

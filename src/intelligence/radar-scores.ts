@@ -87,6 +87,17 @@ export interface RadarConfig {
   outcomes: OutcomesConfig;
   /** Flag-log rules. */
   flags: { cooldownHours: number };
+  /**
+   * Decision limits (P4). LOCKED 2026-12-05 by owner approval:
+   * Safe 1% / Balanced 2% / Degen 5%. Versioned separately
+   * (d1-v1) from the radar thresholds (p2-v2) so locking them
+   * never re-opens the radar config — the radar version stays
+   * p2-v2, and a decision record carries both (p2-v2/d1-v1).
+   */
+  decision: {
+    version: string;
+    priceImpactLimitsPct: { safe: number; balanced: number; degen: number };
+  };
 }
 
 /** One strategy preset: flag thresholds + the simulation's trade size and exit rules. */
@@ -213,6 +224,10 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
     checkpointsHours: [1, 3, 6, 12, 24],
   },
   flags: { cooldownHours: 24 },
+  decision: {
+    version: 'd1-v1',
+    priceImpactLimitsPct: { safe: 1, balanced: 2, degen: 5 },
+  },
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -221,6 +236,11 @@ function isObject(v: unknown): v is Record<string, unknown> {
 
 function num(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
+/** A finite positive number (a price-impact limit must be > 0 — a 0% limit would block every trade); the default otherwise. */
+function posNum(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback;
 }
 
 /** A non-empty array of finite positive hours; the default when the value is missing or invalid. */
@@ -246,6 +266,8 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
   const presets = isObject(d.presets) ? d.presets : {};
   const outcomes = isObject(d.outcomes) ? d.outcomes : {};
   const flags = isObject(d.flags) ? d.flags : {};
+  const dec = isObject(d.decision) ? d.decision : {};
+  const decLim = isObject(dec.priceImpactLimitsPct) ? dec.priceImpactLimitsPct : {};
   const parsePreset = (raw: unknown, fallback: PresetConfig): PresetConfig => {
     const p = isObject(raw) ? raw : {};
     return {
@@ -341,6 +363,14 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
     },
     flags: {
       cooldownHours: num(flags.cooldownHours, def.flags.cooldownHours),
+    },
+    decision: {
+      version: typeof dec.version === 'string' ? dec.version : def.decision.version,
+      priceImpactLimitsPct: {
+        safe: posNum(decLim.safe, def.decision.priceImpactLimitsPct.safe),
+        balanced: posNum(decLim.balanced, def.decision.priceImpactLimitsPct.balanced),
+        degen: posNum(decLim.degen, def.decision.priceImpactLimitsPct.degen),
+      },
     },
   };
 }

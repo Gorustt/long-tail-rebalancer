@@ -290,16 +290,19 @@ export function formatWib(isoTs: string): string {
 }
 
 /** One token's scores as a single engine-rendered line (never model-written). */
-function formatTokenScores(t: {
-  symbol: string | null;
-  safety: number | null;
-  safetyConfidence: number | null;
-  opportunity: number | null;
-  opportunityConfidence: number | null;
-  lowConfidence: boolean;
-  scoring?: 'full' | 'light';
-}): string {
-  const name = t.symbol ?? 'unknown';
+function formatTokenScores(
+  t: {
+    symbol: string | null;
+    safety: number | null;
+    safetyConfidence: number | null;
+    opportunity: number | null;
+    opportunityConfidence: number | null;
+    lowConfidence: boolean;
+    scoring?: 'full' | 'light';
+  },
+  displayName?: string,
+): string {
+  const name = displayName ?? t.symbol ?? 'unknown';
   const light = (t.scoring ?? 'full') === 'light' ? ' (light)' : '';
   const saf = t.safety === null ? 'Safety unavailable' : `Safety ${t.safety} (confidence ${t.safetyConfidence ?? '?'})`;
   const opp =
@@ -308,6 +311,41 @@ function formatTokenScores(t: {
       : `Opportunity ${t.opportunity} (confidence ${t.opportunityConfidence ?? '?'})`;
   const label = t.lowConfidence ? ` — ${LOW_CONFIDENCE_LABEL}` : '';
   return `${name}${light}: ${saf}, ${opp}${label}`;
+}
+
+/**
+ * One entry per mint (first occurrence wins). The snapshot can
+ * carry the same mint twice when a token is scored by two paths
+ * in one cycle; a list must never show it twice.
+ */
+function dedupeEntriesByMint<T extends { mint?: unknown }>(entries: T[]): T[] {
+  const seen = new Set<string>();
+  return entries.filter((e) => {
+    if (typeof e.mint !== 'string') return true;
+    if (seen.has(e.mint)) return false;
+    seen.add(e.mint);
+    return true;
+  });
+}
+
+/**
+ * Display name for a list entry. Distinct tokens often share a
+ * symbol on pump.fun (live 2026-12-05: two different "Organic"
+ * mints, both passing Balanced, rendered as two identical
+ * lines). When a symbol maps to more than one mint in the same
+ * list, the mint's first 4 chars disambiguate: "Organic (5476…)"
+ * vs "Organic (6Tfx…)". A unique symbol renders bare.
+ */
+function displayNameForEntry(
+  entry: { symbol?: unknown; mint?: unknown },
+  entries: { symbol?: unknown; mint?: unknown }[],
+): string {
+  const symbol = typeof entry.symbol === 'string' ? entry.symbol : 'unknown';
+  const mint = typeof entry.mint === 'string' ? entry.mint : '';
+  const collides =
+    mint !== '' &&
+    entries.some((e) => e !== entry && e.symbol === entry.symbol && typeof e.mint === 'string' && e.mint !== mint);
+  return collides ? `${symbol} (${mint.slice(0, 4)}…)` : symbol;
 }
 
 /**
@@ -321,13 +359,15 @@ export function renderTrendingList(result: unknown): string | null {
   if (typeof result !== 'object' || result === null) return null;
   const r = result as { asOf?: unknown; tokens?: unknown };
   if (!Array.isArray(r.tokens)) return null;
+  const tokens = dedupeEntriesByMint(
+    r.tokens.filter((t): t is { symbol?: unknown; mint?: unknown } & Record<string, unknown> => typeof t === 'object' && t !== null),
+  );
   const lines: string[] = [
-    `The top ${r.tokens.length} trending tokens on Solana as of ${typeof r.asOf === 'string' ? r.asOf : 'the latest snapshot'} are:`,
+    `The top ${tokens.length} trending tokens on Solana as of ${typeof r.asOf === 'string' ? r.asOf : 'the latest snapshot'} are:`,
     '',
   ];
-  r.tokens.forEach((t, i) => {
-    if (typeof t !== 'object' || t === null) return;
-    lines.push(`${i + 1}. ${formatTokenScores(t as never)}`);
+  tokens.forEach((t, i) => {
+    lines.push(`${i + 1}. ${formatTokenScores(t as never, displayNameForEntry(t, tokens))}`);
   });
   return lines.join('\n');
 }
@@ -347,17 +387,22 @@ export function renderRadarList(result: unknown): string | null {
     `Tokens passing the ${name} preset (Safety ≥ ${th?.safetyMin ?? '?'} , Opportunity ≥ ${th?.opportunityMin ?? '?'}):`,
     '',
   ];
-  if (r.passing.length === 0) lines.push('(none)');
-  for (const t of r.passing) {
-    if (typeof t !== 'object' || t === null) continue;
-    lines.push(`- ${formatTokenScores(t as never)}`);
+  const passing = dedupeEntriesByMint(
+    (r.passing as unknown[]).filter((t): t is { symbol?: unknown; mint?: unknown } & Record<string, unknown> => typeof t === 'object' && t !== null),
+  );
+  const blocked = dedupeEntriesByMint(
+    (r.blocked as unknown[]).filter((t): t is { symbol?: unknown; mint?: unknown } & Record<string, unknown> => typeof t === 'object' && t !== null),
+  );
+  const all = [...passing, ...blocked];
+  if (passing.length === 0) lines.push('(none)');
+  for (const t of passing) {
+    lines.push(`- ${formatTokenScores(t as never, displayNameForEntry(t, all))}`);
   }
-  if (r.blocked.length > 0) {
+  if (blocked.length > 0) {
     lines.push('', 'Blocked (met the Opportunity minimum but failed Safety or carry a danger signal):', '');
-    for (const t of r.blocked) {
-      if (typeof t !== 'object' || t === null) continue;
+    for (const t of blocked) {
       const reason = (t as { reason?: unknown }).reason;
-      lines.push(`- ${formatTokenScores(t as never)} — ${typeof reason === 'string' ? reason : 'blocked'}`);
+      lines.push(`- ${formatTokenScores(t as never, displayNameForEntry(t, all))} — ${typeof reason === 'string' ? reason : 'blocked'}`);
     }
   }
   return lines.join('\n');
