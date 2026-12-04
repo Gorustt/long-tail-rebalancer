@@ -1,5 +1,5 @@
-# .github/workflows/pages.yml — Deploy the Guardian dashboard to GitHub Pages (Option A, 5-file baseline).
-# Deploy dashboard statis Guardian ke GitHub Pages (Option A, baseline 5 file).
+# .github/workflows/pages.yml — Deploy the Guardian dashboard to GitHub Pages (Option A, 6-file baseline).
+# Deploy dashboard statis Guardian ke GitHub Pages (Option A, baseline 6 file).
 # Workflow ini TIDAK menjalankan npm/build/test, TIDAK memanggil API,
 # dan TIDAK memakai secret apa pun.
 #
@@ -75,6 +75,26 @@ jobs:
           cp src/dashboard/site/index.html src/dashboard/site/app.js \
              src/dashboard/site/style.css _pages/site/
           cp state-demo/intelligence.json _pages/state-demo/
+          # Root index: the artifact has no dashboard at / (assets are
+          # relative to site/), so / would 404. A redirect page keeps the
+          # site root live without duplicating the dashboard or breaking
+          # its relative asset paths. (Added 2026-12-04 after the first
+          # deploy proved / 404 while /site/index.html was 200.)
+          cat > _pages/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <meta http-equiv="refresh" content="0; url=site/index.html">
+          <link rel="canonical" href="site/index.html">
+          <title>Guardian Token Radar — Dashboard</title>
+          </head>
+          <body>
+          <p><a href="site/index.html">Open the Guardian dashboard</a></p>
+          <p>Data by <a href="https://www.coingecko.com/">CoinGecko</a> API. Demo on Solana devnet — dry-run by default, no real funds.</p>
+          </body>
+          </html>
+          EOF
           touch _pages/.nojekyll
 
       - name: Guard 1 — exact artifact filesystem allowlist
@@ -94,6 +114,7 @@ jobs:
             'd ./site' \
             'd ./state-demo' \
             'f ./.nojekyll' \
+            'f ./index.html' \
             'f ./site/app.js' \
             'f ./site/index.html' \
             'f ./site/style.css' \
@@ -451,7 +472,7 @@ jobs:
         with:
           path: _pages
           # REQUIRED: include-hidden-files defaults to false, which would
-          # silently drop .nojekyll from the artifact. The 5-file manifest
+          # silently drop .nojekyll from the artifact. The 6-file manifest
           # in §E is only honored with this set to true.
           include-hidden-files: true
 

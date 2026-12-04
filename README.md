@@ -200,10 +200,10 @@ code. Current behaviour is the mock dry-run in the
 Decision log, Token Radar, AI Chat (mock), FAQ). GitHub Pages deploys it
 via `.github/workflows/pages.yml` on every push to `main` that touches
 the dashboard, the demo snapshot, or the workflow itself (plus manual
-`workflow_dispatch`); the artifact is exactly 5 files (dashboard ×3 +
-`state-demo/intelligence.json` + `.nojekyll`), guarded by the workflow's
-allowlist/schema/secret scans. Pages source must be set to GitHub Actions
-in the repo Settings (one-time owner step). The dashboard reads
+`workflow_dispatch`); the artifact is exactly 6 files (dashboard ×3 +
+root redirect to `site/` + `state-demo/intelligence.json` + `.nojekyll`), guarded by the workflow's
+allowlist/schema/secret scans. Pages source is GitHub Actions
+(already set via API 2026-12-04). The dashboard reads
 `state/state.json`, `state/decisions.jsonl`, and
 `state/intelligence.json`. In a fresh clone `state/` does not exist
 (git-ignored, never committed), so Holdings and the Decision log show
