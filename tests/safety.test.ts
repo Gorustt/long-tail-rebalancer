@@ -290,3 +290,36 @@ test('S12: connectionToSafetyRpc gives up after the retry (the gatherer then rec
   const rpc = connectionToSafetyRpc(fakeConn, 0);
   await assert.rejects(rpc.getMintAuthorities(SI_MINT), /429/);
 });
+
+test('S13: connectionToSafetyRpc paces the reads (owner 2026-12-05: the cycle scores up to 18 tokens, a burst 429s on the free public RPC)', async () => {
+  const starts: number[] = [];
+  const parsed = {
+    value: {
+      data: {
+        parsed: { info: { mintAuthority: null, freezeAuthority: null }, type: 'mint' },
+        program: 'spl-token',
+        space: 82,
+      },
+    },
+  };
+  const fakeConn = {
+    getParsedAccountInfo: async () => {
+      starts.push(Date.now());
+      return parsed;
+    },
+    getAccountInfo: async () => null,
+  } as unknown as Parameters<typeof connectionToSafetyRpc>[0];
+  const rpc = connectionToSafetyRpc(fakeConn, 0, 50);
+  const results = await Promise.all([
+    rpc.getMintAuthorities(SI_MINT),
+    rpc.getMintAuthorities(SI_MINT),
+    rpc.getMintAuthorities(SI_MINT),
+  ]);
+  assert.equal(results.length, 3);
+  assert.ok(results.every((r) => r !== null && r.mintAuthority === null));
+  // 3 calls at 50ms intervals span >= 100ms (10ms slack for scheduling).
+  assert.ok(
+    starts[2] - starts[0] >= 90,
+    `paced starts span ${starts[2] - starts[0]}ms, expected >= 90ms: ${starts.join(', ')}`,
+  );
+});

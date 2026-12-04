@@ -23,6 +23,7 @@
 | `tradeVolumeUsd` | Latest-trades page volume in USD (volume trend input) |
 | `tradeCount` | Latest-trades page trade count (tx trend input) |
 | `trendingRank` | 1-based rank in `trending_pools` (owner 2026-12-05); null when not trending |
+| `scoring` | `'full'` (full path) or `'light'` (trending-light path, owner 2026-12-05); rows before the change have no field (= `'full'`). **This is the coverage-change marker: split before/after metrics on it.** |
 
 **Trending (owner 2026-12-05, mandatory):** the CoinGecko Solana
 `trending_pools` endpoint is fetched **every** discovery cycle
@@ -36,6 +37,26 @@ Danger — a trader should see what is hot *and* dangerous. The
 trending list is also baseline (b) in the outcome evaluator
 (`docs/flags-and-outcomes.md`). In the P6 UI the Radar menu gets a
 "Trending" filter on `trendingRank`.
+
+**Trending-light coverage (owner 2026-12-05, mandatory):** every
+top-10 trending mint the full path did not score (dropped by the
+4 NEW / 4 TRENDING slot cap, or screened out by the v0 screen) is
+scored anyway from the `trending_pools` response + Solana RPC only —
+zero extra CoinGecko calls. The same locked scorers
+(`scoreSafety` / `scoreOpportunity` / `classifyAdvice`, same
+p2-v2 config) run; the v0 screen is recorded in `missing[]`
+("scored anyway: trending rank N") instead of applied. Honest
+gaps lower confidence, never the score: top-holder / top-10 /
+holder-count / holder-growth / early-buyer concentration are
+NOT_COMPUTABLE (no holder fetch), `uniqueBuyers` is null (the h24
+buyer count would saturate the trades-page scale), volume/tx
+trends are null (h24 volume is not the latest-trades volume).
+Liquidity trend + price/liquidity peaks DO use snapshot history.
+A light token is screened only when price AND reserve AND volume
+are all null, or it has no pool address. Light rows carry
+`scoring: 'light'`; a light-scored mint is removed from
+`screenedOut` (never both). Snapshot cap is 18 rows (8 full
+slots + 10 trending ranks).
 
 **Holder concentration (owner 2026-12-05):** the Safety top-1 /
 top-10 exclude pool/program accounts — the burn address, the AMM

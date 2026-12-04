@@ -54,6 +54,14 @@ function isNumOrNull(v: unknown): boolean {
   return v === null || (typeof v === 'number' && Number.isFinite(v));
 }
 
+/**
+ * Snapshot size bound (owner 2026-12-05, trending coverage): the 8
+ * full-fetch slots plus the 10 trending ranks (a token can be both,
+ * so the real maximum is 14 — 18 is the absolute bound when all 8
+ * full slots go to new tokens and all 10 trending ranks score light).
+ */
+export const MAX_SNAPSHOT_TOKENS = 18;
+
 export function validateSnapshot(s: unknown): { ok: boolean; errors: string[] } {
   const errors: string[] = [];
   if (typeof s !== 'object' || s === null || Array.isArray(s)) {
@@ -67,7 +75,7 @@ export function validateSnapshot(s: unknown): { ok: boolean; errors: string[] } 
   if (!Array.isArray(snap.tokens)) {
     errors.push('tokens must be an array');
   } else {
-    if (snap.tokens.length > 8) errors.push('tokens must be at most 8');
+    if (snap.tokens.length > MAX_SNAPSHOT_TOKENS) errors.push(`tokens must be at most ${MAX_SNAPSHOT_TOKENS}`);
     snap.tokens.forEach((t, i) => {
       const tok = t as Record<string, unknown>;
       const where = `tokens[${i}]`;

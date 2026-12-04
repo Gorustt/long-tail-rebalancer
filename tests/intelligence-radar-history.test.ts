@@ -273,11 +273,15 @@ test('Gate 2 (1): one stub cycle stores observation, score, cycle (complete) + v
     assert.equal(fs.existsSync(snapshotPath), true);
     const snap = JSON.parse(fs.readFileSync(snapshotPath, 'utf-8')) as RadarSnapshot;
     assert.deepEqual(validateSnapshot(snap), { ok: true, errors: [] });
-    assert.equal(snap.tokens.length, 1);
+    // GOOD full-scored + BAD light-scored (trending rank 2; the full
+    // path screened it out on reserve $5,000, the trending-coverage
+    // rule scores it light instead — so screenedOut is empty).
+    assert.equal(snap.tokens.length, 2);
     assert.equal(snap.tokens[0].mint, MINT_GOOD);
-    assert.equal(snap.screenedOut.length, 1);
-    assert.equal(snap.screenedOut[0].mint, MINT_BAD);
-    // History: one VALID cycle, complete, 1 scored + 0 orphans = 2 rows.
+    assert.equal(snap.tokens[1].mint, MINT_BAD);
+    assert.equal(snap.tokens[1].scoring, 'light');
+    assert.equal(snap.screenedOut.length, 0);
+    // History: one VALID cycle, complete, 2 scored + 0 orphans = 4 rows.
     const check = historyCheck(historyDir);
     assert.equal(check.files.length, 1);
     assert.equal(check.files[0].cycles.length, 1);
@@ -288,15 +292,17 @@ test('Gate 2 (1): one stub cycle stores observation, score, cycle (complete) + v
     assert.equal(found.data.cycleRecords.length, 1);
     const cycle = found.data.cycleRecords[0].record;
     assert.equal(cycle.status, 'complete');
-    assert.equal(cycle.expectedRecordCount, 2);
-    assert.deepEqual(cycle.scoredMints, [MINT_GOOD]);
+    assert.equal(cycle.expectedRecordCount, 4);
+    assert.deepEqual(cycle.scoredMints, [MINT_GOOD, MINT_BAD]);
     assert.deepEqual(cycle.orphanMints, []);
     assert.deepEqual(cycle.failedMints, []);
     assert.deepEqual(cycle.errors, []);
-    assert.equal(found.data.observations.length, 1);
-    assert.equal(found.data.scores.length, 1);
+    assert.equal(found.data.observations.length, 2);
+    assert.equal(found.data.scores.length, 2);
     assert.equal(found.data.observations[0].record.mint, MINT_GOOD);
     assert.equal(found.data.scores[0].record.mint, MINT_GOOD);
+    assert.equal(found.data.observations[1].record.mint, MINT_BAD);
+    assert.equal(found.data.scores[1].record.mint, MINT_BAD);
     // Stored score equals the score the radar computed (no drift).
     assert.equal(found.data.scores[0].record.composite, snap.tokens[0].composite);
     assert.equal(found.data.scores[0].record.advice, snap.tokens[0].advice);
@@ -394,6 +400,10 @@ test('Gate 2 (3): one token failing to fetch does not corrupt the other token', 
     const nowMs = Date.now();
     const runId = generateRunId(new Date(nowMs).toISOString());
     // BAD token has NO per-token routes → every BAD fetch fails; GOOD still scores.
+    // (Trending coverage: BAD is top-10 trending (rank 2), so the
+    // light path scores it from the trending response even though its
+    // per-token fetches all failed — the failure must not corrupt
+    // GOOD, and BAD still gets a light score + observation.)
     const client = new CoinGeckoClient(new StubTransport(stubRoutes(nowMs, { badAllFail: true })));
     const code = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, nowMs });
     assert.equal(code, 0);
@@ -401,20 +411,17 @@ test('Gate 2 (3): one token failing to fetch does not corrupt the other token', 
     assert.ok(found);
     assert.equal(found.verification.verdict, 'VALID');
     assert.equal(found.data.cycleRecords[0].record.status, 'complete');
-    assert.deepEqual(found.data.cycleRecords[0].record.scoredMints, [MINT_GOOD]);
-    assert.equal(found.data.observations.length, 1);
-    assert.equal(found.data.scores.length, 1);
-    // The failed token is screened out (not stored). Note: the radar's
-    // screening reason takes precedence here — the discovery pool's
-    // $5,000 reserve fails the $10,000 screen, so the fetch errors
-    // are not carried into screenedOut (pre-existing v0 behaviour;
-    // the fetch errors surface only when a token is scored, in its
-    // missing[], or when it passes screening with no data at all).
+    assert.deepEqual(found.data.cycleRecords[0].record.scoredMints, [MINT_GOOD, MINT_BAD]);
+    assert.equal(found.data.observations.length, 2);
+    assert.equal(found.data.scores.length, 2);
+    // Neither token is screened out: GOOD scored full, BAD scored
+    // light (the light path needs no per-token fetch).
     const cycle = found.data.cycleRecords[0].record;
-    assert.equal(cycle.screenedOut.length, 1);
-    assert.equal(cycle.screenedOut[0].mint, MINT_BAD);
-    assert.ok(cycle.screenedOut[0].reasons.length > 0);
-    assert.ok(cycle.screenedOut[0].reasons.join(' ').includes('reserve'));
+    assert.equal(cycle.screenedOut.length, 0);
+    // BAD's light score records the screen reason it bypassed.
+    const badScore = found.data.scores[1].record;
+    assert.equal(badScore.mint, MINT_BAD);
+    assert.ok(badScore.missing.some((m) => m.includes('v0 screen would fail')));
     // GOOD's observation is intact (facts + provenance from its own fetches).
     const obs = found.data.observations[0].record;
     assert.equal(obs.facts.priceUsd, 0.01);
@@ -478,7 +485,7 @@ test('Gate 2 (4b): a cycle with an orphan + failedMint derives partial', async (
     const found = findCycle(historyDir, runId);
     assert.ok(found);
     assert.equal(found.data.cycleRecords[0].record.status, 'partial');
-    assert.equal(found.data.cycleRecords[0].record.expectedRecordCount, 3); // 2 scored + 1 orphan
+    assert.equal(found.data.cycleRecords[0].record.expectedRecordCount, 5); // 2 scored (4 rows) + 1 orphan
   } finally {
     restore();
     cleanup(dir);
@@ -508,8 +515,8 @@ test('Gate 2 (5/6): retry with the same runId does not duplicate or change the c
     const found = findCycle(historyDir, runId);
     assert.ok(found);
     assert.equal(found.data.cycleRecords.length, 1);
-    assert.equal(found.data.observations.length, 1);
-    assert.equal(found.data.scores.length, 1);
+    assert.equal(found.data.observations.length, 2);
+    assert.equal(found.data.scores.length, 2);
     assert.equal(found.verification.verdict, 'VALID');
     // Direct retryCycle agrees.
     const outcome = retryCycle(historyDir, runId, { snapshotPath });
@@ -564,11 +571,12 @@ test('Gate 2 (8/9): history:check passes and history is readable after a cycle',
     assert.deepEqual(check.errors, []);
     // Readable: ΔM observations from the complete VALID cycle.
     const obs = readDeltaMObservations(historyDir);
-    assert.equal(obs.length, 1);
+    assert.equal(obs.length, 2);
     assert.equal(obs[0].mint, MINT_GOOD);
     assert.equal(obs[0].chainId, HISTORY_CHAIN_ID);
     assert.equal(obs[0].facts.priceUsd, 0.01);
     assert.equal(obs[0].provenance.length, 6);
+    assert.equal(obs[1].mint, MINT_BAD);
   } finally {
     restore();
     cleanup(dir);
@@ -585,18 +593,20 @@ test('Gate 2 (10): stored snapshot matches the radar output (formula/threshold/a
     const run = await runRadar(client, { nowMs });
     // The snapshot is the same shape the v0 audit verified.
     assert.deepEqual(validateSnapshot(run.snapshot), { ok: true, errors: [] });
-    assert.equal(run.snapshot.tokens.length, 1);
-    assert.equal(run.snapshot.screenedOut.length, 1);
+    assert.equal(run.snapshot.tokens.length, 2);
+    assert.equal(run.snapshot.tokens[1].mint, MINT_BAD);
+    assert.equal(run.snapshot.tokens[1].scoring, 'light');
+    assert.equal(run.snapshot.screenedOut.length, 0);
     // buildCyclePayload preserves every scored value exactly.
     const runId = generateRunId(new Date(nowMs).toISOString());
     const payload = buildCyclePayload(run, runId);
-    assert.equal(payload.scores.length, 1);
+    assert.equal(payload.scores.length, 2);
     assert.equal(payload.scores[0].composite, run.snapshot.tokens[0].composite);
     assert.equal(payload.scores[0].advice, run.snapshot.tokens[0].advice);
     assert.equal(payload.scores[0].coveragePct, run.snapshot.tokens[0].coveragePct);
     assert.equal(payload.scores[0].confidencePct, run.snapshot.tokens[0].confidencePct);
     assert.deepEqual(payload.scores[0].flags, run.snapshot.tokens[0].flags);
-    assert.deepEqual(payload.screenedOut, [{ mint: MINT_BAD, reasons: run.snapshot.screenedOut[0].reasons }]);
+    assert.deepEqual(payload.screenedOut, []);
     // And the full commit keeps them identical.
     const result = runCycle(historyDir, payload, { snapshotPath });
     assert.equal(result.status, 'complete');
@@ -635,7 +645,7 @@ test('Gate 2 (F-1): retry resumes an uncommitted staged cycle (no re-fetch, no d
     const before = findCycle(historyDir, runId);
     assert.ok(before);
     assert.equal(before.data.cycleRecords.length, 0);
-    assert.equal(before.data.observations.length, 1);
+    assert.equal(before.data.observations.length, 2);
     assert.equal(before.data.scores.length, 0);
     // Re-run with the SAME runId → must resume from staging (no re-fetch).
     const code = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, nowMs });
@@ -647,9 +657,9 @@ test('Gate 2 (F-1): retry resumes an uncommitted staged cycle (no re-fetch, no d
     assert.equal(found.verification.verdict, 'VALID');
     assert.equal(found.data.cycleRecords.length, 1);
     assert.equal(found.data.cycleRecords[0].record.status, 'complete');
-    assert.equal(found.data.observations.length, 1);
-    assert.equal(found.data.scores.length, 1);
-    assert.equal(found.data.cycleRecords[0].record.expectedRecordCount, 2);
+    assert.equal(found.data.observations.length, 2);
+    assert.equal(found.data.scores.length, 2);
+    assert.equal(found.data.cycleRecords[0].record.expectedRecordCount, 4);
     // The stored rows are the staged payload's rows (same payload used).
     assert.equal(found.data.observations[0].record.mint, MINT_GOOD);
     assert.equal(found.data.scores[0].record.mint, MINT_GOOD);
@@ -679,9 +689,11 @@ test('Gate 2 (F-2): pools fetch fails → discovery pool used, provenance record
     assert.ok(found);
     assert.equal(found.verification.verdict, 'VALID');
     // GOOD is scored via the discovery pool fallback; observation stored.
-    assert.deepEqual(found.data.cycleRecords[0].record.scoredMints, [MINT_GOOD]);
-    assert.equal(found.data.observations.length, 1);
-    assert.equal(found.data.scores.length, 1);
+    // BAD is light-scored (trending rank 2; its pools route exists,
+    // but the full path screened it out on reserve $5,000).
+    assert.deepEqual(found.data.cycleRecords[0].record.scoredMints, [MINT_GOOD, MINT_BAD]);
+    assert.equal(found.data.observations.length, 2);
+    assert.equal(found.data.scores.length, 2);
     const obs = found.data.observations[0].record;
     // Provenance includes trending_pools (discovery) with a real receipt time.
     const disc = obs.provenance.find((p) => p.endpoint === '/onchain/networks/solana/trending_pools');

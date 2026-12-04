@@ -85,6 +85,7 @@ import {
 } from './score';
 import { isBondingCurvePhase } from './pool-state';
 import { gatherSafety, SafetyRpc } from './safety';
+import { scoreTrendingLight, TRENDING_LIGHT_MAX_RANK } from './trending-light';
 import {
   scoreSafety,
   scoreOpportunity,
@@ -212,6 +213,15 @@ export interface DiscoveryResult {
    * No extra calls; these are the responses already fetched.
    */
   discoveredPools: TrendingCandidate[];
+  /**
+   * Trending coverage (owner 2026-12-05): every distinct trending
+   * mint, merged (one candidate per mint, same retained pool as the
+   * merge) and ordered by trending rank ascending — the top 10 are
+   * the ones the light path scores when the full path did not.
+   * Cross-source mints (retained pool from new_pools) keep their
+   * trending rank. Empty when trending_pools failed.
+   */
+  trendingTokens: TrendingCandidate[];
   /**
    * The quota-guard check for this poll (when a guard was passed).
    * The CLI reads it for the 70% slow ceiling (owner 2026-12-05):
@@ -454,6 +464,14 @@ export async function discoverCandidates(
   if (trending !== null) discoverySources.push('trending_pools');
   if (newPages.length > 0) discoverySources.push('new_pools');
 
+  // Trending coverage: the merged trending mints in rank order
+  // (the light path scores the top 10 of these when the full path
+  // did not). Built from `merged` so the retained pool and the
+  // checkpoint firstSeenAt match the merge exactly.
+  const trendingTokens = merged
+    .filter((c) => c.trendingRank !== null && c.trendingRank !== undefined)
+    .sort((a, b) => (a.trendingRank as number) - (b.trendingRank as number));
+
   return {
     candidates: selected,
     droppedCandidates,
@@ -465,6 +483,7 @@ export async function discoverCandidates(
     checkpoint,
     newFirstSeenMints: applied.newFirstSeenMints,
     discoveredPools: [...(trending?.data ?? []), ...newPages.flatMap((p) => p.data)],
+    trendingTokens,
     quotaCheck,
   };
 }
@@ -1157,11 +1176,20 @@ export async function runRadar(
 
   const radarConfig = opts.radarConfig ?? DEFAULT_RADAR_CONFIG;
 
+  // Trending coverage (owner 2026-12-05): the top-10 trending mints
+  // that the full path did not score (dropped for lack of a fetch
+  // slot, or screened out) are scored light below — from the
+  // trending response + RPC only, 0 extra CoinGecko calls. Their
+  // history is read here too (the trend/peak inputs need past rows).
+  const lightMints = discovery.trendingTokens
+    .filter((c) => (c.trendingRank ?? 99) <= TRENDING_LIGHT_MAX_RANK)
+    .map((c) => c.mint);
+
   // P2-4: previous snapshot rows for the trend + fade inputs. Read
   // BEFORE scoring: the snapshot file is written by the CLI after
   // runRadar returns, so it holds only PAST cycles (no lookahead).
   const historyByMint: Map<string, SnapshotRow[]> = opts.stateDir
-    ? readSnapshotHistory(opts.stateDir, new Set(candidates.map((c) => c.mint)))
+    ? readSnapshotHistory(opts.stateDir, new Set([...candidates.map((c) => c.mint), ...lightMints]))
     : new Map();
 
   // Fetch per-token data, 4 at a time (gentle on the API). When an RPC
@@ -1219,6 +1247,44 @@ export async function runRadar(
     if (observation) observations.push(observation);
     if (screened) screenedOut.push(screened);
   }
+
+  // Trending-light (owner 2026-12-05): every top-10 trending mint
+  // the full path did not score (dropped for lack of a fetch slot, or
+  // screened out) gets Safety + Opportunity from the trending
+  // response + RPC — 0 extra CoinGecko calls. Sequential, one token
+  // at a time: the RPC pacer spaces the reads, and a burst across
+  // tokens is exactly what rate-limited the cycle on 2026-12-05.
+  {
+    const scoredMints = new Set(scored.map((t) => t.mint));
+    const screenedMints = new Set(screenedOut.map((s) => s.mint));
+    for (const c of discovery.trendingTokens) {
+      if ((c.trendingRank ?? 99) > TRENDING_LIGHT_MAX_RANK) continue;
+      if (scoredMints.has(c.mint)) continue;
+      const { scored: s, observation, screened } = await scoreTrendingLight({
+        candidate: c,
+        history: historyByMint.get(c.mint) ?? [],
+        rpc: opts.rpc,
+        nowMs,
+        radarConfig,
+      });
+      if (s) {
+        scored.push(s);
+        scoredMints.add(s.mint);
+        if (observation) observations.push(observation);
+        // The full path rejected this token (it is in screenedOut);
+        // the light path scored it anyway per the trending-coverage
+        // rule — it must not appear as both scored and screened out.
+        const idx = screenedOut.findIndex((x) => x.mint === s.mint);
+        if (idx >= 0) screenedOut.splice(idx, 1);
+      }
+      // A light-screened token is recorded once (the full path may
+      // already have screened it with the v0 reasons).
+      if (screened && !screenedMints.has(screened.mint)) {
+        screenedOut.push(screened);
+        screenedMints.add(screened.mint);
+      }
+    }
+  }
   if (scored.length === 0) {
     // Phase 3 micro-fix (T72): preserve the discovery warnings (incl.
     // the persistWarning) on this failure path. runRadarCommand reads
@@ -1243,7 +1309,23 @@ export async function runRadar(
     }
   }
 
-  const ranked = rankTokens(scored).slice(0, limit);
+  // The snapshot is the ranked top `limit` — plus, at the default
+  // limit, EVERY top-10 trending token (owner 2026-12-05: trending is
+  // mandatory; a trending token without a score makes the Guardian
+  // useless for the traders who look at trending first). An explicit
+  // smaller --limit is an operator cap and still wins (the --limit 1
+  // test depends on it).
+  const rankedAll = rankTokens(scored);
+  let ranked = rankedAll.slice(0, limit);
+  if (limit >= MAX_TOKENS) {
+    const inSnapshot = new Set(ranked.map((t) => t.mint));
+    const trendingTop10 = rankedAll.filter(
+      (t) => (t.trendingRank ?? 99) <= TRENDING_LIGHT_MAX_RANK && !inSnapshot.has(t.mint),
+    );
+    if (trendingTop10.length > 0) {
+      ranked = rankTokens([...ranked, ...trendingTop10]);
+    }
+  }
   const stats: RadarSnapshot['stats'] = {
     // Pools discovered across both sources (before dedupe).
     discoveredPools: discovery.discoveredPoolsTrending + discovery.discoveredPoolsNew,

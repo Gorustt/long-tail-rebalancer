@@ -137,10 +137,35 @@ async function withRpcRetry<T>(fn: () => Promise<T>, delayMs: number): Promise<T
   }
 }
 
-export function connectionToSafetyRpc(connection: Connection, retryDelayMs = 750): SafetyRpc {
+export function connectionToSafetyRpc(
+  connection: Connection,
+  retryDelayMs = 750,
+  paceMs = 200,
+): SafetyRpc {
+  // Pace the reads: at most one RPC call starts per `paceMs`
+  // (default 200ms). The cycle scores up to 8 full + 10 light tokens
+  // and the full path fetches 4 tokens concurrently — without
+  // pacing, the burst 429s on the free public endpoint (the QI/BB84
+  // failures of 2026-12-05) and the signals silently become
+  // unavailable. A paced read that still fails is retried once
+  // (above); a read that fails twice stays unavailable, never
+  // silently skipped. Tests pass paceMs 0 (no pacing).
+  let lastStart = 0;
+  let paceChain: Promise<void> = Promise.resolve();
+  const pace = (): Promise<void> => {
+    const run = paceChain.then(async () => {
+      const wait = paceMs - (Date.now() - lastStart);
+      if (wait > 0) await sleep(wait);
+      lastStart = Date.now();
+    });
+    paceChain = run.catch(() => undefined);
+    return run;
+  };
+  const paced = <T>(fn: () => Promise<T>): Promise<T> =>
+    pace().then(() => withRpcRetry(fn, retryDelayMs));
   return {
     async getMintAuthorities(mint: string): Promise<MintAuthorityInfo | null> {
-      return withRpcRetry(async () => {
+      return paced(async () => {
         const info = await connection.getParsedAccountInfo(new PublicKey(mint));
         const parsed = info.value?.data;
         if (!parsed || typeof parsed !== 'object' || !('parsed' in parsed)) return null;
@@ -150,17 +175,17 @@ export function connectionToSafetyRpc(connection: Connection, retryDelayMs = 750
           mintAuthority: i.mintAuthority ?? null,
           freezeAuthority: i.freezeAuthority ?? null,
         };
-      }, retryDelayMs);
+      });
     },
     async getPoolAccount(address: string): Promise<PoolAccountInfo | null> {
-      return withRpcRetry(async () => {
+      return paced(async () => {
         const info = await connection.getAccountInfo(new PublicKey(address));
         if (!info) return null;
         return { owner: info.owner.toBase58(), data: Buffer.from(info.data) };
-      }, retryDelayMs);
+      });
     },
     async getLpMintInfo(lpMint: string): Promise<LpMintInfo | null> {
-      return withRpcRetry(async () => {
+      return paced(async () => {
         const info = await connection.getParsedAccountInfo(new PublicKey(lpMint));
         const parsed = info.value?.data;
         if (!parsed || typeof parsed !== 'object' || !('parsed' in parsed)) return null;
@@ -168,7 +193,7 @@ export function connectionToSafetyRpc(connection: Connection, retryDelayMs = 750
         const i = p?.info ?? {};
         if (i.supply === null || i.supply === undefined) return null;
         return { supply: BigInt(i.supply), mintAuthority: i.mintAuthority ?? null };
-      }, retryDelayMs);
+      });
     },
   };
 }

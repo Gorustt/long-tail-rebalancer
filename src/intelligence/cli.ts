@@ -531,10 +531,13 @@ async function main(): Promise<number> {
     new QuotaStore(QuotaStore.defaultPath()),
   );
   // P2-3: the production CLI always gathers the safety inputs from
-  // Solana mainnet (read-only RPC; SOLANA_RPC_URL overrides the
-  // public default). Tests call runRadarCommand directly and pass no
-  // RPC, so they never touch the network.
-  const rpc = connectionToSafetyRpc(getConnection('mainnet-beta', process.env.SOLANA_RPC_URL));
+  // Solana mainnet (read-only RPC). Mainnet reads use
+  // SOLANA_MAINNET_RPC_URL — a SEPARATE variable from SOLANA_RPC_URL,
+  // which stays the devnet URL for the agent/P4 memo work (owner
+  // 2026-12-05: the devnet URL in .env must never leak into mainnet
+  // reads). The cron sets SOLANA_MAINNET_RPC_URL explicitly; when it
+  // is unset the public mainnet default applies (backstop only).
+  const rpc = connectionToSafetyRpc(getConnection('mainnet-beta', process.env.SOLANA_MAINNET_RPC_URL));
   // P2-4: the locked config (config/radar.json) + its hash, recorded
   // on every flag row. A missing/unreadable file falls back to the
   // in-code defaults (kept in sync by the C2 test) with hash 'unknown'.

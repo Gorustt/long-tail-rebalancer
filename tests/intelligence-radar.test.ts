@@ -613,7 +613,7 @@ function stubRoutes(): Map<string, unknown> {
   return routes;
 }
 
-test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH RISK), C screened out', async () => {
+test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH RISK), C light-scored (trending, reserve $5k)', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
   const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
   assert.equal(snap.version, 1);
@@ -622,11 +622,15 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
   assert.deepEqual(snap.stats, {
     discoveredPools: 4,
     distinctTokens: 3,
-    screenedOut: 1,
-    scored: 2,
+    // C is no longer screened out: it is top-10 trending (rank 4),
+    // so the trending-coverage rule scores it light instead.
+    screenedOut: 0,
+    scored: 3,
     // MVP-P0-1: runRadar now makes one extra discovery call
     // (fetchNewPools page 1, empty in this fixture) — 16 → 17.
     // P2-4: +1 latest-trades call per token (3 tokens) — 17 → 20.
+    // Trending-light adds 0 calls (trending response + RPC only;
+    // no RPC in this stub, so no Safety either).
     apiCalls: 20,
     discoveredPoolsTrending: 4,
     discoveredPoolsNew: 0,
@@ -635,7 +639,7 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
     discoverySources: ['trending_pools', 'new_pools'],
     discoveryWarnings: [],
   });
-  assert.equal(snap.tokens.length, 2);
+  assert.equal(snap.tokens.length, 3);
   const [a, b] = snap.tokens;
   // A: M 55 (one positive), L 100, H 65 → (55×15+100×20+65×20)/55 = 75.0
   assert.equal(a.symbol, 'AAA');
@@ -656,10 +660,27 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
   assert.equal(b.advice, 'HIGH_RISK');
   assert.equal(b.lifecycle, 'ESTABLISHED');
   assert.deepEqual(b.flags, ['SINGLE_POOL']);
-  // C screened out on reserve only.
-  assert.equal(snap.screenedOut.length, 1);
-  assert.equal(snap.screenedOut[0].mint, MINT_C);
-  assert.deepEqual(snap.screenedOut[0].reasons, ['reserve $5,000 < $10,000']);
+  // C: the full path screened it out (reserve $5,000 < $10,000), but
+  // it is top-10 trending (rank 4), so the trending-coverage rule
+  // scores it light from the trending response (no RPC in this stub,
+  // so no Safety). M 70 (both positive, candle capped), L 0
+  // (reserve < 10k) → (70×15 + 0×20)/35 = 30.0. Opportunity:
+  // age 10 (> 168h) + buySellRatio 50/90 + trending
+  // → (10×15 + 68.5×10 + 100×5)/30 = 44.5, confidence 30/100.
+  const c = snap.tokens[2];
+  assert.equal(c.symbol, 'CCC');
+  assert.equal(c.scoring, 'light');
+  assert.equal(c.composite, 30);
+  assert.equal(c.coveragePct, 38.9);
+  assert.equal(c.confidencePct, 50);
+  assert.equal(c.confidenceBand, 'LOW_CONFIDENCE');
+  assert.equal(c.advice, 'HIGH_RISK');
+  assert.ok(c.flags.includes('TRENDING_LIGHT'));
+  assert.ok(c.missing.some((m) => m.includes('v0 screen would fail')));
+  assert.equal(c.opportunity?.score, 44.5);
+  assert.equal(c.opportunity?.confidence, 30);
+  assert.equal(c.safety, undefined);
+  assert.equal(snap.screenedOut.length, 0);
   // Snapshot validates.
   assert.deepEqual(validateSnapshot(snap), { ok: true, errors: [] });
 });
@@ -710,7 +731,13 @@ test('pipeline (stub): exactly one holder_trend_7d row per token, sourced from h
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
   const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
   for (const token of snap.tokens) {
+    // Light-scored tokens have no holders_chart (H is NOT_COMPUTABLE)
+    // — they carry zero holder_trend_7d rows, not one.
     const rows = token.components.flatMap((c) => c.evidence).filter((e) => e.includes('holder_trend_7d'));
+    if (token.scoring === 'light') {
+      assert.equal(rows.length, 0, `${token.symbol}: light token has no holder_trend_7d row`);
+      continue;
+    }
     assert.equal(rows.length, 1, `${token.symbol}: exactly one holder_trend_7d row`);
     assert.ok(rows[0].includes('/holders_chart'), `${token.symbol}: trend row cites holders_chart: ${rows[0]}`);
     assert.ok(!rows[0].includes('/top_holders'), `${token.symbol}: trend row must not cite top_holders`);
@@ -753,7 +780,7 @@ test('pipeline (stub): discovery failure throws (no mock fallback)', async () =>
 });
 
 // ------------------------------------------------------- snapshot check
-test('validateSnapshot: rejects bad version, bad advice, >8 tokens, out-of-range composite, score on NOT_COMPUTABLE, secret-like string', async () => {
+test('validateSnapshot: rejects bad version, bad advice, >18 tokens, out-of-range composite, score on NOT_COMPUTABLE, secret-like string', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
   const { snapshot: snap } = await runRadar(client, { nowMs: NOW });
   assert.deepEqual(validateSnapshot(snap), { ok: true, errors: [] });
@@ -763,7 +790,9 @@ test('validateSnapshot: rejects bad version, bad advice, >8 tokens, out-of-range
   (badAdvice.tokens[0] as unknown as Record<string, unknown>).advice = 'HOLD';
   assert.equal(validateSnapshot(badAdvice).ok, false);
   const tooMany = JSON.parse(JSON.stringify(snap)) as typeof snap;
-  while (tooMany.tokens.length < 9) tooMany.tokens.push(JSON.parse(JSON.stringify(tooMany.tokens[0])));
+  // Cap is MAX_SNAPSHOT_TOKENS (18 = 8 full slots + 10 trending
+  // ranks, owner 2026-12-05 trending coverage).
+  while (tooMany.tokens.length < 19) tooMany.tokens.push(JSON.parse(JSON.stringify(tooMany.tokens[0])));
   assert.equal(validateSnapshot(tooMany).ok, false);
   const badComposite = JSON.parse(JSON.stringify(snap)) as typeof snap;
   (badComposite.tokens[0] as unknown as Record<string, unknown>).composite = 150;
@@ -1033,15 +1062,29 @@ test('T5: allocation MVP-P0-1-SLOT — 12 new + 7 trending → 4 newest new + 4 
     n('T5N012'), n('T5N011'), n('T5N010'), n('T5N009'),
     n('T5T001'), n('T5T002'), n('T5T003'), n('T5T004'),
   ]);
-  assert.equal(run.snapshot.tokens.length, 8);
+  assert.equal(run.snapshot.tokens.length, 11);
   // The snapshot is score-ranked (rankTokens: composite desc, then
   // mint asc) — with identical fixture values the four NEW tokens tie
   // and fall back to mint order. The SELECTION order is proven by the
-  // fetched paths above; here only the selected SET matters.
+  // fetched paths above; here only the selected SET matters — plus
+  // the 3 remaining trending tokens (T05–T07), scored LIGHT (they
+  // never got a fetch slot, but they are top-10 trending, so the
+  // trending-coverage rule scores them from the trending response).
   assert.deepEqual(
     [...run.snapshot.tokens.map((t) => t.mint)].sort(),
-    [n('T5N012'), n('T5N011'), n('T5N010'), n('T5N009'), n('T5T001'), n('T5T002'), n('T5T003'), n('T5T004')].sort(),
+    [
+      n('T5N012'), n('T5N011'), n('T5N010'), n('T5N009'),
+      n('T5T001'), n('T5T002'), n('T5T003'), n('T5T004'),
+      n('T5T005'), n('T5T006'), n('T5T007'),
+    ].sort(),
   );
+  const light = run.snapshot.tokens.filter((t) => t.scoring === 'light');
+  assert.deepEqual(
+    light.map((t) => t.mint).sort(),
+    [n('T5T005'), n('T5T006'), n('T5T007')].sort(),
+  );
+  assert.ok(light.every((t) => t.flags.includes('TRENDING_LIGHT')));
+  assert.deepEqual(validateSnapshot(run.snapshot), { ok: true, errors: [] });
   const dropped = run.snapshot.droppedCandidates ?? [];
   assert.equal(dropped.length, 11);
   assert.ok(dropped.every((d) => d.reason === 'slot-cap'));
@@ -1056,10 +1099,12 @@ test('T5: allocation MVP-P0-1-SLOT — 12 new + 7 trending → 4 newest new + 4 
     discoveredPools: 19,
     distinctTokens: 19,
     screenedOut: 0,
-    scored: 8,
+    // 8 full-scored + 3 trending-light (T05–T07).
+    scored: 11,
     // 2 discovery calls + 8 tokens × 6 calls (P2-4 adds latest trades)
     // + 4 first-5-min range calls (the 4 selected NEW tokens were
     // created 10:26-10:29, i.e. < 10 min old at the 10:30 run).
+    // Trending-light adds 0 calls.
     apiCalls: 54,
     discoveredPoolsTrending: 7,
     discoveredPoolsNew: 12,

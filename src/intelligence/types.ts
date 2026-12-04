@@ -106,6 +106,15 @@ export interface ScoredToken {
   graduationPct?: number | null;
   /** 1-based trending_pools rank (owner 2026-12-05); null when not trending. Recorded on the snapshot row. */
   trendingRank?: number | null;
+  /**
+   * How the token was scored (owner 2026-12-05, trending coverage):
+   * 'light' = the trending-light path (trending_pools response + RPC
+   * only, 0 extra CoinGecko calls); absent/'full' = the full per-token
+   * fetch. The snapshot row carries the same marker so the metrics
+   * before/after the coverage change can be split. Optional so
+   * existing ScoredToken literals keep typechecking.
+   */
+  scoring?: 'full' | 'light';
   components: ComponentResult[];
   /** Weighted average of COMPUTABLE components (redistributed). Null when none computable. */
   composite: number | null;

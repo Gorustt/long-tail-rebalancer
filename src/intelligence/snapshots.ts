@@ -50,6 +50,15 @@ export interface SnapshotRow {
   tradeCount: number | null;
   /** 1-based trending_pools rank (owner 2026-12-05); null when not trending. */
   trendingRank: number | null;
+  /**
+   * How the row was scored: 'light' = the trending-light path (0
+   * extra CoinGecko calls), 'full' = the full per-token fetch.
+   * Optional — rows written before the coverage change (2026-12-05)
+   * have no field and count as 'full'. The first cycle with 'light'
+   * rows marks the coverage change, so metrics before/after split on
+   * this field.
+   */
+  scoring?: 'full' | 'light';
 }
 
 export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] {
@@ -73,6 +82,7 @@ export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] 
     tradeVolumeUsd: t.tradeVolumeUsd ?? null,
     tradeCount: t.tradeCount ?? null,
     trendingRank: t.trendingRank ?? null,
+    scoring: t.scoring ?? 'full',
   }));
 }
 
