@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { answerQuestion } from '../src/chat/engine';
+import { answerQuestion, CHAT_FOOTER } from '../src/chat/engine';
 import { buildChatContext } from '../src/chat/context';
 import type { ChatMessage, ChatProvider } from '../src/chat/provider';
 import { defaultState, saveAgentState } from '../src/agent/state';
@@ -73,7 +73,7 @@ test('(1) synthetic data with explicit demoMode: true → fake provider IS used'
   const result = await answerQuestion(QUESTION, dir, { provider: stub.provider, demoMode: true });
   assert.equal(stub.state.calls, 1);
   assert.equal(result.engine, 'llm');
-  assert.equal(result.answer, 'demo-mode answer');
+  assert.equal(result.answer, `demo-mode answer\n\n${CHAT_FOOTER}`);
 });
 
 test('(2) personal portfolio data in a directory named state-demo (no flag) → BLOCKED', async () => {

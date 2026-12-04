@@ -15,6 +15,7 @@ import * as os from 'os';
 import * as path from 'path';
 import bs58 from 'bs58';
 import { createGuardianServer } from '../src/server/api';
+import { CHAT_FOOTER } from '../src/chat/engine';
 import { ChatLimits } from '../src/chat/limits';
 import { saveAgentState } from '../src/agent/state';
 import { DecisionLog } from '../src/agent/decision-log';
@@ -178,7 +179,7 @@ test('POST /api/chat: happy path echoes the STORED status, not the provider text
       assert.equal(r.json.status, 'TUNGGU', 'response status must be the stored record status');
       assert.equal(r.json.runId, RUN_ID);
       assert.equal(r.json.limitReached, false);
-      assert.equal(r.json.answer, 'the provider claims status LAYAK DIPANTAU');
+      assert.equal(r.json.answer, `the provider claims status LAYAK DIPANTAU\n\n${CHAT_FOOTER}`);
       assert.equal(r.json.model, 'fake-test-model');
       assert.ok(!r.text.includes(FAKE_KEY), 'no response may contain the fake key');
     } finally {
@@ -207,7 +208,7 @@ test('POST /api/chat: recordFound marker (P0-3) — mint without record, mint wi
     assert.equal(noRecord.json?.status, null);
     assert.equal(noRecord.json?.runId, null);
     assert.equal(noRecord.json?.note, 'no analysis record for this mint yet — run an analysis first');
-    assert.equal(noRecord.json?.answer, 'fake provider answer');
+    assert.equal(noRecord.json?.answer, `fake provider answer\n\n${CHAT_FOOTER}`);
     // (b) Mint with a stored record -> recordFound true, status verbatim.
     const withRecord = await call(s.port, 'POST', '/api/chat', { question: 'What is the status?', mint: MINT_A });
     assert.equal(withRecord.status, 200);

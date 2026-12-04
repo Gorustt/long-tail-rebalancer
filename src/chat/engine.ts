@@ -19,6 +19,7 @@
  * gets text in and returns text out (see `src/chat/provider.ts`).
  */
 import { buildChatContext, renderChatContext, type ChatContext } from './context';
+import { findTokenInQuestion } from './radar-tools';
 import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
 import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from './provider';
 import { ruleBasedReply } from './rules';
@@ -33,13 +34,39 @@ export const SYSTEM_PROMPT =
   'An UNKNOWN outcome is never a success.\n' +
   'You cannot trade, approve, sign, send, or change policy. If asked to do so, refuse briefly and explain that execution ' +
   'needs the owner\'s explicit approval through the Trade Engine\'s approval gates.\n' +
+  'Answer in English.\n' +
+  'When you explain a token, always write its Safety score TOGETHER with its Safety confidence. ' +
+  'When the confidence is below 50, write "Low confidence · not enough data" and never call the token safe — ' +
+  'a high Safety score with low confidence means there was not enough data to judge it, not that it is safe.\n' +
+  'Explain the 2-3 biggest reasons in simple language (for example: top-10 holder share, mint authority, ' +
+  'early-buyer concentration). Never recommend buying or selling a specific token.\n' +
+  'End your answer with this line: "Simulation only · not financial advice · Data by CoinGecko API".\n' +
+  'When the question is about a specific token, call the radar tools FIRST (get_token for the token, ' +
+  'get_flag_history for its flags and outcomes, get_trending for the trending list, get_radar for one preset) ' +
+  'and answer from the tool results — never from the static context alone. The static context\'s v0 composite ' +
+  'score is NOT the Safety score, and its component scores are not Safety reasons.\n' +
   'Be concise. Cite the numbers you use.';
+
+/** The footer every LLM answer ends with (P3 answer rule — enforced by the engine, not just the prompt). */
+export const CHAT_FOOTER = 'Simulation only · not financial advice · Data by CoinGecko API';
+
+/** Polite answer when the AI provider is rate-limited (P3) — never a crash, never a fallback that invents data. */
+export const CHAT_BUSY_MESSAGE = 'Chat is busy, try again in a minute';
+
+/** Append the footer to an LLM answer when it does not already end with it. */
+export function withFooter(text: string): string {
+  const trimmed = text.trimEnd();
+  if (trimmed.endsWith(CHAT_FOOTER)) return text;
+  return `${trimmed}\n\n${CHAT_FOOTER}`;
+}
 
 const TOOLS_SYSTEM_PROMPT =
   '\nYou may also call the listed read-only tools to fetch Guardian data the context does not contain ' +
   '(radar tokens, stored analysis records, policy, portfolio status). Every number you state must come from the ' +
   'context or a tool result. If a tool reports NOT_FOUND or UNAVAILABLE, say that data is not available — never ' +
-  'invent it. Never call a tool that is not listed.';
+  'invent it. Never call a tool that is not listed.\n' +
+  'For a question about a token, use the radar tools (get_token for one token, get_trending for the trending list, ' +
+  'get_radar for one preset, get_flag_history for flags and outcomes) — they read the radar\'s own data first.';
 
 /** Maximum provider rounds per question in the tool loop (a round may request several calls). */
 export const MAX_TOOL_ROUNDS = 3;
@@ -74,6 +101,25 @@ export const ACTION_REFUSAL =
   'Trade Engine\'s safety gates (revalidation, UNKNOWN lock, slippage and size checks). ' +
   'I can explain the current state and what approval is still needed — ask me about the last decision, the breaker, or the trade-engine status.';
 
+/**
+ * Guardian decision card (P4 placeholder). The card's content —
+ * allow/block + the devnet memo hash of the decision — arrives in
+ * P4. Until then every answer carries this pending card so the
+ * response shape (and the P6 UI slot) already exists.
+ */
+export interface GuardianDecisionCard {
+  verdict: 'allow' | 'block' | 'pending';
+  /** Devnet memo tx hash of the decision (P4); null until then. */
+  devnetHash: string | null;
+  note: string;
+}
+
+export const PENDING_DECISION_CARD: GuardianDecisionCard = {
+  verdict: 'pending',
+  devnetHash: null,
+  note: 'Decision card arrives in P4 — allow/block + devnet memo hash.',
+};
+
 export interface ChatAnswer {
   answer: string;
   /** Which engine produced the answer — always disclosed to the user. */
@@ -96,6 +142,8 @@ export interface ChatAnswer {
   usage?: { completionTokens: number | null };
   /** Names of the registry tools the LLM actually called, in order (empty when none were called). */
   toolsUsed?: string[];
+  /** Guardian decision card (P4 placeholder — pending until P4 fills it). */
+  decisionCard?: GuardianDecisionCard;
 }
 
 /** The read-only tools the engine may offer the LLM (injected by the caller — server routes or CLI). */
@@ -103,12 +151,13 @@ export interface ChatTools {
   /** Exactly the allowlisted tool definitions; the engine offers nothing else. */
   definitions: ChatToolDefinition[];
   /**
-   * Execute one allowlisted tool. Throws on an unknown name,
-   * invalid input, or missing data (the message is fed back to
-   * the model as the tool result, never shown raw to the user
-   * except through the model's answer).
+   * Execute one allowlisted tool. May return a Promise (the P3
+   * radar tools do a live CoinGecko call for their one fallback).
+   * Throws on an unknown name, invalid input, or missing data (the
+   * message is fed back to the model as the tool result, never shown
+   * raw to the user except through the model's answer).
    */
-  call: (name: string, input: unknown) => unknown;
+  call: (name: string, input: unknown) => unknown | Promise<unknown>;
 }
 
 /**
@@ -117,7 +166,7 @@ export interface ChatTools {
  * arguments, and tool errors all become ERROR results — the model
  * is told the data is unavailable, and the loop continues.
  */
-export function executeToolCall(call: ChatToolCall, tools: ChatTools): { name: string | null; text: string } {
+export async function executeToolCall(call: ChatToolCall, tools: ChatTools): Promise<{ name: string | null; text: string }> {
   const allowed = new Set(tools.definitions.map((d) => d.name));
   if (!allowed.has(call.name)) {
     return { name: null, text: `ERROR: UNKNOWN_TOOL: "${call.name}" is not in the tool registry` };
@@ -132,7 +181,7 @@ export function executeToolCall(call: ChatToolCall, tools: ChatTools): { name: s
     return { name: call.name, text: 'ERROR: INVALID_INPUT: tool arguments must be a JSON object' };
   }
   try {
-    const result = tools.call(call.name, input);
+    const result = await tools.call(call.name, input);
     let text = JSON.stringify(result);
     if (text.length > TOOL_RESULT_MAX_CHARS) {
       text = `${text.slice(0, TOOL_RESULT_MAX_CHARS)}... [truncated]`;
@@ -181,7 +230,50 @@ export interface AnswerOptions {
   tools?: ChatTools;
 }
 
+/**
+ * Grounding pre-fetch (P3): when the question names a token, fetch
+ * its get_token + get_flag_history results through the injected
+ * tools BEFORE the provider is called, and hand them to the model
+ * with the question. The model does not reliably call the radar
+ * tools on its own (verified live 2026-12-05 with
+ * gemini-3.1-flash-lite — it answered twice from the static
+ * context instead, once with v0 component scores presented as
+ * Safety reasons, once with "not available" for a token that IS in
+ * the flag log). The pre-fetch makes the grounding deterministic;
+ * the tool loop stays for follow-ups (trending, presets,
+ * comparisons). A tool that is not injected, or that errors, is
+ * skipped silently — the loop can still call it. Returns null when
+ * the question names no known token.
+ */
+async function prefetchTokenGrounding(question: string, tools: ChatTools, stateDir: string): Promise<string | null> {
+  const found = findTokenInQuestion(stateDir, question);
+  if (found === null) return null;
+  const names = new Set(tools.definitions.map((d) => d.name));
+  const parts: string[] = [];
+  for (const name of ['get_token', 'get_flag_history']) {
+    if (!names.has(name)) continue;
+    try {
+      const result = await tools.call(name, { query: found.mint });
+      parts.push(`${name} result: ${JSON.stringify(result)}`);
+    } catch {
+      // Skip — the tool loop can still call it.
+    }
+  }
+  if (parts.length === 0) return null;
+  return (
+    `[Grounded token data for ${found.symbol ?? found.mint} — read from the radar's own files before answering. ` +
+    `Use these numbers; the static context's v0 composite is NOT the Safety score and its v0 components are NOT Safety reasons. ` +
+    `When the result says lowConfidence true, write "Low confidence · not enough data" and never call the token safe.]\n` +
+    parts.join('\n')
+  );
+}
+
 export async function answerQuestion(question: string, stateDir: string, opts: AnswerOptions = {}): Promise<ChatAnswer> {
+  const answer = await answerQuestionInner(question, stateDir, opts);
+  return { ...answer, decisionCard: answer.decisionCard ?? PENDING_DECISION_CARD };
+}
+
+async function answerQuestionInner(question: string, stateDir: string, opts: AnswerOptions = {}): Promise<ChatAnswer> {
   const statusOut = opts.analysisRecord?.status ?? null;
   const runIdOut = opts.analysisRecord?.runId ?? null;
   if (isActionRequest(question)) {
@@ -225,6 +317,14 @@ export async function answerQuestion(question: string, stateDir: string, opts: A
   }
   const provider = opts.provider !== undefined ? opts.provider : getChatProvider();
   if (provider) {
+    // Grounding pre-fetch (P3): a named token's data is fetched
+    // before the provider call, so the answer is grounded even
+    // when the model never calls a tool itself.
+    const grounding = opts.tools !== undefined ? await prefetchTokenGrounding(question, opts.tools, stateDir) : null;
+    const userContent =
+      grounding === null
+        ? `${renderChatContext(ctx)}\n\nQuestion: ${question}`
+        : `${renderChatContext(ctx)}\n\n${grounding}\n\nQuestion: ${question}`;
     // Tool loop (P2A): when the caller injected tools AND the
     // provider supports function calling, the model may fetch
     // fresh Guardian data the static context does not contain.
@@ -233,12 +333,12 @@ export async function answerQuestion(question: string, stateDir: string, opts: A
     // context. Null means the provider rejected the tools
     // payload (HTTP 400) — fall through to the text-only path.
     if (opts.tools !== undefined && provider.completeWithTools !== undefined) {
-      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut);
+      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent);
       if (loopAnswer !== null) return loopAnswer;
     }
     const messages: ChatMessage[] = [
       { content: SYSTEM_PROMPT, role: 'system' },
-      { content: `${renderChatContext(ctx)}\n\nQuestion: ${question}`, role: 'user' },
+      { content: userContent, role: 'user' },
     ];
     const callOnce = async (): Promise<ChatCompletion> => {
       if (provider.completeDetailed !== undefined) return provider.completeDetailed(messages);
@@ -265,10 +365,19 @@ export async function answerQuestion(question: string, stateDir: string, opts: A
     }
     if (outcome === null) {
       const kind = failure instanceof ChatProviderError ? failure.kind : 'unknown';
-      const note =
-        kind === 'rate_limited'
-          ? 'AI provider quota exhausted (rate_limited) — answering with the rule-based responder instead.'
-          : `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;
+      // P3: a rate-limited provider answers with the polite busy
+      // message — never a crash, and never a rules fallback that
+      // could be read as an analysis.
+      if (kind === 'rate_limited') {
+        return {
+          answer: CHAT_BUSY_MESSAGE,
+          engine: 'rules',
+          note: 'AI provider quota exhausted (rate_limited).',
+          runId: runIdOut,
+          status: statusOut,
+        };
+      }
+      const note = `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;
       return {
         answer: ruleBasedReply(question, stateDir),
         engine: 'rules',
@@ -296,7 +405,7 @@ export async function answerQuestion(question: string, stateDir: string, opts: A
       };
     }
     return {
-      answer: outcome.text,
+      answer: withFooter(outcome.text),
       engine: 'llm',
       model: provider.model,
       runId: runIdOut,
@@ -327,10 +436,11 @@ async function runToolLoop(
   stateDir: string,
   runIdOut: string | null,
   statusOut: string | null,
+  userContent: string,
 ): Promise<ChatAnswer | null> {
   const messages: ChatMessage[] = [
     { content: SYSTEM_PROMPT + TOOLS_SYSTEM_PROMPT, role: 'system' },
-    { content: `${renderChatContext(ctx)}\n\nQuestion: ${question}`, role: 'user' },
+    { content: userContent, role: 'user' },
   ];
   const toolsUsed: string[] = [];
   for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -361,10 +471,13 @@ async function runToolLoop(
     if (toolsRejected) return null;
     if (outcome === null) {
       const kind = failure instanceof ChatProviderError ? failure.kind : 'unknown';
-      const note =
-        kind === 'rate_limited'
-          ? 'AI provider quota exhausted (rate_limited) — answering with the rule-based responder instead.'
-          : `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;
+      // P3: a rate-limited provider answers with the polite busy
+      // message — never a crash, and never a rules fallback that
+      // could be read as an analysis.
+      if (kind === 'rate_limited') {
+        return { answer: CHAT_BUSY_MESSAGE, engine: 'rules', note: 'AI provider quota exhausted (rate_limited).', runId: runIdOut, status: statusOut, toolsUsed };
+      }
+      const note = `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;
       return { answer: ruleBasedReply(question, stateDir), engine: 'rules', note, runId: runIdOut, status: statusOut, toolsUsed };
     }
     if (outcome.toolCalls.length === 0) {
@@ -384,7 +497,7 @@ async function runToolLoop(
         };
       }
       return {
-        answer: text,
+        answer: withFooter(text),
         engine: 'llm',
         model: provider.model,
         runId: runIdOut,
@@ -405,7 +518,7 @@ async function runToolLoop(
     }
     messages.push({ content: outcome.text ?? '', role: 'assistant', tool_calls: outcome.toolCalls });
     for (const call of outcome.toolCalls) {
-      const result = executeToolCall(call, tools);
+      const result = await executeToolCall(call, tools);
       if (result.name !== null) toolsUsed.push(result.name);
       messages.push({ content: result.text, role: 'tool', tool_call_id: call.id });
     }

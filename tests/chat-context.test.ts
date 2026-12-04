@@ -153,6 +153,34 @@ test('full context carries real numbers from all four components', () => {
   assert.match(rendered, /89\.1/);
 });
 
+test('radar section shows the P2 Safety/Opportunity and labels the v0 composite as NOT the Safety score', () => {
+  const dir = tmpDir();
+  const snap = fixtureSnapshot();
+  const token = snap.tokens[0];
+  token.safety = {
+    score: 80,
+    confidence: 50,
+    dangers: [],
+    reasons: ['Top 10 holders 61.5% (-20)'],
+    unavailable: [],
+  };
+  token.opportunity = {
+    score: 70.8,
+    confidence: 66.7,
+    components: [{ key: 'age', reason: 'pool age 10h', score: 90, weight: 15 }],
+    fading: false,
+    reasons: ['holders +12%'],
+    unavailable: [],
+  };
+  token.trendingRank = 1;
+  writeSnapshot(dir, snap);
+  const ctx = buildChatContext(dir, policyFile());
+  assert.match(ctx.radar, /SI.*Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)/);
+  assert.match(ctx.radar, /v0 composite 89\.1 \(PROVISIONAL, NOT the Safety score\)/);
+  assert.match(ctx.radar, /v0 components \(NOT Safety reasons\) M:85/);
+  assert.match(ctx.radar, /trending rank 1/);
+});
+
 test('missing files degrade to "not available", never invented numbers', () => {
   const dir = tmpDir(); // empty stateDir, no policy file
   const ctx = buildChatContext(dir, path.join(dir, 'no-such-policy.json'));

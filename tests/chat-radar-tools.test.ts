@@ -1,0 +1,829 @@
+/**
+ * Guardian AI v2 — P3 radar chat tools tests.
+ *
+ * The 4 radar tools read the radar's own files (local-first) and the
+ * engine rules around them: no invented numbers, the Low-confidence
+ * label, the footer, the 429 busy message, and the P4 decision-card
+ * placeholder. All providers are scripted fakes (no network, no real
+ * keys). The one live CoinGecko fallback uses a fake transport.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import bs58 from 'bs58';
+import { answerQuestion, CHAT_BUSY_MESSAGE, CHAT_FOOTER, SYSTEM_PROMPT, type ChatTools } from '../src/chat/engine';
+import { ChatProviderError, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from '../src/chat/provider';
+import { CoinGeckoClient, CoinGeckoError, type CoinGeckoTransport } from '../src/intelligence/coingecko';
+import { loadRadarConfig } from '../src/intelligence/radar-scores';
+import { readOutcomesForFlagIds } from '../src/intelligence/outcomes';
+import { callRadarTool, findTokenInQuestion, radarToolDefinitions, type RadarToolContext } from '../src/chat/radar-tools';
+import { saveAgentState } from '../src/agent/state';
+import { DecisionLog } from '../src/agent/decision-log';
+import type { RadarSnapshot, ScoredToken } from '../src/intelligence/types';
+import type { FlagRow } from '../src/intelligence/flags';
+import type { OutcomeRow } from '../src/intelligence/outcomes';
+import type { UniverseRow } from '../src/intelligence/universe';
+
+/** A base58 mint decoding to exactly 32 bytes (byte `fill` repeated). */
+function mint(fill: number): string {
+  return bs58.encode(Buffer.alloc(32, fill));
+}
+
+const MINT_BB84 = mint(11);
+const MINT_QI = mint(12);
+const MINT_JESUS = mint(13);
+const MINT_WIND = mint(14);
+const MINT_BLOCKED = mint(15);
+const MINT_DANGER = mint(16);
+const MINT_LIVE = mint(18); // Nowhere in the local files — only reachable by address, for the live fallback.
+const MINT_UNKNOWN = mint(19);
+
+function tmpDir(prefix: string): string {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function components(): ScoredToken['components'] {
+  const mk = (
+    key: 'M' | 'L' | 'O' | 'H' | 'D' | 'A',
+    score: number | null,
+    status: 'COMPUTABLE' | 'NOT_COMPUTABLE',
+  ): ScoredToken['components'][number] => ({
+    band: null,
+    evidence: [],
+    key,
+    missing: [],
+    name: key,
+    score,
+    status,
+    weight: 10,
+  });
+  return [
+    mk('M', 85, 'COMPUTABLE'),
+    mk('L', 100, 'COMPUTABLE'),
+    mk('O', null, 'NOT_COMPUTABLE'),
+    mk('H', 81.2, 'COMPUTABLE'),
+    mk('D', null, 'NOT_COMPUTABLE'),
+    mk('A', null, 'NOT_COMPUTABLE'),
+  ];
+}
+
+function token(overrides: Partial<ScoredToken> & { mint: string }): ScoredToken {
+  return {
+    advice: 'INVESTIGATE',
+    components: components(),
+    composite: 89.1,
+    confidenceBand: 'LOW_CONFIDENCE',
+    confidencePct: 61.1,
+    coveragePct: 61.1,
+    facts: {
+      holderCount: 1200,
+      holderTrend7dPct: 3.0,
+      marketCapUsd: 500000,
+      mcLiqRatio: 2.5,
+      poolCount: 3,
+      poolCreatedAt: '2026-11-01T00:00:00.000Z',
+      priceUsd: 0.05,
+      top10SumPct: 61.5,
+      top1Pct: 11.55,
+      totalReserveUsd: 200000,
+      uniqueTradersH24: 450,
+      volumeH24Usd: 2578725.49,
+    },
+    fetchedAt: '2026-12-05T02:00:00.000Z',
+    flags: [],
+    lifecycle: 'MATURE',
+    missing: [],
+    name: 'Token',
+    oldestPool: null,
+    primaryPool: null,
+    scoreStatus: 'PROVISIONAL',
+    symbol: 'TOK',
+    ...overrides,
+  };
+}
+
+function safety(overrides: Partial<NonNullable<ScoredToken['safety']>>): NonNullable<ScoredToken['safety']> {
+  return {
+    score: 100,
+    confidence: 66.7,
+    dangers: [],
+    reasons: ['Mint authority revoked', 'Freeze authority revoked'],
+    unavailable: [],
+    ...overrides,
+  };
+}
+
+function opportunity(overrides: Partial<NonNullable<ScoredToken['opportunity']>>): NonNullable<ScoredToken['opportunity']> {
+  return {
+    score: 60,
+    confidence: 66.7,
+    components: [
+      { key: 'age', reason: 'pool age 10h', score: 90, weight: 15 },
+      { key: 'holderGrowth', reason: 'holders +12%', score: 70, weight: 20 },
+    ],
+    fading: false,
+    reasons: ['holders +12%'],
+    unavailable: [],
+    ...overrides,
+  };
+}
+
+function snapshot(tokens: ScoredToken[]): RadarSnapshot {
+  return {
+    generatedAt: '2026-12-05T02:00:00.000Z',
+    mode: 'live',
+    screenedOut: [],
+    source: 'coingecko-pro',
+    stats: { apiCalls: 57, discoveredPools: 112, distinctTokens: tokens.length, scored: tokens.length, screenedOut: 0 },
+    tokens,
+    version: 1,
+  };
+}
+
+interface Fixture {
+  ctx: RadarToolContext;
+  stateDir: string;
+  configPath: string;
+  flagIds: { jesusDegen: string; bb84Balanced: string; bb84SafeBlock: string };
+}
+
+function flagRow(overrides: Partial<FlagRow> & { flagId: string; mint: string }): FlagRow {
+  return {
+    kind: 'flag',
+    ts: new Date().toISOString(),
+    preset: 'degen',
+    symbol: null,
+    pool: null,
+    phase: 'other',
+    graduationPct: null,
+    priceUsd: 0.01,
+    marketCapUsd: 100000,
+    liquidityUsd: 50000,
+    holders: 500,
+    safety: 100,
+    safetyConfidence: 28.6,
+    opportunity: 57.8,
+    opportunityConfidence: 50,
+    confidence: 61.1,
+    reason: 'opportunity 57.8 >= 50, safety 100 >= 50',
+    earlyTrades: null,
+    safetyVersion: 'safety-v1',
+    opportunityVersion: 'opportunity-v1',
+    configHash: 'abc',
+    prevHash: '',
+    hash: '',
+    ...overrides,
+  };
+}
+
+function outcomeRow(overrides: Partial<OutcomeRow> & { flagId: string }): OutcomeRow {
+  return {
+    ts: new Date().toISOString(),
+    checkpoint: '1h',
+    status: 'PENDING',
+    leadTimeMin: null,
+    peakMultiple: null,
+    late: false,
+    runAtMin: null,
+    rugAtMin: null,
+    reason: 'still inside the 24h window',
+    pool: null,
+    liquidityMinUsd: null,
+    candlesChecked: 4,
+    ...overrides,
+  };
+}
+
+function universeRow(overrides: Partial<UniverseRow> & { mint: string; pool: string }): UniverseRow {
+  return {
+    ts: new Date().toISOString(),
+    runId: 'radar-test',
+    symbol: null,
+    dexId: 'raydium',
+    priceUsd: 0.01,
+    liquidityUsd: 50000,
+    volumeH24Usd: 100000,
+    poolCreatedAt: new Date(Date.now() - 3_600_000).toISOString(),
+    ageHours: 1,
+    source: 'trending_pools',
+    trendingRank: null,
+    ...overrides,
+  };
+}
+
+function fixture(quotaUsed = 100): Fixture {
+  const stateDir = tmpDir('lt-chat-radar-state-');
+  const nowIso = new Date().toISOString();
+  const tokens = [
+    token({
+      mint: MINT_BB84,
+      name: 'BB84',
+      symbol: 'BB84',
+      safety: safety({ score: 80, confidence: 50, reasons: ['Top 10 holders 61.5% (-20)', 'Mint authority revoked', 'Freeze authority revoked'], unavailable: ['LP lock/burn state'] }),
+      opportunity: opportunity({ score: 70.8, confidence: 66.7 }),
+      trendingRank: 1,
+      facts: {
+        holderCount: 1200,
+        holderTrend7dPct: 3.0,
+        marketCapUsd: 500000,
+        mcLiqRatio: 2.5,
+        poolCount: 3,
+        poolCreatedAt: '2026-12-04T10:00:00.000Z',
+        priceUsd: 0.05,
+        top10SumPct: 61.5,
+        top1Pct: 11.55,
+        totalReserveUsd: 200000,
+        uniqueTradersH24: 450,
+        volumeH24Usd: 2578725.49,
+      },
+    }),
+    token({
+      mint: MINT_QI,
+      name: 'QI',
+      symbol: 'QI',
+      safety: safety({ score: 100, confidence: 66.7 }),
+      opportunity: opportunity({ score: 60.3, confidence: 66.7 }),
+      trendingRank: 2,
+    }),
+    token({
+      mint: MINT_JESUS,
+      name: 'Jesus',
+      symbol: 'Jesus',
+      safety: safety({ score: 100, confidence: 28.6, reasons: ['Mint authority revoked', 'Freeze authority revoked'], unavailable: ['mint authority', 'LP lock/burn state'] }),
+      opportunity: opportunity({ score: 57.8, confidence: 28.6 }),
+      trendingRank: null,
+    }),
+    token({
+      mint: MINT_WIND,
+      name: 'wind',
+      symbol: 'wind',
+      safety: safety({ score: 100, confidence: 28.6 }),
+      opportunity: opportunity({ score: 50.6, confidence: 28.6 }),
+      trendingRank: null,
+    }),
+    token({
+      mint: MINT_BLOCKED,
+      name: 'Blocked',
+      symbol: 'BLOCKED',
+      safety: safety({ score: 40, confidence: 66.7 }),
+      opportunity: opportunity({ score: 65, confidence: 66.7 }),
+      trendingRank: null,
+    }),
+    token({
+      mint: MINT_DANGER,
+      name: 'Danger',
+      symbol: 'DANGER',
+      safety: safety({ score: 20, confidence: 66.7, dangers: ['mintAuthorityActive'], reasons: ['Mint authority active (-60)'] }),
+      opportunity: opportunity({ score: 70, confidence: 66.7 }),
+      trendingRank: null,
+    }),
+  ];
+  fs.writeFileSync(path.join(stateDir, 'intelligence.json'), JSON.stringify(snapshot(tokens)));
+  const day = nowIso.slice(0, 10);
+  const universeDir = path.join(stateDir, 'universe');
+  fs.mkdirSync(universeDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(universeDir, `${day}.jsonl`),
+    [
+      universeRow({ mint: MINT_BB84, pool: 'pool-bb84', symbol: 'BB84', trendingRank: 1, source: 'trending_pools' }),
+      universeRow({ mint: MINT_QI, pool: 'pool-qi', symbol: 'QI', trendingRank: 2, source: 'trending_pools' }),
+      universeRow({ mint: MINT_JESUS, pool: 'pool-jesus', symbol: 'Jesus', trendingRank: null, source: 'new_pools' }),
+    ]
+      .map((r) => JSON.stringify(r))
+      .join('\n') + '\n',
+  );
+  const jesusFlagId = `flag-${MINT_JESUS.slice(0, 8)}-degen-${Date.parse(nowIso)}`;
+  const bb84FlagId = `flag-${MINT_BB84.slice(0, 8)}-balanced-${Date.parse(nowIso)}`;
+  const bb84BlockId = `block-${MINT_BB84.slice(0, 8)}-safe-${Date.parse(nowIso)}`;
+  const flagsDir = path.join(stateDir, 'flags');
+  fs.mkdirSync(flagsDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(flagsDir, `${day}.jsonl`),
+    [
+      flagRow({ flagId: jesusFlagId, mint: MINT_JESUS, symbol: 'Jesus', preset: 'degen' }),
+      flagRow({ flagId: bb84FlagId, mint: MINT_BB84, symbol: 'BB84', preset: 'balanced', safety: 80, safetyConfidence: 50, opportunity: 70.8, reason: 'opportunity 70.8 >= 60, safety 80 >= 70' }),
+      flagRow({ flagId: bb84BlockId, kind: 'block', mint: MINT_BB84, symbol: 'BB84', preset: 'safe', safety: 80, safetyConfidence: 50, opportunity: 70.8, reason: 'opportunity 70.8 >= 70 but safety 80 < 85' }),
+    ]
+      .map((r) => JSON.stringify(r))
+      .join('\n') + '\n',
+  );
+  const outcomesDir = path.join(stateDir, 'outcomes');
+  fs.mkdirSync(outcomesDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(outcomesDir, `${day}.jsonl`),
+    [
+      outcomeRow({ flagId: jesusFlagId, checkpoint: '1h', status: 'RUG', peakMultiple: 0, rugAtMin: 5, reason: 'rug within 6h at +5 min' }),
+      outcomeRow({ flagId: bb84FlagId, checkpoint: '1h', status: 'PENDING', peakMultiple: 1 }),
+    ]
+      .map((r) => JSON.stringify(r))
+      .join('\n') + '\n',
+  );
+  fs.writeFileSync(
+    path.join(stateDir, 'quota-counter.json'),
+    JSON.stringify({ period: '2026-12', used: quotaUsed, monthlyLimit: 500000, lastKeyUsed: quotaUsed }),
+  );
+  // The locked config, copied from the repo (the test reads the real file).
+  const configPath = path.join(stateDir, 'radar.json');
+  fs.copyFileSync(path.join(process.cwd(), 'config', 'radar.json'), configPath);
+  // Minimal agent state + decision log so the chat context builder
+  // sees a normal (non-personal) state, like the chat-tools tests.
+  saveAgentState(stateDir, {
+    cycleSeq: 1,
+    lastCycle: 'p0-2026-12-05T02:00:00.000Z-abcdef',
+    lastDcaAtMs: null,
+    lastTxSignature: null,
+    pendingUnknownTx: [],
+    totalUsd: 100,
+    version: 1,
+  });
+  const log = new DecisionLog(stateDir);
+  log.append({
+    breakerTrips: [],
+    decision: 'hold',
+    details: {},
+    execution: 'dry-run',
+    mode: 'demo',
+    reason: 'All holdings within drift threshold.',
+    recommendedExit: undefined,
+    revalidation: undefined,
+    smartMoneySignals: [],
+    trades: [],
+    txConfirmed: [],
+    txOutcomes: [],
+    txSignatures: [],
+    totalUsd: 100,
+    timestamp: '2026-12-05T02:00:00.000Z',
+  });
+  return {
+    ctx: { liveClient: null, radarConfigPath: configPath, stateDir },
+    stateDir,
+    configPath,
+    flagIds: { jesusDegen: jesusFlagId, bb84Balanced: bb84FlagId, bb84SafeBlock: bb84BlockId },
+  };
+}
+
+/** Fake live CoinGecko client: serves one token's attributes; counts calls. */
+function fakeLiveClient(attrs: Record<string, unknown>, status = 200): { client: CoinGeckoClient; calls: string[] } {
+  const calls: string[] = [];
+  const transport: CoinGeckoTransport = {
+    get: async (path) => {
+      calls.push(path);
+      if (status !== 200) throw new CoinGeckoError(`CoinGecko request rejected for ${path}`, status);
+      return { status, body: { data: { attributes: attrs } } };
+    },
+  };
+  return { client: new CoinGeckoClient(transport), calls };
+}
+
+function liveAttrs(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    address: MINT_LIVE,
+    name: 'Live Only',
+    symbol: 'LIVEONLY',
+    price_usd: '0.0025',
+    market_cap_usd: '25000',
+    fdv_usd: '25000',
+    total_reserve_in_usd: '12000',
+    volume_usd: { h24: '8000' },
+    launchpad_details: null,
+    ...overrides,
+  };
+}
+
+function radarTools(fx: Fixture, counter?: { calls: number }): ChatTools {
+  return {
+    call: async (name, input) => {
+      if (counter !== undefined) counter.calls += 1;
+      return callRadarTool(name, input, fx.ctx);
+    },
+    definitions: radarToolDefinitions(),
+  };
+}
+
+interface ScriptedRound {
+  text?: string | null;
+  toolCalls?: ChatToolCall[];
+  error?: ChatProviderError;
+}
+
+interface Seen {
+  calls: number;
+  messages: ChatMessage[] | null;
+  tools: ChatToolDefinition[] | null;
+}
+
+/** Fake provider that plays back one scripted round per completeWithTools call. */
+function scriptedProvider(rounds: ScriptedRound[], seen: Seen): ChatProvider {
+  let i = 0;
+  return {
+    model: 'fake-model',
+    complete: async () => {
+      throw new Error('complete must not be used while completeWithTools is present');
+    },
+    completeWithTools: async (messages, tools) => {
+      seen.calls += 1;
+      seen.messages = messages;
+      seen.tools = tools;
+      const round = rounds[Math.min(i, rounds.length - 1)];
+      i += 1;
+      if (round.error !== undefined) throw round.error;
+      return { completionTokens: 10, text: round.text ?? null, toolCalls: round.toolCalls ?? [] } as ToolCompletion;
+    },
+  };
+}
+
+function toolCall(id: string, name: string, args: string): ChatToolCall {
+  return { arguments: args, id, name };
+}
+
+// --- get_token ---
+
+test('get_token by symbol returns Safety + confidence + Opportunity + reasons from the snapshot', async () => {
+  const fx = fixture();
+  const out = (await callRadarTool('get_token', { query: 'BB84' }, fx.ctx)) as Record<string, unknown>;
+  assert.equal(out.source, 'snapshot');
+  assert.equal(out.symbol, 'BB84');
+  assert.equal((out.safety as Record<string, unknown>).score, 80);
+  assert.equal((out.safety as Record<string, unknown>).confidence, 50);
+  assert.equal((out.opportunity as Record<string, unknown>).score, 70.8);
+  assert.equal(out.lowConfidence, false); // confidence 50 is not below 50
+  assert.ok(((out.safety as Record<string, unknown>).reasons as string[]).some((r) => r.includes('61.5%')));
+  assert.equal(out.trendingRank, 1);
+});
+
+test('get_token by mint marks a low-confidence token (Safety 100, confidence 28.6)', async () => {
+  const fx = fixture();
+  const out = (await callRadarTool('get_token', { query: MINT_JESUS }, fx.ctx)) as Record<string, unknown>;
+  assert.equal(out.symbol, 'Jesus');
+  assert.equal((out.safety as Record<string, unknown>).score, 100);
+  assert.equal((out.safety as Record<string, unknown>).confidence, 28.6);
+  assert.equal(out.lowConfidence, true);
+});
+
+test('get_token for an unknown symbol reports NOT_FOUND, never invented data', async () => {
+  const fx = fixture();
+  await assert.rejects(callRadarTool('get_token', { query: 'NOPE' }, fx.ctx), (e: unknown) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /NOT_FOUND/);
+    return true;
+  });
+});
+
+test('get_token falls back to the flag log (no live call) when the token left the latest snapshot', async () => {
+  const fx = fixture();
+  // Remove Jesus from the snapshot — it stays in the flag log.
+  const snap = JSON.parse(fs.readFileSync(path.join(fx.stateDir, 'intelligence.json'), 'utf-8')) as RadarSnapshot;
+  snap.tokens = snap.tokens.filter((t) => t.mint !== MINT_JESUS);
+  fs.writeFileSync(path.join(fx.stateDir, 'intelligence.json'), JSON.stringify(snap));
+  const { client, calls } = fakeLiveClient(liveAttrs());
+  const ctx = { ...fx.ctx, liveClient: client };
+  const out = (await callRadarTool('get_token', { query: 'Jesus' }, ctx)) as Record<string, unknown>;
+  assert.equal(out.source, 'flag-log');
+  assert.equal((out.safety as Record<string, unknown>).score, 100);
+  assert.equal((out.safety as Record<string, unknown>).confidence, 28.6);
+  assert.equal(out.lowConfidence, true);
+  assert.match((out.note as string) ?? '', /not in the latest snapshot/);
+  assert.equal(calls.length, 0); // local data first — no live call was needed
+});
+
+test('get_token live fallback: one CoinGecko call for a mint known only from the flag log', async () => {
+  const fx = fixture();
+  const { client, calls } = fakeLiveClient(liveAttrs());
+  const ctx = { ...fx.ctx, liveClient: client };
+  const out = (await callRadarTool('get_token', { query: MINT_LIVE }, ctx)) as Record<string, unknown>;
+  assert.equal(out.source, 'live');
+  assert.equal(out.symbol, 'LIVEONLY');
+  assert.equal(out.priceUsd, 0.0025);
+  assert.equal(out.safety, null);
+  assert.equal(out.opportunity, null);
+  assert.equal(out.lowConfidence, true);
+  assert.match((out.note as string) ?? '', /not computed/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0], `/onchain/networks/solana/tokens/${MINT_LIVE}`);
+});
+
+test('get_token live fallback is blocked by the 70% quota guard (client never called)', async () => {
+  const fx = fixture(400000); // 400k / 500k = 80% — above the 70% slow ceiling
+  const { client, calls } = fakeLiveClient(liveAttrs());
+  const ctx = { ...fx.ctx, liveClient: client };
+  await assert.rejects(callRadarTool('get_token', { query: MINT_LIVE }, ctx), (e: unknown) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /UNAVAILABLE/);
+    assert.match(e.message, /70%/);
+    return true;
+  });
+  assert.equal(calls.length, 0);
+});
+
+test('get_token live fallback without a client reports UNAVAILABLE', async () => {
+  const fx = fixture();
+  await assert.rejects(callRadarTool('get_token', { query: MINT_LIVE }, fx.ctx), (e: unknown) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /UNAVAILABLE/);
+    return true;
+  });
+});
+
+// --- get_trending ---
+
+test('get_trending returns the ranked list with Safety + Opportunity joined from the snapshot', async () => {
+  const fx = fixture();
+  const out = (await callRadarTool('get_trending', { n: 2 }, fx.ctx)) as Record<string, unknown>;
+  const tokens = out.tokens as Record<string, unknown>[];
+  assert.equal(tokens.length, 2);
+  assert.equal(tokens[0].symbol, 'BB84');
+  assert.equal(tokens[0].trendingRank, 1);
+  assert.equal(tokens[0].safety, 80);
+  assert.equal(tokens[0].opportunity, 70.8);
+  assert.equal(tokens[1].symbol, 'QI');
+  assert.equal(tokens[1].trendingRank, 2);
+});
+
+test('get_trending with no universe log reports UNAVAILABLE', async () => {
+  const fx = fixture();
+  fs.rmSync(path.join(fx.stateDir, 'universe'), { recursive: true, force: true });
+  await assert.rejects(callRadarTool('get_trending', {}, fx.ctx), (e: unknown) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /UNAVAILABLE/);
+    return true;
+  });
+});
+
+// --- get_radar ---
+
+test('get_radar balanced reads thresholds from the locked config and splits passing vs blocked', async () => {
+  const fx = fixture();
+  const out = (await callRadarTool('get_radar', { preset: 'balanced' }, fx.ctx)) as Record<string, unknown>;
+  const thresholds = out.thresholds as Record<string, unknown>;
+  assert.equal(thresholds.opportunityMin, 60);
+  assert.equal(thresholds.safetyMin, 70);
+  assert.equal(out.configVersion, 'p2-v2');
+  const passing = (out.passing as Record<string, unknown>[]).map((t) => t.symbol);
+  assert.ok(passing.includes('BB84'));
+  assert.ok(passing.includes('QI'));
+  assert.ok(!passing.includes('BLOCKED'));
+  assert.ok(!passing.includes('DANGER'));
+  const blocked = out.blocked as Record<string, unknown>[];
+  const blockedBySymbol = new Map(blocked.map((t) => [t.symbol, t]));
+  assert.ok(blockedBySymbol.has('BLOCKED'));
+  assert.match((blockedBySymbol.get('BLOCKED')?.reason as string) ?? '', /safety 40 < 70/);
+  assert.ok(blockedBySymbol.has('DANGER'));
+  assert.match((blockedBySymbol.get('DANGER')?.reason as string) ?? '', /danger: mintAuthorityActive/);
+});
+
+test('get_radar rejects an unknown preset', async () => {
+  const fx = fixture();
+  await assert.rejects(callRadarTool('get_radar', { preset: 'yolo' }, fx.ctx), (e: unknown) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /INVALID_INPUT/);
+    return true;
+  });
+});
+
+test('the real locked config carries the p2-v2 presets (drift guard)', () => {
+  const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
+  assert.equal(cfg.version, 'p2-v2');
+  assert.deepEqual(
+    { opportunityMin: cfg.presets.safe.opportunityMin, safetyMin: cfg.presets.safe.safetyMin },
+    { opportunityMin: 70, safetyMin: 85 },
+  );
+  assert.deepEqual(
+    { opportunityMin: cfg.presets.balanced.opportunityMin, safetyMin: cfg.presets.balanced.safetyMin },
+    { opportunityMin: 60, safetyMin: 70 },
+  );
+  assert.deepEqual(
+    { opportunityMin: cfg.presets.degen.opportunityMin, safetyMin: cfg.presets.degen.safetyMin },
+    { opportunityMin: 50, safetyMin: 50 },
+  );
+});
+
+// --- get_flag_history ---
+
+test('get_flag_history joins flags with their outcomes (RUG for Jesus, PENDING for BB84)', async () => {
+  const fx = fixture();
+  const jesus = (await callRadarTool('get_flag_history', { query: 'Jesus' }, fx.ctx)) as Record<string, unknown>;
+  const jesusFlags = jesus.flags as Record<string, unknown>[];
+  assert.equal(jesusFlags.length, 1);
+  assert.equal(jesusFlags[0].kind, 'flag');
+  assert.equal(jesusFlags[0].preset, 'degen');
+  const jesusOutcome = jesusFlags[0].outcome as Record<string, unknown>;
+  assert.equal(jesusOutcome.status, 'RUG');
+  assert.equal(jesusOutcome.peakMultiple, 0);
+  assert.equal(jesusOutcome.checkpoint, '1h');
+
+  const bb84 = (await callRadarTool('get_flag_history', { query: 'BB84' }, fx.ctx)) as Record<string, unknown>;
+  const bb84Flags = bb84.flags as Record<string, unknown>[];
+  assert.equal(bb84Flags.length, 2);
+  const kinds = new Set(bb84Flags.map((f) => f.kind));
+  assert.ok(kinds.has('flag'));
+  assert.ok(kinds.has('block'));
+  const flagged = bb84Flags.find((f) => f.kind === 'flag') as Record<string, unknown>;
+  assert.equal((flagged.outcome as Record<string, unknown>).status, 'PENDING');
+});
+
+test('get_flag_history for a token with no flags returns an empty list, not an error', async () => {
+  const fx = fixture();
+  const out = (await callRadarTool('get_flag_history', { query: 'QI' }, fx.ctx)) as Record<string, unknown>;
+  assert.deepEqual(out.flags, []);
+  assert.match((out.note as string) ?? '', /no flags or blocks/);
+});
+
+test('get_flag_history for an unknown token reports NOT_FOUND', async () => {
+  const fx = fixture();
+  await assert.rejects(callRadarTool('get_flag_history', { query: 'NOPE' }, fx.ctx), (e: unknown) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /NOT_FOUND/);
+    return true;
+  });
+});
+
+test('readOutcomesForFlagIds returns only the rows for the given flags', () => {
+  const fx = fixture();
+  const rows = readOutcomesForFlagIds(fx.stateDir, new Set([fx.flagIds.jesusDegen]));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, 'RUG');
+  assert.equal(readOutcomesForFlagIds(fx.stateDir, new Set(['flag-nonexistent'])).length, 0);
+});
+
+test('unknown radar tool names are rejected', async () => {
+  const fx = fixture();
+  await assert.rejects(callRadarTool('get_price', {}, fx.ctx), (e: unknown) => {
+    assert.ok(e instanceof Error);
+    assert.match(e.message, /UNKNOWN_TOOL/);
+    return true;
+  });
+  assert.equal(radarToolDefinitions().length, 4);
+});
+
+// --- Engine rules ---
+
+test('findTokenInQuestion matches a symbol case-insensitively, a mint address, or nothing', () => {
+  const fx = fixture();
+  const bySymbol = findTokenInQuestion(fx.stateDir, 'Is bb84 safe?');
+  assert.ok(bySymbol !== null);
+  assert.equal(bySymbol.mint, MINT_BB84);
+  assert.equal(bySymbol.symbol, 'BB84');
+  const byMint = findTokenInQuestion(fx.stateDir, `What about ${MINT_JESUS}?`);
+  assert.ok(byMint !== null);
+  assert.equal(byMint.mint, MINT_JESUS);
+  assert.equal(findTokenInQuestion(fx.stateDir, 'What is trending right now?'), null);
+  assert.equal(findTokenInQuestion(fx.stateDir, 'Hello?'), null);
+});
+
+test('engine: grounding pre-fetch hands the token data to the provider even when the model calls no tool', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  // The model answers in text immediately, without any tool call.
+  const provider = scriptedProvider([{ text: 'BB84 has Safety 80 with confidence 50. Top 10 holders 61.5%.' }], seen);
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.engine, 'llm');
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  assert.match(userMessage.content, /Grounded token data for BB84/);
+  assert.match(userMessage.content, /get_token result:/);
+  assert.match(userMessage.content, /"score":80/);
+  assert.match(userMessage.content, /get_flag_history result:/);
+  assert.match(userMessage.content, /safety 80 < 85/);
+});
+
+test('engine: no pre-fetch for a question that names no token', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'Here is the trending list.' }], seen);
+  await answerQuestion('What is trending right now?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  assert.doesNotMatch(userMessage.content, /Grounded token data/);
+});
+
+test('engine: pre-fetch is skipped when the injected tools have no radar tools', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'An answer.' }], seen);
+  // Only the 10 registry tools (no get_token): the pre-fetch finds nothing to call.
+  const { callTool, toolDefinitions } = await import('../src/server/tools');
+  const registryTools: ChatTools = {
+    call: (name, input) => callTool(name, input, { analysisConfigPath: 'config/analysis.json', analysisDir: fx.stateDir, policyPath: 'config/policy.json', stateDir: fx.stateDir }),
+    definitions: toolDefinitions(),
+  };
+  await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, tools: registryTools, demoMode: true });
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  assert.doesNotMatch(userMessage.content, /Grounded token data/);
+});
+
+test('system prompt carries the P3 answer rules (English, Safety + confidence, Low-confidence label, footer)', () => {
+  assert.match(SYSTEM_PROMPT, /Answer in English/);
+  assert.match(SYSTEM_PROMPT, /Safety score TOGETHER with its Safety confidence/);
+  assert.match(SYSTEM_PROMPT, /Low confidence · not enough data/);
+  assert.match(SYSTEM_PROMPT, /never invent a price/);
+  assert.match(SYSTEM_PROMPT, /Never recommend buying or selling/);
+  assert.match(SYSTEM_PROMPT, /Simulation only · not financial advice · Data by CoinGecko API/);
+  assert.match(SYSTEM_PROMPT, /call the radar tools FIRST/);
+  assert.match(SYSTEM_PROMPT, /v0 composite score is NOT the Safety score/);
+});
+
+test('engine: tool loop answers a token question from get_token and ends with the footer', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider(
+    [
+      { toolCalls: [toolCall('c1', 'get_token', JSON.stringify({ query: 'BB84' }))] },
+      { text: 'BB84 has Safety 80 with confidence 50 and Opportunity 70.8. The biggest reason is the top-10 holders at 61.5%.' },
+    ],
+    seen,
+  );
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.engine, 'llm');
+  assert.deepEqual(result.toolsUsed, ['get_token']);
+  assert.match(result.answer, /61\.5%/);
+  assert.ok(result.answer.endsWith(CHAT_FOOTER));
+  assert.deepEqual(result.decisionCard, { verdict: 'pending', devnetHash: null, note: 'Decision card arrives in P4 — allow/block + devnet memo hash.' });
+  // The model was offered exactly the 4 radar tools.
+  assert.equal(seen.tools?.length, 4);
+  assert.deepEqual(
+    (seen.tools ?? []).map((t) => t.name).sort(),
+    ['get_flag_history', 'get_radar', 'get_token', 'get_trending'],
+  );
+});
+
+test('engine: a low-confidence token answer carries the Low-confidence label', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider(
+    [
+      { toolCalls: [toolCall('c1', 'get_token', JSON.stringify({ query: 'Jesus' }))] },
+      { text: 'Jesus has Safety 100 with confidence 28.6. Low confidence · not enough data — do not call it safe.' },
+    ],
+    seen,
+  );
+  const result = await answerQuestion('Is Jesus safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.engine, 'llm');
+  assert.match(result.answer, /Low confidence · not enough data/);
+  assert.ok(result.answer.endsWith(CHAT_FOOTER));
+});
+
+test('engine: no invented numbers — a NOT_FOUND tool result becomes "not available", not a price', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider(
+    [
+      { toolCalls: [toolCall('c1', 'get_token', JSON.stringify({ query: 'NOPE' }))] },
+      { text: "I don't have data for that token — it is not in the radar snapshot, so I cannot give a price or a score." },
+    ],
+    seen,
+  );
+  const result = await answerQuestion('What is the price of NOPE?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.engine, 'llm');
+  assert.match(result.answer, /not in the radar snapshot/);
+  assert.doesNotMatch(result.answer, /\$\d/);
+  assert.ok(result.answer.endsWith(CHAT_FOOTER));
+  // The tool result fed back to the model was the NOT_FOUND error, not invented data.
+  const toolMessage = (seen.messages ?? []).find((m) => m.role === 'tool');
+  assert.match(toolMessage?.content ?? '', /NOT_FOUND/);
+});
+
+test('engine: the footer is appended once, never duplicated', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: `Short answer.\n\n${CHAT_FOOTER}` }], seen);
+  const result = await answerQuestion('Hello?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.answer, `Short answer.\n\n${CHAT_FOOTER}`);
+});
+
+test('engine: a rate-limited provider answers "Chat is busy, try again in a minute" (tool loop)', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider(
+    [{ error: new ChatProviderError('rate_limited', 'chat provider quota exhausted (HTTP 429)', 429) }],
+    seen,
+  );
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.equal(result.answer, CHAT_BUSY_MESSAGE);
+  assert.match(result.note ?? '', /AI provider quota exhausted \(rate_limited\)/);
+  assert.deepEqual(result.decisionCard?.verdict, 'pending');
+});
+
+test('engine: a rate-limited provider answers "Chat is busy, try again in a minute" (text path)', async () => {
+  const fx = fixture();
+  const provider: ChatProvider = {
+    model: 'fake-model',
+    complete: async () => {
+      throw new ChatProviderError('rate_limited', 'chat provider quota exhausted (HTTP 429)', 429);
+    },
+    completeDetailed: async () => {
+      throw new ChatProviderError('rate_limited', 'chat provider quota exhausted (HTTP 429)', 429);
+    },
+  };
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, demoMode: true });
+  assert.equal(result.answer, CHAT_BUSY_MESSAGE);
+});
+
+test('engine: even the rules fallback carries the pending decision card', async () => {
+  const fx = fixture();
+  const result = await answerQuestion('What is my portfolio balance?', fx.stateDir, { provider: null });
+  assert.equal(result.engine, 'rules');
+  assert.deepEqual(result.decisionCard, { verdict: 'pending', devnetHash: null, note: 'Decision card arrives in P4 — allow/block + devnet memo hash.' });
+});

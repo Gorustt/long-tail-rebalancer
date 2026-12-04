@@ -13,9 +13,10 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import bs58 from 'bs58';
-import { answerQuestion } from '../chat/engine';
+import { answerQuestion, type ChatTools } from '../chat/engine';
 import type { ChatProvider } from '../chat/provider';
-import { callTool, toolDefinitions, type ToolContext } from './tools';
+import { callTool, toolDefinitions, TOOL_REGISTRY, type ToolContext } from './tools';
+import { callRadarTool, radarToolDefinitions, type RadarToolContext } from '../chat/radar-tools';
 import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
 import { buildClient } from '../intelligence/cli';
@@ -205,12 +206,34 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
     policyPath: deps.policyPath,
     stateDir: deps.stateDir,
   };
+  // P3: the 4 radar tools join the registry tools, so the model
+  // can explain a token from the radar's own data. The live
+  // CoinGecko fallback inside get_token is best-effort: without
+  // credentials it is null and the tool reports UNAVAILABLE.
+  let liveClient: CoinGeckoClient | null = null;
+  try {
+    liveClient = buildClient();
+  } catch {
+    liveClient = null;
+  }
+  const radarCtx: RadarToolContext = {
+    liveClient,
+    radarConfigPath: path.join(process.cwd(), 'config', 'radar.json'),
+    stateDir: deps.stateDir,
+  };
+  const tools: ChatTools = {
+    definitions: [...toolDefinitions(), ...radarToolDefinitions()],
+    call: async (name, input) => {
+      if ((TOOL_REGISTRY as Record<string, unknown>)[name] !== undefined) return callTool(name, input, toolCtx);
+      return callRadarTool(name, input, radarCtx);
+    },
+  };
   const answer = await answerQuestion(question, deps.stateDir, {
     provider: deps.provider,
     chatLimits: deps.chatLimits,
     analysisRecord: record,
     demoMode: deps.demoMode,
-    tools: { call: (name, input) => callTool(name, input, toolCtx), definitions: toolDefinitions() },
+    tools,
   });
   const limitReached = answer.limitReached === true;
   // P0-3: explicit "not yet analyzed" marker. A mint was requested
@@ -233,6 +256,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
     engine: answer.engine,
     ...(answer.model !== undefined ? { model: answer.model } : {}),
     ...(answer.toolsUsed !== undefined && answer.toolsUsed.length > 0 ? { toolsUsed: answer.toolsUsed } : {}),
+    ...(answer.decisionCard !== undefined ? { decisionCard: answer.decisionCard } : {}),
     ...(note.length > 0 ? { note } : {}),
     status: record?.status ?? null,
     runId: record?.runId ?? null,
@@ -403,6 +427,10 @@ export async function handleRequest(
         return;
       }
       handleAnalysisByRunId(res, deps, runId);
+      return;
+    }
+    if (method === 'GET' && pathname === '/chat') {
+      handleStatic(res, deps, 'chat.html', 'text/html; charset=utf-8');
       return;
     }
     if (method === 'GET' && pathname === '/') {

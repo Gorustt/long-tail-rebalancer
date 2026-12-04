@@ -15,12 +15,12 @@
  *   CHAT_API_BASE_URL  — default https://api.openai.com/v1
  *                        (Groq: https://api.groq.com/openai/v1,
  *                        OpenRouter: https://openrouter.ai/api/v1)
- *   CHAT_MODEL         — default gemini-3.5-flash-lite (the
+ *   CHAT_MODEL         — default gemini-3.1-flash-lite (the
  *                        configured deployment is Gemini's
  *                        OpenAI-compatible endpoint:
  *                        CHAT_API_BASE_URL=
  *                        https://generativelanguage.googleapis.com/v1beta/openai/
- *                        with CHAT_MODEL=gemini-3.5-flash-lite; the
+ *                        with CHAT_MODEL=gemini-3.1-flash-lite; the
  *                        provider stays generic — the base URL and
  *                        model come from env, never hardcoded here)
  *   CHAT_TIMEOUT_MS    — default 30000
@@ -107,7 +107,7 @@ export interface ChatProviderConfig {
 }
 
 export const DEFAULT_CHAT_BASE_URL = 'https://api.openai.com/v1';
-export const DEFAULT_CHAT_MODEL = 'gemini-3.5-flash-lite';
+export const DEFAULT_CHAT_MODEL = 'gemini-3.1-flash-lite';
 export const DEFAULT_CHAT_TIMEOUT_MS = 30_000;
 
 /** Null when no key is configured — the engine then uses the rule-based responder. */

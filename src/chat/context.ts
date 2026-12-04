@@ -65,6 +65,12 @@ function fmtNum(v: number | null | undefined, digits = 1): string {
   return typeof v === 'number' ? v.toFixed(digits) : '—';
 }
 
+/** A score at 1 decimal, without a trailing ".0" (80, 70.8, 66.7 — the radar's own display style). */
+function fmtScore(v: number | null | undefined): string {
+  if (typeof v !== 'number') return '—';
+  return String(Math.round(v * 10) / 10);
+}
+
 function portfolioSection(stateDir: string): string {
   const { state, stateKnown } = loadAgentState(stateDir);
   if (!stateKnown) return 'Portfolio: not available yet — no state file has been written.';
@@ -197,11 +203,25 @@ function radarSection(stateDir: string): string {
   const lines = top.map((t) => {
     const comps = t.components.map(componentLine).join(' ');
     const f = t.facts;
+    // P3: the P2 two-score layer is the one the chat explains — the
+    // v0 composite is NOT the Safety score, and the model must never
+    // present it as one. Show both, labelled, so a no-tool answer
+    // still uses the right numbers.
+    const safety =
+      t.safety !== undefined
+        ? `Safety ${fmtScore(t.safety.score)} (confidence ${fmtScore(t.safety.confidence)})`
+        : 'Safety not computed';
+    const opportunity =
+      t.opportunity !== undefined
+        ? `Opportunity ${fmtScore(t.opportunity.score)} (confidence ${fmtScore(t.opportunity.confidence)})`
+        : 'Opportunity not computed';
     return (
-      `  - ${t.symbol ?? '—'} (${t.name ?? '—'}): composite ${fmtNum(t.composite)} (${t.scoreStatus}), ${t.advice}, ${t.lifecycle}, ` +
-      `confidence ${fmtNum(t.confidencePct, 0)}, coverage ${fmtNum(t.coveragePct)} — components ${comps} — ` +
+      `  - ${t.symbol ?? '—'} (${t.name ?? '—'}): ${safety}, ${opportunity}, ` +
+      `v0 composite ${fmtNum(t.composite)} (${t.scoreStatus}, NOT the Safety score), ${t.advice}, ${t.lifecycle}, ` +
+      `confidence ${fmtNum(t.confidencePct, 0)}, coverage ${fmtNum(t.coveragePct)} — v0 components (NOT Safety reasons) ${comps} — ` +
       `vol24h ${fmtUsd(f.volumeH24Usd)}, reserve ${fmtUsd(f.totalReserveUsd)}, mcap ${fmtUsd(f.marketCapUsd)}, ` +
-      `holder trend 7d ${typeof f.holderTrend7dPct === 'number' ? `${f.holderTrend7dPct >= 0 ? '+' : ''}${f.holderTrend7dPct}%` : '—'}`
+      `holder trend 7d ${typeof f.holderTrend7dPct === 'number' ? `${f.holderTrend7dPct >= 0 ? '+' : ''}${f.holderTrend7dPct}%` : '—'}` +
+      (t.trendingRank !== undefined && t.trendingRank !== null ? `, trending rank ${t.trendingRank}` : '')
     );
   });
   return (

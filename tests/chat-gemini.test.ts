@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { answerQuestion } from '../src/chat/engine';
+import { answerQuestion, CHAT_BUSY_MESSAGE, CHAT_FOOTER } from '../src/chat/engine';
 import {
   ChatProviderError,
   DEFAULT_CHAT_MODEL,
@@ -94,8 +94,8 @@ function fakeProvider(behaviour: FakeBehaviour, counter: { calls: number }): Cha
 
 const QUESTION = 'What is my portfolio balance?';
 
-test('DEFAULT_CHAT_MODEL is gemini-3.5-flash-lite', () => {
-  assert.equal(DEFAULT_CHAT_MODEL, 'gemini-3.5-flash-lite');
+test('DEFAULT_CHAT_MODEL is gemini-3.1-flash-lite', () => {
+  assert.equal(DEFAULT_CHAT_MODEL, 'gemini-3.1-flash-lite');
 });
 
 test('completeDetailed returns text + usage.completion_tokens; complete() delegates to it', async () => {
@@ -169,11 +169,13 @@ test('(a) model text never changes the stored status/runId', async () => {
 });
 
 test('(b) provider failure kinds fall back to rules; 429 is not retried, 5xx/timeout retried once', async () => {
-  const cases: { error: ChatProviderError; expectedCalls: number; note: RegExp; kind: string }[] = [
+  // P3: a rate-limited provider answers with the polite busy message
+  // instead of the rules fallback — the other kinds still fall back.
+  const cases: { error: ChatProviderError; expectedCalls: number; note: RegExp; kind: string; busy?: boolean }[] = [
     { error: new ChatProviderError('timeout', 'timed out'), expectedCalls: 2, kind: 'timeout', note: /AI provider unavailable \(timeout\)/ },
     { error: new ChatProviderError('network', 'ECONNREFUSED'), expectedCalls: 1, kind: 'network', note: /AI provider unavailable \(network\)/ },
     { error: new ChatProviderError('http', 'chat provider returned HTTP 500', 500), expectedCalls: 2, kind: 'http', note: /AI provider unavailable \(http\)/ },
-    { error: new ChatProviderError('rate_limited', 'chat provider quota exhausted (HTTP 429)', 429), expectedCalls: 1, kind: 'rate_limited', note: /AI provider quota exhausted \(rate_limited\)/ },
+    { error: new ChatProviderError('rate_limited', 'chat provider quota exhausted (HTTP 429)', 429), expectedCalls: 1, kind: 'rate_limited', note: /AI provider quota exhausted \(rate_limited\)/, busy: true },
     { error: new ChatProviderError('response', 'empty answer'), expectedCalls: 1, kind: 'response', note: /AI provider unavailable \(response\)/ },
   ];
   for (const c of cases) {
@@ -183,7 +185,11 @@ test('(b) provider failure kinds fall back to rules; 429 is not retried, 5xx/tim
     const result = await answerQuestion(QUESTION, dir, { provider, demoMode: true });
     assert.equal(result.engine, 'rules', `kind ${c.kind} should fall back to rules`);
     assert.match(result.note ?? '', c.note, `kind ${c.kind} note`);
-    assert.match(result.answer, /1039\.5/, `kind ${c.kind} falls back to the grounded rules answer`);
+    if (c.busy === true) {
+      assert.equal(result.answer, CHAT_BUSY_MESSAGE, `kind ${c.kind} answers with the busy message`);
+    } else {
+      assert.match(result.answer, /1039\.5/, `kind ${c.kind} falls back to the grounded rules answer`);
+    }
     assert.equal(counter.calls, c.expectedCalls, `kind ${c.kind} call count`);
   }
 });
@@ -236,7 +242,7 @@ test('(d) over-cap via usage falls back (provider called once); over-cap via lon
     const provider = fakeProvider({ completionTokens: 100, text: 'The portfolio totals $1039.5.' }, counter);
     const result = await answerQuestion(QUESTION, dir, { provider, demoMode: true });
     assert.equal(result.engine, 'llm');
-    assert.equal(result.answer, 'The portfolio totals $1039.5.');
+    assert.equal(result.answer, `The portfolio totals $1039.5.\n\n${CHAT_FOOTER}`);
     assert.deepEqual(result.usage, { completionTokens: 100 });
     assert.equal(counter.calls, 1);
   }
@@ -247,7 +253,7 @@ test('(d) over-cap via usage falls back (provider called once); over-cap via lon
     const provider = fakeProvider({ completionTokens: 4000, text: 'exactly at cap' }, counter);
     const result = await answerQuestion(QUESTION, dir, { provider, demoMode: true });
     assert.equal(result.engine, 'llm');
-    assert.equal(result.answer, 'exactly at cap');
+    assert.equal(result.answer, `exactly at cap\n\n${CHAT_FOOTER}`);
   }
 });
 
@@ -297,7 +303,7 @@ test('(f) legacy provider with only complete() still works', async () => {
   const result = await answerQuestion(QUESTION, dir, { provider, demoMode: true });
   assert.equal(result.engine, 'llm');
   assert.equal(result.model, 'legacy-stub');
-  assert.equal(result.answer, 'Legacy provider answer: $1039.5 total.');
+  assert.equal(result.answer, `Legacy provider answer: $1039.5 total.\n\n${CHAT_FOOTER}`);
   // No usage reported -> completionTokens null (short text stays under the cap).
   assert.deepEqual(result.usage, { completionTokens: null });
   assert.equal(calls, 1);

@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import bs58 from 'bs58';
-import { answerQuestion, MAX_TOOL_CALLS, MAX_TOOL_ROUNDS, type ChatTools } from '../src/chat/engine';
+import { answerQuestion, CHAT_FOOTER, MAX_TOOL_CALLS, MAX_TOOL_ROUNDS, type ChatTools } from '../src/chat/engine';
 import {
   ChatProviderError,
   OpenAICompatibleProvider,
@@ -285,7 +285,7 @@ test('T1: loop calls list_radar_top and the final answer uses the result', async
     tools: toolsFor(fx),
   });
   assert.equal(answer.engine, 'llm');
-  assert.equal(answer.answer, 'Top token is ALPHA at 89.1.');
+  assert.equal(answer.answer, `Top token is ALPHA at 89.1.\n\n${CHAT_FOOTER}`);
   assert.deepEqual(answer.toolsUsed, ['list_radar_top']);
   // Round 2 saw the tool result: it names the fixture token.
   const round2 = seen.messages ?? [];

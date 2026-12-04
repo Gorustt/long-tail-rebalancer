@@ -16,9 +16,12 @@
  * anything.
  */
 import * as path from 'path';
-import { answerQuestion } from './engine';
+import { answerQuestion, type ChatTools } from './engine';
 import { ChatLimits } from './limits';
-import { callTool, toolDefinitions, type ToolContext } from '../server/tools';
+import { callTool, toolDefinitions, TOOL_REGISTRY, type ToolContext } from '../server/tools';
+import { callRadarTool, radarToolDefinitions, type RadarToolContext } from './radar-tools';
+import { buildClient } from '../intelligence/cli';
+import type { CoinGeckoClient } from '../intelligence/coingecko';
 
 function usage(): void {
   console.error('Usage: node dist/src/chat/cli.js [--stateDir <dir>] [--policy <path>] <question...>');
@@ -55,20 +58,42 @@ async function main(): Promise<void> {
   // P2A: the LLM may call the 10 read-only registry tools through
   // the engine's tool loop (local files only — no network, no
   // wallet). The analysis dir mirrors the server layout.
+  // P3: the 4 radar tools join them, so the model can explain a
+  // token from the radar's own data. The live CoinGecko fallback
+  // is best-effort: without credentials it is null and the tool
+  // reports UNAVAILABLE.
   const toolCtx: ToolContext = {
     analysisConfigPath: 'config/analysis.json',
     analysisDir: path.join(stateDir, 'analysis'),
     policyPath: policyPath ?? process.env.POLICY_PATH ?? 'config/policy.json',
     stateDir,
   };
+  let liveClient: CoinGeckoClient | null = null;
+  try {
+    liveClient = buildClient();
+  } catch {
+    liveClient = null;
+  }
+  const radarCtx: RadarToolContext = {
+    liveClient,
+    radarConfigPath: 'config/radar.json',
+    stateDir,
+  };
+  const tools: ChatTools = {
+    definitions: [...toolDefinitions(), ...radarToolDefinitions()],
+    call: async (name, input) => {
+      if ((TOOL_REGISTRY as Record<string, unknown>)[name] !== undefined) return callTool(name, input, toolCtx);
+      return callRadarTool(name, input, radarCtx);
+    },
+  };
   const result = await answerQuestion(question, stateDir, {
     chatLimits: new ChatLimits(),
     policyPath,
-    tools: { call: (name, input) => callTool(name, input, toolCtx), definitions: toolDefinitions() },
+    tools,
   });
   console.log(result.answer);
   console.log(
-    `\n[engine: ${result.engine}${result.model ? ` (${result.model})` : ''}${result.toolsUsed !== undefined && result.toolsUsed.length > 0 ? ` — tools: ${result.toolsUsed.join(', ')}` : ''}${result.note ? ` — ${result.note}` : ''}]`,
+    `\n[engine: ${result.engine}${result.model ? ` (${result.model})` : ''}${result.toolsUsed !== undefined && result.toolsUsed.length > 0 ? ` — tools: ${result.toolsUsed.join(', ')}` : ''}${result.decisionCard !== undefined ? ` — decision: ${result.decisionCard.verdict}${result.decisionCard.devnetHash ? ` (${result.decisionCard.devnetHash})` : ' (P4)'}` : ''}${result.note ? ` — ${result.note}` : ''}]`,
   );
 }
 

@@ -206,6 +206,33 @@ function readOutcomeRows(stateDir: string, fromMs: number, toMs: number): Outcom
 }
 
 /**
+ * Read-only lookup for the chat tools (P3): the outcome rows for a
+ * set of flagIds, from today's and yesterday's day files (a flag
+ * lives 24h, so its checks never span more than two day files).
+ * Malformed lines are skipped, like readOutcomeRows above.
+ */
+export function readOutcomesForFlagIds(stateDir: string, flagIds: Set<string>): OutcomeRow[] {
+  const rows: OutcomeRow[] = [];
+  const today = new Date().toISOString().slice(0, 10);
+  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  for (const day of [yesterday, today]) {
+    const filePath = path.join(stateDir, 'outcomes', `${day}.jsonl`);
+    if (!fs.existsSync(filePath)) continue;
+    for (const line of fs.readFileSync(filePath, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line) as OutcomeRow;
+        if (flagIds.has(row.flagId)) rows.push(row);
+      } catch {
+        // Skip a malformed line.
+      }
+    }
+  }
+  rows.sort((a, b) => a.ts.localeCompare(b.ts));
+  return rows;
+}
+
+/**
  * Check the flags due at a checkpoint and append one outcome row per
  * checked flag. Returns what was checked. Never throws for a single
  * flag's fetch failure (that flag is skipped and retried at its next
