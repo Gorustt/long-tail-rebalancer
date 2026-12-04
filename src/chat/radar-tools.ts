@@ -76,6 +76,61 @@ export interface RadarTool {
 /** Confidence below this is "Low confidence · not enough data" (owner 2026-12-05). */
 export const LOW_CONFIDENCE_MAX = 50;
 
+/** The Low-confidence label — empty when confidence is 50 or above. */
+export const LOW_CONFIDENCE_LABEL = 'Low confidence · not enough data';
+
+export function confidenceLabelFor(lowConfidence: boolean): string {
+  return lowConfidence ? LOW_CONFIDENCE_LABEL : '';
+}
+
+export type PresetVerdictValue = 'pass' | 'fail' | 'unknown';
+export interface PresetVerdict {
+  verdict: PresetVerdictValue;
+  reason: string;
+}
+export type PresetVerdicts = Record<FlagPreset, PresetVerdict>;
+
+/**
+ * The engine-computed preset verdicts for one token (P3 cleanup
+ * 2026-12-05): the model states these lines and must NOT compare
+ * numbers itself. Same pass rule as get_radar (opportunity >=
+ * oppMin AND safety >= safetyMin AND no danger signal); a token
+ * below the Opportunity minimum is a fail here — get_radar omits
+ * it from both lists, but the verdict for the token in question
+ * must still say why. Confidence never gates a preset; it is
+ * shown separately as the confidence label.
+ */
+export function presetVerdicts(
+  safety: { score: number | null; dangers: string[] } | null,
+  opportunity: { score: number | null } | null,
+  cfg: RadarConfig,
+): PresetVerdicts {
+  const out = {} as PresetVerdicts;
+  for (const preset of FLAG_PRESETS) {
+    const p = cfg.presets[preset];
+    const saf = safety?.score ?? null;
+    const opp = opportunity?.score ?? null;
+    const dangers = safety?.dangers ?? [];
+    if (saf === null) {
+      out[preset] = { verdict: 'unknown', reason: 'Safety unavailable' };
+    } else if (opp === null) {
+      out[preset] = { verdict: 'unknown', reason: 'Opportunity unavailable' };
+    } else if (dangers.length > 0) {
+      out[preset] = { verdict: 'fail', reason: `Danger: ${dangers.join(', ')}` };
+    } else if (saf < p.safetyMin) {
+      out[preset] = { verdict: 'fail', reason: `Safety ${saf} < ${p.safetyMin}` };
+    } else if (opp < p.opportunityMin) {
+      out[preset] = { verdict: 'fail', reason: `Opportunity ${opp} < ${p.opportunityMin}` };
+    } else {
+      out[preset] = {
+        verdict: 'pass',
+        reason: `Safety ${saf} >= ${p.safetyMin}, Opportunity ${opp} >= ${p.opportunityMin}`,
+      };
+    }
+  }
+  return out;
+}
+
 function notFound(what: string): Error {
   return new Error(`NOT_FOUND: ${what}`);
 }
@@ -324,12 +379,19 @@ export interface GetTokenOutput {
   trendingRank: number | null;
   /** True when Safety is missing or its confidence is below 50 — the token must never be called safe. */
   lowConfidence: boolean;
+  /** Engine-computed Low-confidence label ('' when confidence is 50 or above). */
+  confidenceLabel: string;
+  /** Engine-computed preset verdicts (thresholds from the locked p2-v2 config). The model states these, never compares numbers itself. */
+  presets: PresetVerdicts;
   fetchedAt: string;
   source: 'snapshot' | 'flag-log' | 'live';
   note?: string;
 }
 
-function tokenOutputFromScored(token: ScoredToken): GetTokenOutput {
+/** A get_token result before the engine verdict is attached (the three builders below). */
+type TokenOutputBase = Omit<GetTokenOutput, 'confidenceLabel' | 'presets'>;
+
+function tokenOutputFromScored(token: ScoredToken): TokenOutputBase {
   const safety = token.safety ?? null;
   return {
     mint: token.mint,
@@ -381,7 +443,7 @@ function latestFlagForMint(stateDir: string, mint: string): FlagRow | null {
 }
 
 /** get_token output from a flag row: the last computed scores, with an honest provenance note. */
-function tokenOutputFromFlag(flag: FlagRow): GetTokenOutput {
+function tokenOutputFromFlag(flag: FlagRow): TokenOutputBase {
   const dangers = flag.reason.startsWith('danger: ') ? flag.reason.slice('danger: '.length).split(', ') : [];
   return {
     mint: flag.mint,
@@ -424,7 +486,7 @@ function tokenOutputFromFlag(flag: FlagRow): GetTokenOutput {
   };
 }
 
-async function getTokenCall(input: Record<string, unknown>, ctx: RadarToolContext): Promise<GetTokenOutput> {
+async function getTokenCallInner(input: Record<string, unknown>, ctx: RadarToolContext): Promise<TokenOutputBase> {
   const query = input.query as string;
   const mint = resolveMint(ctx.stateDir, query);
   if (mint !== null) {
@@ -479,6 +541,22 @@ async function getTokenCall(input: Record<string, unknown>, ctx: RadarToolContex
     fetchedAt: fetched.fetchedAt,
     source: 'live',
     note: 'Live market facts only — Safety and Opportunity are not computed for this token yet (it is not in the radar snapshot). Do not call it safe.',
+  };
+}
+
+/**
+ * get_token entry point: the inner call plus the engine-computed
+ * verdict (confidence label + preset pass/fail). The verdict is
+ * attached here so every path — snapshot, flag log, live fallback
+ * — carries it, and the model never has to compare numbers itself.
+ */
+async function getTokenCall(input: Record<string, unknown>, ctx: RadarToolContext): Promise<GetTokenOutput> {
+  const out = await getTokenCallInner(input, ctx);
+  const { cfg } = readRadarConfig(ctx.radarConfigPath);
+  return {
+    ...out,
+    confidenceLabel: confidenceLabelFor(out.lowConfidence),
+    presets: presetVerdicts(out.safety, out.opportunity, cfg),
   };
 }
 
@@ -685,7 +763,7 @@ export const RADAR_TOOL_REGISTRY: Record<RadarToolName, RadarTool> = {
   get_token: {
     name: 'get_token',
     description:
-      'Read one token by symbol (e.g. BB84) or mint address: latest Safety + safetyConfidence + Opportunity + per-signal reasons from the radar snapshot. When the token is not in the snapshot, the latest flag/block row (last 24h) is used; only when there is no flag row either, one live CoinGecko call is made (subject to the 70% quota guard) and returns market facts only — Safety and Opportunity stay null.',
+      'Read one token by symbol (e.g. BB84) or mint address: latest Safety + safetyConfidence + Opportunity + per-signal reasons from the radar snapshot. When the token is not in the snapshot, the latest flag/block row (last 24h) is used; only when there is no flag row either, one live CoinGecko call is made (subject to the 70% quota guard) and returns market facts only — Safety and Opportunity stay null. The result also carries the engine-computed confidence label and the preset verdicts (Safe/Balanced/Degen pass/fail with the numeric reason) — state those lines, never compare numbers yourself.',
     parameters: {
       additionalProperties: false,
       properties: { query: { description: 'Token symbol or base58 mint address', type: 'string' } },

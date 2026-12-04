@@ -36,8 +36,11 @@ export const SYSTEM_PROMPT =
   'needs the owner\'s explicit approval through the Trade Engine\'s approval gates.\n' +
   'Answer in English.\n' +
   'When you explain a token, always write its Safety score TOGETHER with its Safety confidence. ' +
-  'When the confidence is below 50, write "Low confidence · not enough data" and never call the token safe — ' +
-  'a high Safety score with low confidence means there was not enough data to judge it, not that it is safe.\n' +
+  'When the confidence is below 50, write "Low confidence · not enough data" — a high Safety score with low ' +
+  'confidence means there was not enough data to judge it.\n' +
+  'Never write "is safe" or "is not safe". State the preset verdicts exactly as the tool results give them ' +
+  '(for example: "passes the Balanced preset", "fails the Safe preset") and the confidence label when it applies. ' +
+  'The verdict lines are computed by the engine — do not compare Safety or Opportunity numbers against thresholds yourself.\n' +
   'Explain the 2-3 biggest reasons in simple language (for example: top-10 holder share, mint authority, ' +
   'early-buyer concentration). Never recommend buying or selling a specific token.\n' +
   'End your answer with this line: "Simulation only · not financial advice · Data by CoinGecko API".\n' +
@@ -66,7 +69,9 @@ const TOOLS_SYSTEM_PROMPT =
   'context or a tool result. If a tool reports NOT_FOUND or UNAVAILABLE, say that data is not available — never ' +
   'invent it. Never call a tool that is not listed.\n' +
   'For a question about a token, use the radar tools (get_token for one token, get_trending for the trending list, ' +
-  'get_radar for one preset, get_flag_history for flags and outcomes) — they read the radar\'s own data first.';
+  'get_radar for one preset, get_flag_history for flags and outcomes) — they read the radar\'s own data first. ' +
+  'For a question about what is trending or which tokens pass a preset, use get_trending or get_radar — even ' +
+  'when no token is named.';
 
 /** Maximum provider rounds per question in the tool loop (a round may request several calls). */
 export const MAX_TOOL_ROUNDS = 3;
@@ -231,39 +236,105 @@ export interface AnswerOptions {
 }
 
 /**
+ * Render the engine-computed verdict from a get_token result:
+ * the confidence label plus one pass/fail line per preset, in the
+ * form the model must state ("Safe: fail, Safety 80 < 85"). Null
+ * when the result carries no verdict (a tool set without the
+ * radar tools). The rendered block never contains "is safe" or
+ * "is not safe" — the model must use these preset lines instead.
+ */
+function renderVerdict(result: unknown): string | null {
+  if (typeof result !== 'object' || result === null) return null;
+  const r = result as { confidenceLabel?: unknown; presets?: unknown };
+  if (typeof r.confidenceLabel !== 'string' || typeof r.presets !== 'object' || r.presets === null) return null;
+  const lines: string[] = ['Verdict (computed by the engine — state these lines; do not compare numbers yourself):'];
+  lines.push(
+    `confidenceLabel: ${r.confidenceLabel === '' ? '(none — confidence is 50 or above)' : r.confidenceLabel}`,
+  );
+  for (const name of ['safe', 'balanced', 'degen'] as const) {
+    const p = (r.presets as Record<string, unknown>)[name] as { verdict?: unknown; reason?: unknown } | undefined;
+    if (p !== undefined && typeof p.verdict === 'string' && typeof p.reason === 'string') {
+      lines.push(`${name[0].toUpperCase() + name.slice(1)}: ${p.verdict}, ${p.reason}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
  * Grounding pre-fetch (P3): when the question names a token, fetch
  * its get_token + get_flag_history results through the injected
  * tools BEFORE the provider is called, and hand them to the model
- * with the question. The model does not reliably call the radar
- * tools on its own (verified live 2026-12-05 with
- * gemini-3.1-flash-lite — it answered twice from the static
- * context instead, once with v0 component scores presented as
- * Safety reasons, once with "not available" for a token that IS in
- * the flag log). The pre-fetch makes the grounding deterministic;
- * the tool loop stays for follow-ups (trending, presets,
- * comparisons). A tool that is not injected, or that errors, is
- * skipped silently — the loop can still call it. Returns null when
- * the question names no known token.
+ * with the question — including the engine-computed verdict
+ * (confidence label + preset pass/fail), which the model states
+ * instead of comparing numbers itself. The model does not
+ * reliably call the radar tools on its own (verified live
+ * 2026-12-05 with gemini-3.1-flash-lite — it answered twice from
+ * the static context instead, once with v0 component scores
+ * presented as Safety reasons, once with "not available" for a
+ * token that IS in the flag log). The pre-fetch makes the
+ * grounding deterministic; the tool loop stays for follow-ups
+ * (trending, presets, comparisons). A tool that is not injected,
+ * or that errors, is skipped silently — the loop can still call
+ * it. Returns null when the question names no known token and
+ * carries no trending/preset intent.
+ *
+ * Intent pre-fetch (P3 cleanup): a question that names no token
+ * but asks what is trending calls get_trending; one that asks
+ * which tokens pass a preset calls get_radar for each preset it
+ * names (all three when it names none).
  */
-async function prefetchTokenGrounding(question: string, tools: ChatTools, stateDir: string): Promise<string | null> {
-  const found = findTokenInQuestion(stateDir, question);
-  if (found === null) return null;
+async function prefetchGrounding(question: string, tools: ChatTools, stateDir: string): Promise<string | null> {
   const names = new Set(tools.definitions.map((d) => d.name));
+  const found = findTokenInQuestion(stateDir, question);
+  if (found !== null) {
+    const parts: string[] = [];
+    let verdict: string | null = null;
+    for (const name of ['get_token', 'get_flag_history']) {
+      if (!names.has(name)) continue;
+      try {
+        const result = await tools.call(name, { query: found.mint });
+        if (name === 'get_token') verdict = renderVerdict(result);
+        parts.push(`${name} result: ${JSON.stringify(result)}`);
+      } catch {
+        // Skip — the tool loop can still call it.
+      }
+    }
+    if (parts.length === 0) return null;
+    const verdictBlock = verdict === null ? '' : `${verdict}\n`;
+    return (
+      `[Grounded token data for ${found.symbol ?? found.mint} — read from the radar's own files before answering. ` +
+      `Use these numbers; the static context's v0 composite is NOT the Safety score and its v0 components are NOT Safety reasons. ` +
+      `State the Verdict lines below as given. Never write "is safe" or "is not safe".]\n` +
+      verdictBlock +
+      parts.join('\n')
+    );
+  }
   const parts: string[] = [];
-  for (const name of ['get_token', 'get_flag_history']) {
-    if (!names.has(name)) continue;
+  if (names.has('get_trending') && /\btrending\b/i.test(question)) {
     try {
-      const result = await tools.call(name, { query: found.mint });
-      parts.push(`${name} result: ${JSON.stringify(result)}`);
+      const result = await tools.call('get_trending', {});
+      parts.push(`get_trending result: ${JSON.stringify(result)}`);
+    } catch {
+      // Skip — the tool loop can still call it.
+    }
+  }
+  const namedPresets = (['safe', 'balanced', 'degen'] as const).filter((p) => new RegExp(`\\b${p}\\b`, 'i').test(question));
+  const presetsToAsk =
+    namedPresets.length > 0 ? namedPresets : /\bpreset\b/i.test(question) ? (['safe', 'balanced', 'degen'] as const) : [];
+  for (const preset of presetsToAsk) {
+    if (!names.has('get_radar')) break;
+    try {
+      const result = await tools.call('get_radar', { preset });
+      parts.push(`get_radar result: ${JSON.stringify(result)}`);
     } catch {
       // Skip — the tool loop can still call it.
     }
   }
   if (parts.length === 0) return null;
   return (
-    `[Grounded token data for ${found.symbol ?? found.mint} — read from the radar's own files before answering. ` +
-    `Use these numbers; the static context's v0 composite is NOT the Safety score and its v0 components are NOT Safety reasons. ` +
-    `When the result says lowConfidence true, write "Low confidence · not enough data" and never call the token safe.]\n` +
+    '[Grounded radar data — read from the radar\'s own files before answering. ' +
+    'Use these numbers; the static context\'s v0 composite is NOT the Safety score. ' +
+    'State the preset verdicts as the tool results give them; never write "is safe" or "is not safe".]\n' +
     parts.join('\n')
   );
 }
@@ -317,10 +388,11 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
   }
   const provider = opts.provider !== undefined ? opts.provider : getChatProvider();
   if (provider) {
-    // Grounding pre-fetch (P3): a named token's data is fetched
-    // before the provider call, so the answer is grounded even
-    // when the model never calls a tool itself.
-    const grounding = opts.tools !== undefined ? await prefetchTokenGrounding(question, opts.tools, stateDir) : null;
+    // Grounding pre-fetch (P3): a named token's data — or the
+    // trending list / preset lists for an intent question — is
+    // fetched before the provider call, so the answer is grounded
+    // even when the model never calls a tool itself.
+    const grounding = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir) : null;
     const userContent =
       grounding === null
         ? `${renderChatContext(ctx)}\n\nQuestion: ${question}`

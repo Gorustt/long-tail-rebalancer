@@ -18,7 +18,7 @@ import { ChatProviderError, type ChatMessage, type ChatProvider, type ChatToolCa
 import { CoinGeckoClient, CoinGeckoError, type CoinGeckoTransport } from '../src/intelligence/coingecko';
 import { loadRadarConfig } from '../src/intelligence/radar-scores';
 import { readOutcomesForFlagIds } from '../src/intelligence/outcomes';
-import { callRadarTool, findTokenInQuestion, radarToolDefinitions, type RadarToolContext } from '../src/chat/radar-tools';
+import { callRadarTool, confidenceLabelFor, findTokenInQuestion, presetVerdicts, radarToolDefinitions, type RadarToolContext } from '../src/chat/radar-tools';
 import { saveAgentState } from '../src/agent/state';
 import { DecisionLog } from '../src/agent/decision-log';
 import type { RadarSnapshot, ScoredToken } from '../src/intelligence/types';
@@ -488,6 +488,61 @@ test('get_token falls back to the flag log (no live call) when the token left th
   assert.equal(calls.length, 0); // local data first — no live call was needed
 });
 
+// --- engine-computed verdict (P3 cleanup) ---
+
+test('presetVerdicts: BB84 fails Safe on Safety, passes Balanced and Degen', () => {
+  const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
+  const v = presetVerdicts({ score: 80, dangers: [] }, { score: 70.8 }, cfg);
+  assert.deepEqual(v.safe, { verdict: 'fail', reason: 'Safety 80 < 85' });
+  assert.deepEqual(v.balanced, { verdict: 'pass', reason: 'Safety 80 >= 70, Opportunity 70.8 >= 60' });
+  assert.deepEqual(v.degen, { verdict: 'pass', reason: 'Safety 80 >= 50, Opportunity 70.8 >= 50' });
+});
+
+test('presetVerdicts: Jesus fails Safe and Balanced on Opportunity, passes Degen; danger beats the numbers', () => {
+  const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
+  const jesus = presetVerdicts({ score: 100, dangers: [] }, { score: 57.8 }, cfg);
+  assert.deepEqual(jesus.safe, { verdict: 'fail', reason: 'Opportunity 57.8 < 70' });
+  assert.deepEqual(jesus.balanced, { verdict: 'fail', reason: 'Opportunity 57.8 < 60' });
+  assert.deepEqual(jesus.degen, { verdict: 'pass', reason: 'Safety 100 >= 50, Opportunity 57.8 >= 50' });
+  const danger = presetVerdicts({ score: 20, dangers: ['mintAuthorityActive'] }, { score: 70 }, cfg);
+  assert.equal(danger.safe.verdict, 'fail');
+  assert.equal(danger.safe.reason, 'Danger: mintAuthorityActive');
+  assert.equal(danger.degen.reason, 'Danger: mintAuthorityActive');
+  const unknown = presetVerdicts(null, null, cfg);
+  assert.equal(unknown.safe.verdict, 'unknown');
+  assert.equal(unknown.safe.reason, 'Safety unavailable');
+  assert.equal(confidenceLabelFor(true), 'Low confidence · not enough data');
+  assert.equal(confidenceLabelFor(false), '');
+});
+
+test('get_token carries the engine verdict: BB84 (snapshot), Jesus (flag log), live fallback', async () => {
+  const fx = fixture();
+  const bb84 = (await callRadarTool('get_token', { query: 'BB84' }, fx.ctx)) as Record<string, unknown>;
+  assert.equal(bb84.confidenceLabel, '');
+  const bb84Presets = bb84.presets as Record<string, Record<string, string>>;
+  assert.deepEqual(bb84Presets.safe, { verdict: 'fail', reason: 'Safety 80 < 85' });
+  assert.deepEqual(bb84Presets.balanced, { verdict: 'pass', reason: 'Safety 80 >= 70, Opportunity 70.8 >= 60' });
+  assert.deepEqual(bb84Presets.degen, { verdict: 'pass', reason: 'Safety 80 >= 50, Opportunity 70.8 >= 50' });
+  // Jesus via the flag log (removed from the snapshot).
+  const snap = JSON.parse(fs.readFileSync(path.join(fx.stateDir, 'intelligence.json'), 'utf-8')) as RadarSnapshot;
+  snap.tokens = snap.tokens.filter((t) => t.mint !== MINT_JESUS);
+  fs.writeFileSync(path.join(fx.stateDir, 'intelligence.json'), JSON.stringify(snap));
+  const jesus = (await callRadarTool('get_token', { query: 'Jesus' }, fx.ctx)) as Record<string, unknown>;
+  assert.equal(jesus.confidenceLabel, 'Low confidence · not enough data');
+  const jesusPresets = jesus.presets as Record<string, Record<string, string>>;
+  assert.deepEqual(jesusPresets.safe, { verdict: 'fail', reason: 'Opportunity 57.8 < 70' });
+  assert.deepEqual(jesusPresets.balanced, { verdict: 'fail', reason: 'Opportunity 57.8 < 60' });
+  assert.deepEqual(jesusPresets.degen, { verdict: 'pass', reason: 'Safety 100 >= 50, Opportunity 57.8 >= 50' });
+  // Live fallback: no scores at all — verdicts are unknown, label applies.
+  const { client } = fakeLiveClient(liveAttrs());
+  const ctx = { ...fx.ctx, liveClient: client };
+  const live = (await callRadarTool('get_token', { query: MINT_LIVE }, ctx)) as Record<string, unknown>;
+  assert.equal(live.confidenceLabel, 'Low confidence · not enough data');
+  const livePresets = live.presets as Record<string, Record<string, string>>;
+  assert.equal(livePresets.safe.verdict, 'unknown');
+  assert.equal(livePresets.safe.reason, 'Safety unavailable');
+});
+
 test('get_token live fallback: one CoinGecko call for a mint known only from the flag log', async () => {
   const fx = fixture();
   const { client, calls } = fakeLiveClient(liveAttrs());
@@ -686,16 +741,76 @@ test('engine: grounding pre-fetch hands the token data to the provider even when
   assert.match(userMessage.content, /"score":80/);
   assert.match(userMessage.content, /get_flag_history result:/);
   assert.match(userMessage.content, /safety 80 < 85/);
+  // The engine-computed verdict rides with the grounding: the
+  // model states these lines instead of comparing numbers itself.
+  assert.match(userMessage.content, /Verdict \(computed by the engine/);
+  assert.match(userMessage.content, /Safe: fail, Safety 80 < 85/);
+  assert.match(userMessage.content, /Balanced: pass, Safety 80 >= 70, Opportunity 70\.8 >= 60/);
+  assert.match(userMessage.content, /confidenceLabel: \(none — confidence is 50 or above\)/);
+  const verdictBlock = userMessage.content.slice(
+    userMessage.content.indexOf('Verdict (computed by the engine'),
+    userMessage.content.indexOf('get_token result:'),
+  );
+  assert.doesNotMatch(verdictBlock, /is safe|is not safe/i);
 });
 
-test('engine: no pre-fetch for a question that names no token', async () => {
+test('engine: pre-fetch verdict for Jesus carries the Low-confidence label and the preset lines', async () => {
   const fx = fixture();
   const seen: Seen = { calls: 0, messages: null, tools: null };
-  const provider = scriptedProvider([{ text: 'Here is the trending list.' }], seen);
-  await answerQuestion('What is trending right now?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const provider = scriptedProvider([{ text: 'Jesus is low confidence.' }], seen);
+  await answerQuestion('Is Jesus safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  assert.match(userMessage.content, /confidenceLabel: Low confidence · not enough data/);
+  assert.match(userMessage.content, /Safe: fail, Opportunity 57\.8 < 70/);
+  assert.match(userMessage.content, /Balanced: fail, Opportunity 57\.8 < 60/);
+  assert.match(userMessage.content, /Degen: pass, Safety 100 >= 50, Opportunity 57\.8 >= 50/);
+  const verdictBlock = userMessage.content.slice(
+    userMessage.content.indexOf('Verdict (computed by the engine'),
+    userMessage.content.indexOf('get_token result:'),
+  );
+  assert.doesNotMatch(verdictBlock, /is safe|is not safe/i);
+});
+
+test('engine: intent pre-fetch fetches the trending list for a question that names no token', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 leads the trending list.' }], seen);
+  await answerQuestion("What's trending on Solana right now?", fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  assert.match(userMessage.content, /Grounded radar data/);
+  assert.match(userMessage.content, /get_trending result:/);
+  assert.match(userMessage.content, /"symbol":"BB84"/);
+  assert.doesNotMatch(userMessage.content, /get_token result:/);
+  // The header quotes the banned phrases in its prohibition; the
+  // tool-result data itself must carry no "is safe" verdict.
+  const dataPart = userMessage.content.slice(userMessage.content.indexOf('get_trending result:'));
+  assert.doesNotMatch(dataPart, /is safe|is not safe/i);
+});
+
+test('engine: intent pre-fetch fetches the Balanced preset list for "Which tokens pass the Balanced preset?"', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'BB84 passes Balanced.' }], seen);
+  await answerQuestion('Which tokens pass the Balanced preset?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
+  assert.ok(userMessage !== undefined);
+  assert.match(userMessage.content, /Grounded radar data/);
+  assert.match(userMessage.content, /get_radar result:/);
+  assert.match(userMessage.content, /"preset":"balanced"/);
+  assert.doesNotMatch(userMessage.content, /get_token result:/);
+});
+
+test('engine: no pre-fetch for a question that names no token and carries no trending/preset intent', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'The Guardian is a Solana portfolio agent.' }], seen);
+  await answerQuestion('What is the Guardian?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
   const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
   assert.ok(userMessage !== undefined);
   assert.doesNotMatch(userMessage.content, /Grounded token data/);
+  assert.doesNotMatch(userMessage.content, /Grounded radar data/);
 });
 
 test('engine: pre-fetch is skipped when the injected tools have no radar tools', async () => {
@@ -723,6 +838,13 @@ test('system prompt carries the P3 answer rules (English, Safety + confidence, L
   assert.match(SYSTEM_PROMPT, /Simulation only · not financial advice · Data by CoinGecko API/);
   assert.match(SYSTEM_PROMPT, /call the radar tools FIRST/);
   assert.match(SYSTEM_PROMPT, /v0 composite score is NOT the Safety score/);
+  // P3 cleanup: the verdict is engine-computed, and "is safe" /
+  // "is not safe" must never be written — only preset verdicts.
+  assert.match(SYSTEM_PROMPT, /Never write "is safe" or "is not safe"/);
+  assert.match(SYSTEM_PROMPT, /passes the Balanced preset/);
+  assert.match(SYSTEM_PROMPT, /fails the Safe preset/);
+  assert.match(SYSTEM_PROMPT, /do not compare Safety or Opportunity numbers against thresholds yourself/);
+  assert.doesNotMatch(SYSTEM_PROMPT, /never call the token safe/);
 });
 
 test('engine: tool loop answers a token question from get_token and ends with the footer', async () => {

@@ -254,3 +254,39 @@ test('S10: connectionToSafetyRpc adapts a Connection (shape check only)', () => 
   assert.equal(typeof rpc.getPoolAccount, 'function');
   assert.equal(typeof rpc.getLpMintInfo, 'function');
 });
+
+test('S11: connectionToSafetyRpc retries a transient RPC failure once (2026-12-05: QI + BB84 mint reads failed in the cycle, succeed in isolation)', async () => {
+  let calls = 0;
+  const parsed = {
+    value: {
+      data: {
+        parsed: { info: { mintAuthority: null, freezeAuthority: null }, type: 'mint' },
+        program: 'spl-token',
+        space: 82,
+      },
+    },
+  };
+  const fakeConn = {
+    getParsedAccountInfo: async () => {
+      calls += 1;
+      if (calls === 1) throw new Error('429 Too Many Requests');
+      return parsed;
+    },
+    getAccountInfo: async () => null,
+  } as unknown as Parameters<typeof connectionToSafetyRpc>[0];
+  const rpc = connectionToSafetyRpc(fakeConn, 0);
+  const auth = await rpc.getMintAuthorities(SI_MINT);
+  assert.deepEqual(auth, { mintAuthority: null, freezeAuthority: null });
+  assert.equal(calls, 2);
+});
+
+test('S12: connectionToSafetyRpc gives up after the retry (the gatherer then records unavailable)', async () => {
+  const fakeConn = {
+    getParsedAccountInfo: async () => {
+      throw new Error('429 Too Many Requests');
+    },
+    getAccountInfo: async () => null,
+  } as unknown as Parameters<typeof connectionToSafetyRpc>[0];
+  const rpc = connectionToSafetyRpc(fakeConn, 0);
+  await assert.rejects(rpc.getMintAuthorities(SI_MINT), /429/);
+});

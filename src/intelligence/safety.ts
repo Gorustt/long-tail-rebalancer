@@ -115,32 +115,60 @@ export interface SafetyRpc {
   getLpMintInfo(lpMint: string): Promise<LpMintInfo | null>;
 }
 
-export function connectionToSafetyRpc(connection: Connection): SafetyRpc {
+/**
+ * Retry a single RPC read once after a short pause. The free
+ * public endpoint rate-limits during the radar cycle burst
+ * (verified 2026-12-05: QI + BB84 mint/freeze reads failed in the
+ * cycle while the identical calls succeed in isolation, 3/3
+ * rounds) — a transient failure must not cost the signal. Only
+ * the data changes (confidence up when the read lands clean);
+ * thresholds are untouched. The delay is 0 in tests.
+ */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function withRpcRetry<T>(fn: () => Promise<T>, delayMs: number): Promise<T> {
+  try {
+    return await fn();
+  } catch {
+    await sleep(delayMs);
+    return fn();
+  }
+}
+
+export function connectionToSafetyRpc(connection: Connection, retryDelayMs = 750): SafetyRpc {
   return {
     async getMintAuthorities(mint: string): Promise<MintAuthorityInfo | null> {
-      const info = await connection.getParsedAccountInfo(new PublicKey(mint));
-      const parsed = info.value?.data;
-      if (!parsed || typeof parsed !== 'object' || !('parsed' in parsed)) return null;
-      const p = (parsed as { parsed: { info?: { mintAuthority?: string | null; freezeAuthority?: string | null } } }).parsed;
-      const i = p?.info ?? {};
-      return {
-        mintAuthority: i.mintAuthority ?? null,
-        freezeAuthority: i.freezeAuthority ?? null,
-      };
+      return withRpcRetry(async () => {
+        const info = await connection.getParsedAccountInfo(new PublicKey(mint));
+        const parsed = info.value?.data;
+        if (!parsed || typeof parsed !== 'object' || !('parsed' in parsed)) return null;
+        const p = (parsed as { parsed: { info?: { mintAuthority?: string | null; freezeAuthority?: string | null } } }).parsed;
+        const i = p?.info ?? {};
+        return {
+          mintAuthority: i.mintAuthority ?? null,
+          freezeAuthority: i.freezeAuthority ?? null,
+        };
+      }, retryDelayMs);
     },
     async getPoolAccount(address: string): Promise<PoolAccountInfo | null> {
-      const info = await connection.getAccountInfo(new PublicKey(address));
-      if (!info) return null;
-      return { owner: info.owner.toBase58(), data: Buffer.from(info.data) };
+      return withRpcRetry(async () => {
+        const info = await connection.getAccountInfo(new PublicKey(address));
+        if (!info) return null;
+        return { owner: info.owner.toBase58(), data: Buffer.from(info.data) };
+      }, retryDelayMs);
     },
     async getLpMintInfo(lpMint: string): Promise<LpMintInfo | null> {
-      const info = await connection.getParsedAccountInfo(new PublicKey(lpMint));
-      const parsed = info.value?.data;
-      if (!parsed || typeof parsed !== 'object' || !('parsed' in parsed)) return null;
-      const p = (parsed as { parsed: { info?: { supply?: string | number | bigint | null; mintAuthority?: string | null } } }).parsed;
-      const i = p?.info ?? {};
-      if (i.supply === null || i.supply === undefined) return null;
-      return { supply: BigInt(i.supply), mintAuthority: i.mintAuthority ?? null };
+      return withRpcRetry(async () => {
+        const info = await connection.getParsedAccountInfo(new PublicKey(lpMint));
+        const parsed = info.value?.data;
+        if (!parsed || typeof parsed !== 'object' || !('parsed' in parsed)) return null;
+        const p = (parsed as { parsed: { info?: { supply?: string | number | bigint | null; mintAuthority?: string | null } } }).parsed;
+        const i = p?.info ?? {};
+        if (i.supply === null || i.supply === undefined) return null;
+        return { supply: BigInt(i.supply), mintAuthority: i.mintAuthority ?? null };
+      }, retryDelayMs);
     },
   };
 }
