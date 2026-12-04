@@ -15,8 +15,10 @@
  * Read-only: this CLI never signs, sends, approves, or executes
  * anything.
  */
+import * as path from 'path';
 import { answerQuestion } from './engine';
 import { ChatLimits } from './limits';
+import { callTool, toolDefinitions, type ToolContext } from '../server/tools';
 
 function usage(): void {
   console.error('Usage: node dist/src/chat/cli.js [--stateDir <dir>] [--policy <path>] <question...>');
@@ -50,9 +52,24 @@ async function main(): Promise<void> {
   }
   // The CLI enforces the daily chat limit (Stage D3) via a default
   // ChatLimits counter at state/chat-limits.json.
-  const result = await answerQuestion(question, stateDir, { chatLimits: new ChatLimits(), policyPath });
+  // P2A: the LLM may call the 10 read-only registry tools through
+  // the engine's tool loop (local files only — no network, no
+  // wallet). The analysis dir mirrors the server layout.
+  const toolCtx: ToolContext = {
+    analysisConfigPath: 'config/analysis.json',
+    analysisDir: path.join(stateDir, 'analysis'),
+    policyPath: policyPath ?? process.env.POLICY_PATH ?? 'config/policy.json',
+    stateDir,
+  };
+  const result = await answerQuestion(question, stateDir, {
+    chatLimits: new ChatLimits(),
+    policyPath,
+    tools: { call: (name, input) => callTool(name, input, toolCtx), definitions: toolDefinitions() },
+  });
   console.log(result.answer);
-  console.log(`\n[engine: ${result.engine}${result.model ? ` (${result.model})` : ''}${result.note ? ` — ${result.note}` : ''}]`);
+  console.log(
+    `\n[engine: ${result.engine}${result.model ? ` (${result.model})` : ''}${result.toolsUsed !== undefined && result.toolsUsed.length > 0 ? ` — tools: ${result.toolsUsed.join(', ')}` : ''}${result.note ? ` — ${result.note}` : ''}]`,
+  );
 }
 
 main().catch((e) => {

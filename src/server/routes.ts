@@ -15,6 +15,7 @@ import * as path from 'path';
 import bs58 from 'bs58';
 import { answerQuestion } from '../chat/engine';
 import type { ChatProvider } from '../chat/provider';
+import { callTool, toolDefinitions, type ToolContext } from './tools';
 import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
 import { buildClient } from '../intelligence/cli';
@@ -195,11 +196,21 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
   // a rules-fallback answer. The routes layer must NOT check the
   // limit itself — that would consume two units per request. It
   // only maps limitReached onto HTTP 429 with the same JSON body.
+  // P2A: the LLM may call the 10 read-only registry tools through
+  // the engine's tool loop. The tool context is built from the
+  // same server deps (local files only — no network, no wallet).
+  const toolCtx: ToolContext = {
+    analysisConfigPath: deps.analysisConfigPath,
+    analysisDir: deps.analysisDir,
+    policyPath: deps.policyPath,
+    stateDir: deps.stateDir,
+  };
   const answer = await answerQuestion(question, deps.stateDir, {
     provider: deps.provider,
     chatLimits: deps.chatLimits,
     analysisRecord: record,
     demoMode: deps.demoMode,
+    tools: { call: (name, input) => callTool(name, input, toolCtx), definitions: toolDefinitions() },
   });
   const limitReached = answer.limitReached === true;
   // P0-3: explicit "not yet analyzed" marker. A mint was requested
@@ -221,6 +232,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
     answer: answer.answer,
     engine: answer.engine,
     ...(answer.model !== undefined ? { model: answer.model } : {}),
+    ...(answer.toolsUsed !== undefined && answer.toolsUsed.length > 0 ? { toolsUsed: answer.toolsUsed } : {}),
     ...(note.length > 0 ? { note } : {}),
     status: record?.status ?? null,
     runId: record?.runId ?? null,

@@ -18,9 +18,9 @@
  * it never hands the provider any capability to do so: the provider
  * gets text in and returns text out (see `src/chat/provider.ts`).
  */
-import { buildChatContext, renderChatContext } from './context';
+import { buildChatContext, renderChatContext, type ChatContext } from './context';
 import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
-import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider } from './provider';
+import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from './provider';
 import { ruleBasedReply } from './rules';
 import type { AnalysisRecord } from '../analysis/history';
 
@@ -34,6 +34,19 @@ export const SYSTEM_PROMPT =
   'You cannot trade, approve, sign, send, or change policy. If asked to do so, refuse briefly and explain that execution ' +
   'needs the owner\'s explicit approval through the Trade Engine\'s approval gates.\n' +
   'Be concise. Cite the numbers you use.';
+
+const TOOLS_SYSTEM_PROMPT =
+  '\nYou may also call the listed read-only tools to fetch Guardian data the context does not contain ' +
+  '(radar tokens, stored analysis records, policy, portfolio status). Every number you state must come from the ' +
+  'context or a tool result. If a tool reports NOT_FOUND or UNAVAILABLE, say that data is not available — never ' +
+  'invent it. Never call a tool that is not listed.';
+
+/** Maximum provider rounds per question in the tool loop (a round may request several calls). */
+export const MAX_TOOL_ROUNDS = 3;
+/** Maximum tool calls executed per question, across all rounds. */
+export const MAX_TOOL_CALLS = 9;
+/** Maximum characters of one tool result fed back to the model (larger results are truncated). */
+export const TOOL_RESULT_MAX_CHARS = 4000;
 
 /**
  * A leading question word means the user is ASKING about something
@@ -81,6 +94,53 @@ export interface ChatAnswer {
   limitReached?: boolean;
   /** Completion token usage reported by the provider, when present. */
   usage?: { completionTokens: number | null };
+  /** Names of the registry tools the LLM actually called, in order (empty when none were called). */
+  toolsUsed?: string[];
+}
+
+/** The read-only tools the engine may offer the LLM (injected by the caller — server routes or CLI). */
+export interface ChatTools {
+  /** Exactly the allowlisted tool definitions; the engine offers nothing else. */
+  definitions: ChatToolDefinition[];
+  /**
+   * Execute one allowlisted tool. Throws on an unknown name,
+   * invalid input, or missing data (the message is fed back to
+   * the model as the tool result, never shown raw to the user
+   * except through the model's answer).
+   */
+  call: (name: string, input: unknown) => unknown;
+}
+
+/**
+ * Execute one model-requested tool call and render its result as
+ * the text fed back to the model. Unknown names, unparseable
+ * arguments, and tool errors all become ERROR results — the model
+ * is told the data is unavailable, and the loop continues.
+ */
+export function executeToolCall(call: ChatToolCall, tools: ChatTools): { name: string | null; text: string } {
+  const allowed = new Set(tools.definitions.map((d) => d.name));
+  if (!allowed.has(call.name)) {
+    return { name: null, text: `ERROR: UNKNOWN_TOOL: "${call.name}" is not in the tool registry` };
+  }
+  let input: unknown;
+  try {
+    input = JSON.parse(call.arguments);
+  } catch {
+    return { name: call.name, text: 'ERROR: INVALID_INPUT: tool arguments are not valid JSON' };
+  }
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+    return { name: call.name, text: 'ERROR: INVALID_INPUT: tool arguments must be a JSON object' };
+  }
+  try {
+    const result = tools.call(call.name, input);
+    let text = JSON.stringify(result);
+    if (text.length > TOOL_RESULT_MAX_CHARS) {
+      text = `${text.slice(0, TOOL_RESULT_MAX_CHARS)}... [truncated]`;
+    }
+    return { name: call.name, text };
+  } catch (e) {
+    return { name: call.name, text: `ERROR: ${e instanceof Error ? e.message : String(e)}` };
+  }
 }
 
 export interface AnswerOptions {
@@ -110,6 +170,15 @@ export interface AnswerOptions {
    * data and the provider is never called.
    */
   demoMode?: boolean;
+  /**
+   * Read-only tools offered to the LLM (Stage D2 / P2A). When
+   * present AND the provider supports completeWithTools, the
+   * engine runs the tool loop below; otherwise the text-only
+   * path is used and no tool is ever called. The privacy guard
+   * above still applies: tools only run inside a provider call
+   * that was already allowed.
+   */
+  tools?: ChatTools;
 }
 
 export async function answerQuestion(question: string, stateDir: string, opts: AnswerOptions = {}): Promise<ChatAnswer> {
@@ -156,6 +225,17 @@ export async function answerQuestion(question: string, stateDir: string, opts: A
   }
   const provider = opts.provider !== undefined ? opts.provider : getChatProvider();
   if (provider) {
+    // Tool loop (P2A): when the caller injected tools AND the
+    // provider supports function calling, the model may fetch
+    // fresh Guardian data the static context does not contain.
+    // The privacy guard above already allowed this provider
+    // call, so tool results carry the same data class as the
+    // context. Null means the provider rejected the tools
+    // payload (HTTP 400) — fall through to the text-only path.
+    if (opts.tools !== undefined && provider.completeWithTools !== undefined) {
+      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut);
+      if (loopAnswer !== null) return loopAnswer;
+    }
     const messages: ChatMessage[] = [
       { content: SYSTEM_PROMPT, role: 'system' },
       { content: `${renderChatContext(ctx)}\n\nQuestion: ${question}`, role: 'user' },
@@ -221,8 +301,121 @@ export async function answerQuestion(question: string, stateDir: string, opts: A
       model: provider.model,
       runId: runIdOut,
       status: statusOut,
+      toolsUsed: [],
       usage: { completionTokens: outcome.completionTokens },
     };
   }
   return { answer: ruleBasedReply(question, stateDir), engine: 'rules', runId: runIdOut, status: statusOut };
+}
+
+/**
+ * Tool loop (P2A): up to MAX_TOOL_ROUNDS provider rounds per
+ * question. Each round the model either answers in text (done)
+ * or requests tool calls, which are validated against the
+ * allowlist and executed locally; results are fed back as tool
+ * messages. Returns null ONLY when the provider rejected the
+ * tools payload with HTTP 400 (no function-calling support) —
+ * the caller then falls back to the text-only path. Every other
+ * outcome returns a ChatAnswer (llm text, or the rules fallback
+ * with a note explaining why).
+ */
+async function runToolLoop(
+  question: string,
+  ctx: ChatContext,
+  provider: ChatProvider,
+  tools: ChatTools,
+  stateDir: string,
+  runIdOut: string | null,
+  statusOut: string | null,
+): Promise<ChatAnswer | null> {
+  const messages: ChatMessage[] = [
+    { content: SYSTEM_PROMPT + TOOLS_SYSTEM_PROMPT, role: 'system' },
+    { content: `${renderChatContext(ctx)}\n\nQuestion: ${question}`, role: 'user' },
+  ];
+  const toolsUsed: string[] = [];
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+    let outcome: ToolCompletion | null = null;
+    let failure: unknown = null;
+    let toolsRejected = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        if (provider.completeWithTools === undefined) throw new Error('provider has no completeWithTools');
+        outcome = await provider.completeWithTools(messages, tools.definitions);
+        failure = null;
+        break;
+      } catch (e) {
+        failure = e;
+        const kind = e instanceof ChatProviderError ? e.kind : 'unknown';
+        const status = e instanceof ChatProviderError ? e.status : undefined;
+        // HTTP 400 on a tools call means this provider does not
+        // accept function calling — the caller retries text-only.
+        if (kind === 'http' && status === 400) {
+          toolsRejected = true;
+          break;
+        }
+        if (kind === 'rate_limited') break;
+        const retryable = kind === 'timeout' || (kind === 'http' && typeof status === 'number' && status >= 500);
+        if (!retryable || attempt === 1) break;
+      }
+    }
+    if (toolsRejected) return null;
+    if (outcome === null) {
+      const kind = failure instanceof ChatProviderError ? failure.kind : 'unknown';
+      const note =
+        kind === 'rate_limited'
+          ? 'AI provider quota exhausted (rate_limited) — answering with the rule-based responder instead.'
+          : `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;
+      return { answer: ruleBasedReply(question, stateDir), engine: 'rules', note, runId: runIdOut, status: statusOut, toolsUsed };
+    }
+    if (outcome.toolCalls.length === 0) {
+      const text = outcome.text ?? '';
+      const overCap =
+        outcome.completionTokens !== null
+          ? outcome.completionTokens > CHAT_OUTPUT_HARD_CAP_TOKENS
+          : Math.ceil(text.length / 4) > CHAT_OUTPUT_HARD_CAP_TOKENS;
+      if (overCap) {
+        return {
+          answer: ruleBasedReply(question, stateDir),
+          engine: 'rules',
+          note: 'AI response exceeded the 4,000-token hard cap — answering with the rule-based responder instead.',
+          runId: runIdOut,
+          status: statusOut,
+          toolsUsed,
+        };
+      }
+      return {
+        answer: text,
+        engine: 'llm',
+        model: provider.model,
+        runId: runIdOut,
+        status: statusOut,
+        toolsUsed,
+        usage: { completionTokens: outcome.completionTokens },
+      };
+    }
+    if (toolsUsed.length + outcome.toolCalls.length > MAX_TOOL_CALLS) {
+      return {
+        answer: ruleBasedReply(question, stateDir),
+        engine: 'rules',
+        note: `AI requested more than ${MAX_TOOL_CALLS} tool calls — answering with the rule-based responder instead.`,
+        runId: runIdOut,
+        status: statusOut,
+        toolsUsed,
+      };
+    }
+    messages.push({ content: outcome.text ?? '', role: 'assistant', tool_calls: outcome.toolCalls });
+    for (const call of outcome.toolCalls) {
+      const result = executeToolCall(call, tools);
+      if (result.name !== null) toolsUsed.push(result.name);
+      messages.push({ content: result.text, role: 'tool', tool_call_id: call.id });
+    }
+  }
+  return {
+    answer: ruleBasedReply(question, stateDir),
+    engine: 'rules',
+    note: `AI did not produce a final answer after ${MAX_TOOL_ROUNDS} tool rounds — answering with the rule-based responder instead.`,
+    runId: runIdOut,
+    status: statusOut,
+    toolsUsed,
+  };
 }

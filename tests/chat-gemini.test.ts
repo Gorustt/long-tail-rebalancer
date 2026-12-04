@@ -94,8 +94,8 @@ function fakeProvider(behaviour: FakeBehaviour, counter: { calls: number }): Cha
 
 const QUESTION = 'What is my portfolio balance?';
 
-test('DEFAULT_CHAT_MODEL is gemini-3.1-flash-lite', () => {
-  assert.equal(DEFAULT_CHAT_MODEL, 'gemini-3.1-flash-lite');
+test('DEFAULT_CHAT_MODEL is gemini-3.5-flash-lite', () => {
+  assert.equal(DEFAULT_CHAT_MODEL, 'gemini-3.5-flash-lite');
 });
 
 test('completeDetailed returns text + usage.completion_tokens; complete() delegates to it', async () => {

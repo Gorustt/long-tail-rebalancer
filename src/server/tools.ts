@@ -62,6 +62,13 @@ export interface Tool {
   name: ToolName;
   description: string;
   /**
+   * JSON Schema (object) for the tool's arguments, sent to the LLM
+   * so it can call the tool. Must match inputSchema exactly: every
+   * field inputSchema accepts is described here, and `required`
+   * lists exactly the fields inputSchema requires.
+   */
+  parameters: Record<string, unknown>;
+  /**
    * Validate the raw input and return the typed input. Throws an
    * Error on any invalid input (the message names the bad field).
    */
@@ -254,6 +261,12 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   get_radar_token: {
     name: 'get_radar_token',
     description: 'Read one scored token from the latest radar snapshot by mint.',
+    parameters: {
+      additionalProperties: false,
+      properties: { mint: { description: 'Base58 token mint address (32 bytes)', type: 'string' } },
+      required: ['mint'],
+      type: 'object',
+    },
     inputSchema: (input) => {
       const rec = requireRecord(input);
       return { mint: requireMint(rec, 'mint') };
@@ -269,6 +282,14 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   list_radar_top: {
     name: 'list_radar_top',
     description: 'Top-N scored radar tokens by composite score, descending.',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        n: { description: 'How many top tokens to return (default 5)', maximum: 5, minimum: 1, type: 'integer' },
+      },
+      required: [],
+      type: 'object',
+    },
     inputSchema: (input) => {
       const rec = requireRecord(input);
       const n = rec.n;
@@ -296,6 +317,15 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   compare_tokens: {
     name: 'compare_tokens',
     description: 'Compare two radar tokens field by field; never declares a winner.',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        mintA: { description: 'Base58 mint address of the first token', type: 'string' },
+        mintB: { description: 'Base58 mint address of the second token', type: 'string' },
+      },
+      required: ['mintA', 'mintB'],
+      type: 'object',
+    },
     inputSchema: (input) => {
       const rec = requireRecord(input);
       return { mintA: requireMint(rec, 'mintA'), mintB: requireMint(rec, 'mintB') };
@@ -329,6 +359,15 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   explain_analysis_status: {
     name: 'explain_analysis_status',
     description: 'The STORED status and reasons for an analysis, verbatim — never recomputed.',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        mint: { description: 'Base58 token mint address (32 bytes)', type: 'string' },
+        runId: { description: 'Optional run id; omit for the latest analysis of this mint', type: 'string' },
+      },
+      required: ['mint'],
+      type: 'object',
+    },
     inputSchema: (input) => {
       const rec = requireRecord(input);
       return { mint: requireMint(rec, 'mint'), runId: optionalRunId(rec) };
@@ -352,6 +391,15 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   get_analysis_result: {
     name: 'get_analysis_result',
     description: 'The full stored analysis record for a mint (latest, or one runId).',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        mint: { description: 'Base58 token mint address (32 bytes)', type: 'string' },
+        runId: { description: 'Optional run id; omit for the latest analysis of this mint', type: 'string' },
+      },
+      required: ['mint'],
+      type: 'object',
+    },
     inputSchema: (input) => {
       const rec = requireRecord(input);
       return { mint: requireMint(rec, 'mint'), runId: optionalRunId(rec) };
@@ -362,6 +410,15 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   get_quote_metadata: {
     name: 'get_quote_metadata',
     description: 'Quote metadata only, from the stored record. No transaction ever exists here.',
+    parameters: {
+      additionalProperties: false,
+      properties: {
+        mint: { description: 'Base58 token mint address (32 bytes)', type: 'string' },
+        runId: { description: 'Optional run id; omit for the latest analysis of this mint', type: 'string' },
+      },
+      required: ['mint'],
+      type: 'object',
+    },
     inputSchema: (input) => {
       const rec = requireRecord(input);
       return { mint: requireMint(rec, 'mint'), runId: optionalRunId(rec) };
@@ -385,6 +442,7 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   get_strategies_policy: {
     name: 'get_strategies_policy',
     description: 'Strategy targets and analysis thresholds from policy + analysis config.',
+    parameters: { additionalProperties: false, properties: {}, required: [], type: 'object' },
     inputSchema: (input) => {
       requireRecord(input);
       return {};
@@ -422,6 +480,7 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   get_portfolio_trade_status: {
     name: 'get_portfolio_trade_status',
     description: 'Portfolio + last decision + tx outcomes from state and the decision log.',
+    parameters: { additionalProperties: false, properties: {}, required: [], type: 'object' },
     inputSchema: (input) => {
       requireRecord(input);
       return {};
@@ -480,6 +539,7 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   explain_rejection: {
     name: 'explain_rejection',
     description: 'Why the last decision did not trade, from the recorded decision log entry.',
+    parameters: { additionalProperties: false, properties: {}, required: [], type: 'object' },
     inputSchema: (input) => {
       requireRecord(input);
       return {};
@@ -531,6 +591,12 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
   lookup_run: {
     name: 'lookup_run',
     description: 'The full stored analysis record for one runId.',
+    parameters: {
+      additionalProperties: false,
+      properties: { runId: { description: 'Run id of the analysis record', type: 'string' } },
+      required: ['runId'],
+      type: 'object',
+    },
     inputSchema: (input) => {
       const rec = requireRecord(input);
       return { runId: requireRunId(rec, 'runId') };
@@ -542,6 +608,19 @@ export const TOOL_REGISTRY: Record<ToolName, Tool> = {
     },
   },
 };
+
+/**
+ * The tool definitions sent to the LLM: exactly the 10 allowlisted
+ * tools, nothing else. The engine never offers any other tool, and
+ * any tool call naming something outside this list is rejected
+ * before it runs.
+ */
+export function toolDefinitions(): { description: string; name: ToolName; parameters: Record<string, unknown> }[] {
+  return (Object.keys(TOOL_REGISTRY) as ToolName[]).map((name) => {
+    const tool = TOOL_REGISTRY[name];
+    return { description: tool.description, name: tool.name, parameters: tool.parameters };
+  });
+}
 
 /**
  * Call one registry tool by name. Unknown names are rejected with
