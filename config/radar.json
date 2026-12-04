@@ -1,0 +1,95 @@
+{
+  "comment": "Guardian Radar two-score config (P2). All thresholds and weights live here, not in code. Credit numbers are measured live 2026-12-05 (see p2-2 credit table): ~1 credit per onchain call, budgeted at 2 (worst observed, counter noise +/-1).",
+  "credit": {
+    "comment": "Per-token calls (6): token, pools, top_holders, holders_chart, trades (1 page), top_traders. Measured 2026-12-05: each ~1 credit (counter noise +/-1), budgeted at 2. 30-min cadence = ~161k/month worst case, well under the 400k guard ceiling; 15-min = ~323k/month, still under but leaves little headroom for backtest and other work.",
+    "guardCeilingPct": 80,
+    "monthlyLimit": 500000,
+    "perCallCreditsBudgeted": 2,
+    "perCycle": {
+      "creditsAtBudgetedRate": 112,
+      "discoveryCalls": 6,
+      "perTokenCalls": 6,
+      "pingAndKeyCalls": 2,
+      "tokens": 8,
+      "totalCalls": 56
+    },
+    "perDayAt15Min": {
+      "credits": 10752,
+      "cycles": 96
+    },
+    "perDayAt30Min": {
+      "credits": 5376,
+      "cycles": 48
+    },
+    "perMonthAt15Min": {
+      "credits": 322560
+    },
+    "perMonthAt30Min": {
+      "credits": 161280
+    }
+  },
+  "freshness": {
+    "staleAfterMinutes": 5,
+    "ttlMinutes": 15
+  },
+  "holdersChart": {
+    "comment": "Below minAgeHours (or fewer than minPoints), holders_chart is empty \u2014 use the Guardian's own per-cycle snapshots (unique makers + top-holder changes) instead.",
+    "minAgeHours": 1,
+    "minPoints": 3
+  },
+  "opportunity": {
+    "fade": {
+      "holderDeclinePenalty": 15,
+      "liquidityDownPct": -30,
+      "liquidityDownPenalty": 15,
+      "priceVsPeakPct": -70,
+      "priceVsPeakPenalty": 20,
+      "volumeDownPenalty": 25,
+      "volumeDownPolls": 2
+    },
+    "runnerThreshold": 70,
+    "safeButQuietThreshold": 35,
+    "weights": {
+      "age": 15,
+      "buySellRatio": 10,
+      "holderGrowth": 20,
+      "liquidityTrend": 10,
+      "trending": 5,
+      "txTrend": 10,
+      "uniqueBuyers": 15,
+      "volumeTrend": 15
+    },
+    "youngMaxAgeHours": 168
+  },
+  "safety": {
+    "dangerSignals": [
+      "mintAuthorityActive",
+      "freezeAuthorityActive",
+      "lpCreatorHeldUnlocked",
+      "topHolderPctOver30"
+    ],
+    "dangerThreshold": 50,
+    "penalties": {
+      "freezeAuthorityActive": 40,
+      "lpCreatorHeldUnlocked": 50,
+      "mintAuthorityActive": 60,
+      "thinLiquidityUsdUnder10000": 15,
+      "top10PctOver50": 20,
+      "topHolderPctOver15": 20,
+      "topHolderPctOver25": 40
+    },
+    "thresholds": {
+      "thinLiquidityUsd": 10000,
+      "top10HighPct": 50,
+      "topHolderDangerPct": 30,
+      "topHolderHighPct": 25,
+      "topHolderMediumPct": 15
+    }
+  },
+  "schedule": {
+    "comment": "30-minute cadence from 6 Dec. 15-minute cadence would double the monthly credit (see credit section).",
+    "cycleMinutes": 30,
+    "tokensPerCycle": 8
+  },
+  "version": "p2-v1"
+}
