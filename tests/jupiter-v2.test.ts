@@ -188,29 +188,40 @@ test('validateOrderResponse: ABORT — unparseable transaction', () => {
 // getOrder
 // ---------------------------------------------------------------------------
 
-test('getOrder: mock fetch returns a valid order — fields parsed', async () => {
+test('getOrder: mock fetch returns a valid order — GET with query params, fields parsed', async () => {
   const kp = Keypair.generate();
   const taker = kp.publicKey.toBase58();
   const order = makeOrder(taker);
   let seenUrl = '';
-  let seenBody: Record<string, unknown> = {};
+  let seenMethod = '';
+  let seenHeaders: Record<string, string> = {};
   const res = await getOrder(
     { amount: '1000000000', inputMint: 'So11111111111111111111111111111111111111112', outputMint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', taker },
     {
       fetchFn: (async (url: unknown, init?: Record<string, unknown>) => {
         seenUrl = String(url);
-        seenBody = JSON.parse(String(init?.body));
+        seenMethod = String((init as { method?: string })?.method);
+        seenHeaders = ((init as { headers?: Record<string, string> })?.headers ?? {}) as Record<string, string>;
         return okJson(order);
       }) as unknown as typeof fetch,
     },
   );
-  assert.equal(seenUrl, 'https://api.jup.ag/swap/v2/order');
+  // GET with query parameters (verified live 2026-12-04: POST 404s).
+  assert.equal(seenMethod, 'GET');
+  const u = new URL(seenUrl);
+  assert.equal(`${u.origin}${u.pathname}`, 'https://api.jup.ag/swap/v2/order');
+  assert.equal(u.searchParams.get('inputMint'), 'So11111111111111111111111111111111111111112');
+  assert.equal(u.searchParams.get('outputMint'), 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v');
+  assert.equal(u.searchParams.get('amount'), '1000000000');
+  assert.equal(u.searchParams.get('taker'), taker);
+  assert.equal(u.searchParams.get('slippageBps'), '50');
+  assert.equal(u.searchParams.get('excludeRouters'), 'jupiterz');
+  assert.equal(u.searchParams.get('maxSupportedTransactionVersion'), '0');
+  assert.equal(seenHeaders['x-api-key'], undefined, 'no x-api-key header when keyless');
   assert.equal(res.requestId, 'req-123');
   assert.equal(res.outAmount, '9950000');
   assert.equal(res.router, 'metis');
   assert.equal(res.transaction, order.transaction);
-  assert.equal(seenBody.excludeRouters, 'jupiterz');
-  assert.equal(seenBody.maxSupportedTransactionVersion, 0);
 });
 
 test('getOrder: 429 then success — retried', async () => {
@@ -365,9 +376,9 @@ function confirmingConnection() {
 
 function jupiterV2Fetch(kp: Keypair, opts: { executeThrows?: boolean; orderOverrides?: Partial<OrderResponse> } = {}) {
   return (async (url: string, init?: Record<string, unknown>) => {
-    if (url.endsWith('/order') && (init as { method?: string })?.method === 'POST') {
-      const body = JSON.parse(String(init?.body)) as { taker: string };
-      const order = makeOrder(body.taker, { lastValidBlockHeight: 123456, ...(opts.orderOverrides ?? {}) });
+    if (url.includes('/order') && (init as { method?: string })?.method === 'GET') {
+      const taker = new URL(url).searchParams.get('taker') ?? kp.publicKey.toBase58();
+      const order = makeOrder(taker, { lastValidBlockHeight: 123456, ...(opts.orderOverrides ?? {}) });
       return okJson(order);
     }
     if (url.endsWith('/execute') && (init as { method?: string })?.method === 'POST') {

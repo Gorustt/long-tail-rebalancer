@@ -25,13 +25,42 @@
  * anything else throws before any request, with no silent fallback
  * to another network or mint.
  *
- * Taker rules (G-C7): the forbidden-takers list is a REQUIRED,
- * non-empty parameter. A missing, empty, or invalid list throws
- * before any request; a taker that appears in the list throws
- * before any request. The list itself is built by
+ * Taker rules (G-C7): WHEN a taker is given, the forbidden-takers
+ * list is a REQUIRED, non-empty parameter. A missing, empty, or
+ * invalid list throws before any request; a taker that appears in
+ * the list throws before any request. The list itself is built by
  * loadForbiddenTakers() from a read-only public-address source.
+ * The taker itself is OPTIONAL since 2026-12-04 (live evidence):
+ * Jupiter's documented quote-only mode is GET /order WITHOUT a
+ * taker (transaction: null, quote data still returned). A taker-less
+ * quote is strictly safer — no transaction exists at all to misuse.
+ * A with-taker live quote additionally requires the taker to HOLD
+ * the input token: Jupiter answers an unfunded taker with
+ * errorCode 1 "Insufficient funds" (verified live 2026-12-04),
+ * which this path rejects fail-closed.
+ *
+ * Live-shape note (verified 2026-12-04 against api.jup.ag):
+ * /order is a GET endpoint with query parameters (the old
+ * POST-with-JSON-body form returns HTTP 404), and live responses
+ * do NOT carry `transactionVersion` or a non-null
+ * `signatureFeePayer`. The quote validator below therefore does
+ * NOT check those two response fields — the same protections are
+ * provided by deserializing the transaction itself (version 0,
+ * exactly one required signer, signer == taker, fee payer ==
+ * taker) whenever a transaction is present. The execution-path
+ * validator (validateOrderResponse in jupiter.ts) is deliberately
+ * NOT changed: it still requires those fields, so a live execution
+ * would fail closed until that path is separately aligned — live
+ * execution is out of scope (dry-run only).
  */
-import { getOrder, validateOrderResponse, type OrderRequest, type OrderResponse } from '../solana/jupiter';
+import {
+  ALLOWED_ROUTERS,
+  deserializeTx,
+  getOrder,
+  getRequiredSigners,
+  type OrderRequest,
+  type OrderResponse,
+} from '../solana/jupiter';
 import { USDC_MINT_DEVNET, USDC_MINT_MAINNET } from '../solana/wallet';
 import { AnalysisError } from './types';
 import bs58 from 'bs58';
@@ -97,16 +126,19 @@ export interface QuoteOnlyParams {
       'sell' = token → USDC (function-level support, unit-tested,
       NOT wired to analyzeToken in Stage C). */
   direction: QuoteDirection;
-  /** Dedicated taker address (RO-08). Must be a valid address
-      (base58, exactly 32 bytes); otherwise throws before any
-      request. */
-  taker: string;
+  /** Dedicated taker address (RO-08). When given, must be a valid
+      address (base58, exactly 32 bytes); otherwise throws before
+      any request. Optional since 2026-12-04: omit it for Jupiter's
+      documented quote-only mode (GET /order without taker returns
+      transaction: null). The analysis path always passes a taker. */
+  taker?: string;
   /** Addresses that must never be used as the taker (G-C7).
-      REQUIRED, must not be empty — every entry must be a valid
-      address (base58, exactly 32 bytes). Built by
-      loadForbiddenTakers(); a missing, empty, or invalid list
-      throws INVALID_TAKER_LIST before any request. */
-  forbiddenTakers: string[];
+      REQUIRED whenever a taker is given — must not be empty, every
+      entry must be a valid address (base58, exactly 32 bytes).
+      Built by loadForbiddenTakers(); a missing, empty, or invalid
+      list throws INVALID_TAKER_LIST before any request. Ignored
+      when no taker is given (there is nothing to forbid). */
+  forbiddenTakers?: string[];
   /** Jupiter API key (D-P0-2). Optional at the HTTP level (the
       header is only sent when present). Tests use a fake fetchFn
       and never need a key. */
@@ -261,6 +293,90 @@ export function deriveSellInput(
 }
 
 /**
+ * Fail-closed validation of a /order response FOR THE QUOTE PATH
+ * ONLY. It deliberately differs from validateOrderResponse
+ * (execution path, jupiter.ts) in exactly two ways, both forced by
+ * the live API shape verified 2026-12-04:
+ *  - It does NOT check `transactionVersion` or `signatureFeePayer`:
+ *    the live API sends neither (no transactionVersion key,
+ *    signatureFeePayer null). The protections those fields gave
+ *    are preserved by deserializing the transaction itself
+ *    (version 0, exactly one required signer, signer == taker,
+ *    fee payer == taker) whenever a transaction is present.
+ *  - It accepts `transaction: null` when NO taker was given: that
+ *    is Jupiter's documented quote-only mode (no transaction
+ *    exists). With a taker given, a null transaction is rejected —
+ *    the order cannot be validated without it.
+ * Everything else is as strict as the execution checks: any
+ * errorCode (including errorCode 1 "Insufficient funds" for an
+ * unfunded taker), a missing/non-numeric outAmount, a router
+ * outside {metis, dflow, okx}, or gasless !== false all throw.
+ * Never returns a partial pass.
+ */
+export function validateQuoteResponse(resp: OrderResponse, taker?: string): void {
+  if (resp.errorCode) {
+    throw new Error(
+      `Quote validation failed: errorCode present (${resp.errorCode}${resp.errorMessage ? `: ${resp.errorMessage}` : ''})`,
+    );
+  }
+  if (
+    typeof resp.outAmount !== 'string' ||
+    resp.outAmount.trim() === '' ||
+    !/^\d+$/.test(resp.outAmount)
+  ) {
+    throw new Error('Quote validation failed: outAmount is missing or not a non-negative integer string');
+  }
+  if (!(ALLOWED_ROUTERS as readonly string[]).includes(resp.router)) {
+    throw new Error(
+      `Quote validation failed: router '${resp.router}' not in {${ALLOWED_ROUTERS.join(', ')}}`,
+    );
+  }
+  if (resp.gasless !== false) {
+    throw new Error(`Quote validation failed: gasless is ${String(resp.gasless)}, expected false`);
+  }
+  if (resp.transaction === null || resp.transaction === undefined) {
+    if (taker !== undefined) {
+      throw new Error(
+        'Quote validation failed: transaction is null or empty but a taker was given (the order cannot be validated without it)',
+      );
+    }
+    return; // Taker-less quote-only mode: no transaction exists by API construction.
+  }
+  if (resp.transaction.trim() === '') {
+    throw new Error('Quote validation failed: transaction is null or empty');
+  }
+  if (taker === undefined) {
+    throw new Error(
+      'Quote validation failed: transaction present but no taker given (the signer cannot be verified)',
+    );
+  }
+  let tx: ReturnType<typeof deserializeTx>;
+  try {
+    tx = deserializeTx(resp.transaction);
+  } catch (err) {
+    throw new Error(`Quote validation failed: transaction not deserializable (${String(err)})`);
+  }
+  if (tx.version !== 0) {
+    throw new Error(`Quote validation failed: deserialized transaction version is ${tx.version}, expected 0`);
+  }
+  const signers = getRequiredSigners(resp.transaction);
+  if (signers.length !== 1) {
+    throw new Error(
+      `Quote validation failed: required signers is ${signers.length}, expected exactly 1`,
+    );
+  }
+  if (signers[0] !== taker) {
+    throw new Error(
+      `Quote validation failed: required signer is ${signers[0]}, expected taker ${taker}`,
+    );
+  }
+  const feePayer = tx.message.staticAccountKeys[0]?.toBase58();
+  if (feePayer !== taker) {
+    throw new Error(`Quote validation failed: fee payer is ${feePayer}, expected taker ${taker}`);
+  }
+}
+
+/**
  * Request a quote-only order from Jupiter and extract its metadata.
  * Binding step order (§1.3): validate everything before any
  * request; convert the nominal internally; call getOrder; validate
@@ -289,23 +405,27 @@ export async function quoteOnly(params: QuoteOnlyParams): Promise<QuoteResult> {
         (usdcSide === USDC_MINT_DEVNET ? ' (devnet USDC mint is not allowed)' : ''),
     );
   }
-  // (c) The forbidden-takers list is required and must not be empty.
-  if (
-    !Array.isArray(params.forbiddenTakers) ||
-    params.forbiddenTakers.length === 0 ||
-    !params.forbiddenTakers.every(isValidAddress)
-  ) {
-    throw new AnalysisError(
-      'INVALID_TAKER_LIST',
-      'forbiddenTakers must be a non-empty list of valid addresses',
-    );
-  }
-  // (d) Taker must be valid and must not be in the forbidden list.
-  if (!isValidAddress(params.taker)) {
-    throw new AnalysisError('INVALID_TAKER', 'taker must be a valid base58 address (32 bytes)');
-  }
-  if (params.forbiddenTakers.includes(params.taker)) {
-    throw new AnalysisError('INVALID_TAKER', 'taker is in the forbidden-takers list');
+  // (c) When a taker is given, the forbidden-takers list is
+  // required and must not be empty. Without a taker there is
+  // nothing to forbid, so the list is not required.
+  if (params.taker !== undefined) {
+    if (
+      !Array.isArray(params.forbiddenTakers) ||
+      params.forbiddenTakers.length === 0 ||
+      !params.forbiddenTakers.every(isValidAddress)
+    ) {
+      throw new AnalysisError(
+        'INVALID_TAKER_LIST',
+        'forbiddenTakers must be a non-empty list of valid addresses',
+      );
+    }
+    // (d) Taker must be valid and must not be in the forbidden list.
+    if (!isValidAddress(params.taker)) {
+      throw new AnalysisError('INVALID_TAKER', 'taker must be a valid base58 address (32 bytes)');
+    }
+    if (params.forbiddenTakers.includes(params.taker)) {
+      throw new AnalysisError('INVALID_TAKER', 'taker is in the forbidden-takers list');
+    }
   }
   // (f) Token decimals, when provided, must be a single mint-account
   // byte (0..255). For 'sell' the reference price is required and
@@ -363,14 +483,22 @@ export async function quoteOnly(params: QuoteOnlyParams): Promise<QuoteResult> {
     fetchFn: params.fetchFn,
   });
   // 4. Validate the response before any metadata is used.
-  validateOrderResponse(resp, params.taker);
+  // Quote-path validator (see validateQuoteResponse): same
+  // fail-closed checks as the execution path except the two
+  // response fields the live API never sends.
+  validateQuoteResponse(resp, params.taker);
 
   // 5. Extract metadata. priceImpactPct is carried only when the
   // response carries a valid numeric value (the typed shape has no
-  // such field; the live API may include it).
+  // such field; the live API sends it as a STRING, e.g.
+  // "-0.00024...", so numeric strings are accepted too).
   const rawImpact = (resp as unknown as { priceImpactPct?: unknown }).priceImpactPct;
   const priceImpactPct =
-    typeof rawImpact === 'number' && Number.isFinite(rawImpact) ? rawImpact : undefined;
+    typeof rawImpact === 'number' && Number.isFinite(rawImpact)
+      ? rawImpact
+      : typeof rawImpact === 'string' && rawImpact.trim() !== '' && Number.isFinite(Number(rawImpact))
+        ? Number(rawImpact)
+        : undefined;
   // 6. Effective price (USD per token), when decimals are known.
   // Buy: N / tokens out. Sell: USDC out / tokens in. Display value
   // only — the exact deviation arithmetic lives in computeDeviation.

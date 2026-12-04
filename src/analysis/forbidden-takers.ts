@@ -26,13 +26,16 @@ const ENV_VAR = 'WALLET_PUBLIC_KEY';
 
 /**
  * Load the forbidden-takers list.
+ * @param env Environment to read from (default: process.env).
+ *   Injectable so the quote CLI/tests can pass an explicit env
+ *   instead of depending on ambient process state.
  * @returns A non-empty list of valid addresses (exactly one entry
  *   in the current version).
  * @throws AnalysisError('FORBIDDEN_TAKERS_UNAVAILABLE') when the
  *   value is missing or invalid.
  */
-export function loadForbiddenTakers(): string[] {
-  const value = process.env[ENV_VAR];
+export function loadForbiddenTakers(env: NodeJS.ProcessEnv = process.env): string[] {
+  const value = env[ENV_VAR];
   if (value === undefined || value.trim() === '') {
     throw new AnalysisError(
       'FORBIDDEN_TAKERS_UNAVAILABLE',

@@ -1,5 +1,5 @@
 /**
- * Guardian AI v2 — Stage C quote tests (Q1–Q15, P1–P16).
+ * Guardian AI v2 — Stage C quote tests (Q1–Q19, P1–P16).
  *
  * Baseline: P0 Stage C Implementation Plan v1.2 §5.1, §5.1a.
  * All Jupiter traffic goes through the fake fetch in
@@ -86,12 +86,19 @@ test('quote Q1: buy quote returns metadata, effective price 0.5, no tx/requestId
   assert.ok(!('signedTransaction' in q));
   assert.ok(!('routePlan' in q));
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].url.endsWith('/order'));
+  assert.equal(new URL(calls[0].url).pathname, '/swap/v2/order');
 });
 
 // --- Q2: every validateOrderResponse violation is rejected ---
 
-test('quote Q2: all 15 validateOrderResponse violations throw', async () => {
+test('quote Q2: all 12 validateQuoteResponse violations throw', async () => {
+  // 12 cases, not the old 15: the quote validator no longer checks
+  // the `transactionVersion` / `signatureFeePayer` RESPONSE fields
+  // (see validateQuoteResponse) — the live API never sends them, so
+  // those three old cases cannot fail live. The same attacks are
+  // still caught by deserializing the transaction (version 0,
+  // signer == taker, fee payer == taker); the removed cases are
+  // covered by Q18 instead (a live-shaped response passes).
   const cases: { name: string; order: ReturnType<typeof makeQuoteOrder>; pattern: RegExp }[] = [
     {
       name: 'errorCode',
@@ -114,24 +121,9 @@ test('quote Q2: all 15 validateOrderResponse violations throw', async () => {
       pattern: /not deserializable/,
     },
     {
-      name: 'transactionVersion 1',
-      order: makeQuoteOrder(TAKER, { transactionVersion: 1 }),
-      pattern: /transactionVersion is 1/,
-    },
-    {
       name: 'deserialized version 1',
       order: makeQuoteOrder(TAKER, { transaction: makeV1TxBase64(TAKER) }),
       pattern: /deserialized transaction version is 1/,
-    },
-    {
-      name: 'signatureFeePayer != taker',
-      order: makeQuoteOrder(TAKER, { signatureFeePayer: GUARDIAN_WALLET_ADDRESS }),
-      pattern: /signatureFeePayer/,
-    },
-    {
-      name: 'signatureFeePayer missing',
-      order: makeQuoteOrder(TAKER, { signatureFeePayer: undefined }),
-      pattern: /signatureFeePayer is missing/,
     },
     {
       name: 'gasless true',
@@ -289,7 +281,7 @@ test('quote Q11: exactly one /order call, never /execute', async () => {
   const { fetchFn, calls } = makeOrderFetch(makeQuoteOrder(TAKER));
   await quoteOnly(baseParams({ fetchFn }));
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].url.endsWith('/order'));
+  assert.equal(new URL(calls[0].url).pathname, '/swap/v2/order');
   assert.ok(!calls.some((c) => c.url.includes('/execute')));
 });
 
@@ -437,4 +429,90 @@ test('quote P16: sell over the 5 USDC max throws before any request', async () =
     isCode('INVALID_AMOUNT'),
   );
   assert.equal(calls.length, 0);
+});
+
+// --- Q16–Q18: live-shaped responses + taker-less mode (2026-12-04) ---
+
+/**
+ * Strip the fields the live API never sends (transactionVersion,
+ * signatureFeePayer) from a mock order, so the fixture has exactly
+ * the live shape verified 2026-12-04 against api.jup.ag.
+ */
+function asLiveShaped(order: ReturnType<typeof makeQuoteOrder>) {
+  const { transactionVersion: _tv, signatureFeePayer: _sfp, ...rest } = order;
+  return rest;
+}
+
+test('quote Q16: taker-less live-shaped response — quote returned, no tx, 1 call', async () => {
+  // Live no-taker shape: transaction null, no transactionVersion,
+  // signatureFeePayer null, router metis, gasless false.
+  const live = { ...asLiveShaped(makeQuoteOrder(TAKER)), transaction: null, signatureFeePayer: null };
+  const { fetchFn, calls } = makeOrderFetch(live);
+  const q = await quoteOnly({
+    inputMint: USDC_MINT_MAINNET,
+    outputMint: TEST_MINT,
+    amountUsdc: '100',
+    cluster: 'mainnet-beta',
+    direction: 'buy',
+    tokenDecimals: 9,
+    fetchFn,
+  });
+  assert.equal(q.outAmountRaw, '200000000000');
+  assert.equal(q.effectivePriceUsd, 0.5);
+  assert.equal(q.router, 'metis');
+  assert.ok(!('transaction' in q));
+  assert.ok(!('requestId' in q));
+  assert.equal(calls.length, 1);
+  assert.equal(new URL(calls[0].url).pathname, '/swap/v2/order');
+  assert.ok(!calls[0].url.includes('taker='), 'no taker query param in taker-less mode');
+});
+
+test('quote Q17: taker-less response with errorCode — throws, no metadata', async () => {
+  const live = {
+    ...asLiveShaped(makeQuoteOrder(TAKER)),
+    transaction: null,
+    signatureFeePayer: null,
+    errorCode: 'INSUFFICIENT_LIQUIDITY',
+    errorMessage: 'no route',
+  };
+  const { fetchFn, calls } = makeOrderFetch(live);
+  await assert.rejects(
+    () =>
+      quoteOnly({
+        inputMint: USDC_MINT_MAINNET,
+        outputMint: TEST_MINT,
+        amountUsdc: '100',
+        cluster: 'mainnet-beta',
+        direction: 'buy',
+        tokenDecimals: 9,
+        fetchFn,
+      }),
+    /errorCode/,
+  );
+  assert.equal(calls.length, 1);
+});
+
+test('quote Q18: with-taker live-shaped response (no transactionVersion, fee payer null) — quote returned', async () => {
+  // The live with-taker response carries a valid tx but no
+  // transactionVersion key and signatureFeePayer null. The quote
+  // validator must accept it: the tx itself is deserialized and
+  // checked (version 0, single signer == taker, fee payer == taker).
+  const live = { ...asLiveShaped(makeQuoteOrder(TAKER)), signatureFeePayer: null };
+  const { fetchFn, calls } = makeOrderFetch(live);
+  const q = await quoteOnly(baseParams({ fetchFn }));
+  assert.equal(q.outAmountRaw, '200000000000');
+  assert.equal(q.router, 'metis');
+  assert.equal(calls.length, 1);
+});
+
+test('quote Q19: with-taker live response + errorCode 1 Insufficient funds — throws (unfunded taker)', async () => {
+  const live = {
+    ...asLiveShaped(makeQuoteOrder(TAKER)),
+    signatureFeePayer: null,
+    errorCode: '1',
+    errorMessage: 'Insufficient funds',
+  };
+  const { fetchFn, calls } = makeOrderFetch(live);
+  await assert.rejects(() => quoteOnly(baseParams({ fetchFn })), /errorCode/);
+  assert.equal(calls.length, 1);
 });

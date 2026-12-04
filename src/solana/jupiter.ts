@@ -39,8 +39,13 @@ export interface OrderRequest {
   outputMint: string;
   /** Raw units, as a decimal string. */
   amount: string;
-  /** Taker public key (base58) — must be the Guardian wallet. */
-  taker: string;
+  /**
+   * Taker public key (base58) — must be the Guardian wallet.
+   * Optional: omit it for the API's documented quote-only mode
+   * (GET /order without taker returns transaction: null with the
+   * quote data still present). The execution path always passes it.
+   */
+  taker?: string;
   slippageBps?: number;
 }
 
@@ -49,12 +54,20 @@ export interface OrderResponse {
   requestId: string;
   outAmount: string;
   router: string;
-  transactionVersion: number;
+  /**
+   * Live-shape note (verified 2026-12-04 against api.jup.ag):
+   * the live API does NOT send this field. It is optional here so
+   * live-shaped responses typecheck; validateOrderResponse still
+   * requires it to be 0 for the execution path (fail-closed).
+   */
+  transactionVersion?: number;
   mode?: string;
-  errorCode?: string;
+  /** Live-shape note: the live API sends a NUMBER here (e.g. 1). */
+  errorCode?: string | number;
   errorMessage?: string;
   lastValidBlockHeight?: number;
-  signatureFeePayer?: string;
+  /** Live-shape note: the live API sends null here. */
+  signatureFeePayer?: string | null;
   gasless?: boolean;
 }
 
@@ -92,33 +105,38 @@ function apiKeyHeaders(apiKey?: string): Record<string, string> {
 }
 
 /**
- * POST /order — request an unsigned swap transaction from the
- * Meta-Aggregator. Retries transient failures (429/5xx/network, 3
- * attempts with backoff); 4xx fails immediately — a bad request will
- * not fix itself by retrying. The caller MUST run
- * validateOrderResponse() on the result before signing anything.
+ * GET /order — request a quote (+ unsigned swap transaction when a
+ * taker is given) from the Meta-Aggregator. Verified live
+ * 2026-12-04: /order is a GET endpoint with query parameters — the
+ * previous POST-with-JSON-body form returns HTTP 404 from the live
+ * API. Retries transient failures (429/5xx/network, 3 attempts with
+ * backoff); 4xx fails immediately — a bad request will not fix
+ * itself by retrying. The caller MUST run validateOrderResponse()
+ * (execution) or validateQuoteResponse() (quote-only, in
+ * src/analysis/quote.ts) on the result before using it.
  */
 export async function getOrder(
   req: OrderRequest,
   opts: { apiKey?: string; fetchFn?: FetchFn } = {},
 ): Promise<OrderResponse> {
   const fetchFn = opts.fetchFn ?? globalThis.fetch;
-  const body = JSON.stringify({
+  const params = new URLSearchParams({
     amount: req.amount,
     excludeRouters: 'jupiterz',
     inputMint: req.inputMint,
-    maxSupportedTransactionVersion: 0,
+    maxSupportedTransactionVersion: '0',
     outputMint: req.outputMint,
-    slippageBps: req.slippageBps ?? 50,
-    taker: req.taker,
+    slippageBps: String(req.slippageBps ?? 50),
+    ...(req.taker !== undefined ? { taker: req.taker } : {}),
   });
+  const headers: Record<string, string> = {};
+  if (opts.apiKey) headers['x-api-key'] = opts.apiKey;
   let lastErr: Error | undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetchFn(`${JUP_V2_API}/order`, {
-        body,
-        headers: apiKeyHeaders(opts.apiKey),
-        method: 'POST',
+      const res = await fetchFn(`${JUP_V2_API}/order?${params.toString()}`, {
+        headers,
+        method: 'GET',
       });
       if (res.ok) {
         return (await res.json()) as OrderResponse;

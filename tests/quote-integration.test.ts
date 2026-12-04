@@ -141,7 +141,7 @@ test('quote-integration I1: nominal + taker + fake Jupiter → status with quote
   assert.match(result.reasons[0], /RO-02/);
   assert.equal(result.liquidity.quoteLayer.status, 'pass');
   assert.equal(calls.length, 1);
-  assert.equal(JSON.parse(calls[0].body).amount, '5000000');
+  assert.equal(new URL(calls[0].url).searchParams.get('amount'), '5000000');
   const records = readHistory(dir);
   assert.equal(records.length, 1);
   assert.equal(records[0].runId, result.runId);
@@ -242,10 +242,10 @@ test('quote-integration I5: CLI --amount-usdc 5 --json passes the string unchang
     }),
   );
   assert.equal(code, 0);
-  // The /order body carries the nominal as raw units derived from
+  // The /order query carries the nominal as raw units derived from
   // the STRING "5" — never through Number().
   assert.equal(calls.length, 1);
-  assert.equal(JSON.parse(calls[0].body).amount, '5000000');
+  assert.equal(new URL(calls[0].url).searchParams.get('amount'), '5000000');
   const parsed = JSON.parse(stdout) as Record<string, unknown>;
   assert.equal(parsed.status, 'TUNGGU');
   assert.ok(typeof parsed.runId === 'string' && parsed.runId.length > 0);

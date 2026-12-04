@@ -92,7 +92,7 @@ test('boundary N1: no /execute call in any quote scenario (success, failure, ret
   await quoteOnly(baseParams({ fetchFn: retry.fetchFn }));
   for (const { calls } of [ok, bad, retry]) {
     assert.ok(calls.length >= 1);
-    assert.ok(calls.every((c) => c.url.endsWith('/order')));
+    assert.ok(calls.every((c) => new URL(c.url).pathname === '/swap/v2/order'));
     assert.ok(!calls.some((c) => c.url.includes('/execute')));
   }
 });
@@ -229,8 +229,8 @@ test('boundary N9: two quoteOnly calls, different nominals and requestIds → no
   const q2 = await quoteOnly(baseParams({ fetchFn: second.fetchFn, amountUsdc: '2' }));
   assert.equal(q2.inAmountRaw, '2000000');
   assert.equal(q2.outAmountRaw, '400000000');
-  assert.equal(JSON.parse(first.calls[0].body).amount, '1000000');
-  assert.equal(JSON.parse(second.calls[0].body).amount, '2000000');
+  assert.equal(new URL(first.calls[0].url).searchParams.get('amount'), '1000000');
+  assert.equal(new URL(second.calls[0].url).searchParams.get('amount'), '2000000');
 });
 
 // --- N10: error/log boundary ---

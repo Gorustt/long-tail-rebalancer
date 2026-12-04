@@ -74,17 +74,18 @@ function stubConnection(overrides: Record<string, unknown> = {}) {
 }
 
 /**
- * Mock Jupiter V2 fetch: POST /order returns a valid order for the
- * request's taker; POST /execute returns a broadcast receipt. Counts
- * calls per endpoint. No other fetch is ever made.
+ * Mock Jupiter V2 fetch: GET /order returns a valid order for the
+ * request's taker (taker from the query string); POST /execute
+ * returns a broadcast receipt. Counts calls per endpoint. No other
+ * fetch is ever made.
  */
 function jupiterV2Fetch(opts: { executeThrows?: boolean; executeError?: { code: number; error: string } } = {}) {
   const calls: { endpoint: string }[] = [];
   const fetchFn = (async (url: string, init?: Record<string, unknown>) => {
-    if (url.endsWith('/order') && (init as { method?: string })?.method === 'POST') {
+    if (url.includes('/swap/v2/order?') && (init as { method?: string })?.method === 'GET') {
       calls.push({ endpoint: 'order' });
-      const body = JSON.parse(String(init?.body)) as { taker: string };
-      const order = buildMockOrderResponse(body.taker, '9950000', 'req-123');
+      const taker = new URL(url).searchParams.get('taker') ?? '';
+      const order = buildMockOrderResponse(taker, '9950000', 'req-123');
       return okJson({ ...order, lastValidBlockHeight: 123456 });
     }
     if (url.endsWith('/execute') && (init as { method?: string })?.method === 'POST') {
