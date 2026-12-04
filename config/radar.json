@@ -67,14 +67,16 @@
       "thinLiquidityUsdUnder10000": 15,
       "top10PctOver50": 20,
       "topHolderPctOver15": 20,
-      "topHolderPctOver25": 40
+      "topHolderPctOver25": 40,
+      "earlyBuyerConcentrationOver60": 20
     },
     "thresholds": {
       "thinLiquidityUsd": 10000,
       "top10HighPct": 50,
       "topHolderDangerPct": 30,
       "topHolderHighPct": 25,
-      "topHolderMediumPct": 15
+      "topHolderMediumPct": 15,
+      "earlyBuyerConcentrationHighPct": 60
     }
   },
   "schedule": {
@@ -85,5 +87,51 @@
     "slowTierMinutes": 60,
     "tokensPerCycle": 8
   },
-  "version": "p2-v1"
+  "version": "p2-v2",
+  "presets": {
+    "comment": "LOCKED 2026-12-05 (docs/flags-and-outcomes.md). A flag is written per preset whose thresholds the token meets. solPerTrade / takeProfitPct / stopLossPct / timeoutHours are the simulation's locked exit rules (P4/P5).",
+    "safe": {
+      "opportunityMin": 70,
+      "safetyMin": 85,
+      "solPerTrade": 0.25,
+      "takeProfitPct": 60,
+      "stopLossPct": -20,
+      "timeoutHours": 24
+    },
+    "balanced": {
+      "opportunityMin": 60,
+      "safetyMin": 70,
+      "solPerTrade": 0.5,
+      "takeProfitPct": 100,
+      "stopLossPct": -30,
+      "timeoutHours": 24
+    },
+    "degen": {
+      "opportunityMin": 50,
+      "safetyMin": 50,
+      "solPerTrade": 1,
+      "takeProfitPct": 200,
+      "stopLossPct": -50,
+      "timeoutHours": 24
+    }
+  },
+  "outcomes": {
+    "comment": "LOCKED 2026-12-05 (docs/flags-and-outcomes.md). Do not change after seeing data. OHLCV: 15-min candles, limit 100 (25h in one call); minute candles cannot cover 24h (limit cap < 1500, probed live 2026-12-05).",
+    "runMultiple": 2,
+    "runWindowHours": 24,
+    "leadMultiple": 1.5,
+    "latePreRisePct": 50,
+    "latePreRiseHours": 1,
+    "rugWindowHours": 6,
+    "rugPriceDropPct": 80,
+    "rugLiquidityDropPct": 70,
+    "minLiquidityUsd": 10000,
+    "ohlcvAggregateMinutes": 15,
+    "ohlcvLimit": 100,
+    "checkIntervalMinutes": 15
+  },
+  "flags": {
+    "comment": "One flag per token per preset per 24h.",
+    "cooldownHours": 24
+  }
 }

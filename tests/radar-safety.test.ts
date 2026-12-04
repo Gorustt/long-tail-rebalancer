@@ -141,7 +141,7 @@ function stubRoutes(): Map<string, unknown> {
   const routes = new Map<string, unknown>();
   const bondPool = {
     name: 'BOND / SOL',
-    pool_created_at: '2026-12-04T10:00:00Z',
+    pool_created_at: '2026-12-05T00:25:00Z',
     reserve_in_usd: 1_574,
     fdv_usd: 120_000,
     market_cap_usd: 100_000,
@@ -193,7 +193,7 @@ function stubRoutes(): Map<string, unknown> {
   routes.set(`/onchain/networks/solana/tokens/${MINT_CLEAN}/top_holders`, holdersBody([2, 1]));
   routes.set(
     `/onchain/networks/solana/tokens/${MINT_BOND}/holders_chart`,
-    chartBody([['2026-12-04T10:00:00Z', 100], ['2026-12-05T00:00:00Z', 150]]),
+    chartBody([['2026-12-05T00:25:00Z', 100], ['2026-12-05T00:30:00Z', 150]]),
   );
   routes.set(
     `/onchain/networks/solana/tokens/${MINT_CLEAN}/holders_chart`,
@@ -201,7 +201,70 @@ function stubRoutes(): Map<string, unknown> {
   );
   routes.set('/onchain/networks/solana/pools/PoolBond/ohlcv/day', ohlcvBody([[1796169600, 0.00009, 0.00011, 0.00008, 0.0001, 50_000]]));
   routes.set('/onchain/networks/solana/pools/PoolClean/ohlcv/day', ohlcvBody([[1796169600, 0.0009, 0.0011, 0.0008, 0.001, 1_000_000]]));
+  // P2-4: latest trades, one page per token (the Opportunity inputs).
+  routes.set('/onchain/networks/solana/pools/PoolBond/trades', tradesBody());
+  routes.set('/onchain/networks/solana/pools/PoolClean/trades', tradesBody());
+  // P2-4: BOND is first-seen and young (bonding curve) — the range
+  // fetch captures its first 5 minutes. The fixture has 10 equal
+  // buyers, so the top-3 concentration is 30% (no safety penalty).
+  routes.set('/onchain/networks/solana/pools/PoolBond/trades/range', earlyTradesBody());
   return routes;
+}
+
+/** Latest-trades fixture: 3 buys (3 wallets) + 1 sell. */
+function tradesBody(): Record<string, unknown> {
+  const trade = (i: number, kind: 'buy' | 'sell', wallet: string, vol: string): Record<string, unknown> => ({
+    id: `solana_1_${i}`,
+    type: 'trade',
+    attributes: {
+      block_number: 1000 + i,
+      block_timestamp: '2026-12-04T10:00:00Z',
+      tx_hash: `hash${i}`,
+      tx_from_address: wallet,
+      kind,
+      from_token_address: 'So11111111111111111111111111111111111111112',
+      to_token_address: 'TokenMint11111111111111111111111111111111',
+      from_token_amount: '1',
+      to_token_amount: '100',
+      price_from_in_usd: '64',
+      price_to_in_usd: '0.0001',
+      volume_in_usd: vol,
+    },
+  });
+  return {
+    data: [
+      trade(1, 'buy', 'BuyerA111111111111111111111111111111111', '10'),
+      trade(2, 'buy', 'BuyerB111111111111111111111111111111111', '20'),
+      trade(3, 'buy', 'BuyerC111111111111111111111111111111111', '30'),
+      trade(4, 'sell', 'SellerD11111111111111111111111111111111', '5'),
+    ],
+  };
+}
+
+/** First-5-minutes fixture: 10 equal buys from 10 wallets (top-3 = 30%). */
+function earlyTradesBody(): Record<string, unknown> {
+  const data = [];
+  for (let i = 1; i <= 10; i++) {
+    data.push({
+      id: `solana_early_${i}`,
+      type: 'trade',
+      attributes: {
+        block_number: 2000 + i,
+        block_timestamp: '2026-12-04T10:01:00Z',
+        tx_hash: `early${i}`,
+        tx_from_address: `EarlyBuyer${i}11111111111111111111111111111`,
+        kind: 'buy',
+        from_token_address: 'So11111111111111111111111111111111111111112',
+        to_token_address: 'TokenMint11111111111111111111111111111111',
+        from_token_amount: '1',
+        to_token_amount: '100',
+        price_from_in_usd: '64',
+        price_to_in_usd: '0.0001',
+        volume_in_usd: '10',
+      },
+    });
+  }
+  return { data };
 }
 
 function fakeRpc(): SafetyRpc {
@@ -233,7 +296,9 @@ test('P2-3 wiring: bonding-curve token enters the radar, labelled; safety attach
   assert.equal(bond?.graduationPct, 12.5);
   assert.ok(bond?.flags.includes('BONDING_CURVE'));
   assert.equal(bond?.safety?.score, 100);
-  assert.equal(bond?.safety?.confidence, 66.7);
+  // P2-4: the early-buyer signal is now known (10 equal buyers, top-3
+  // 30% < 60% — no penalty), so 5 of 7 signals are known: 71.4.
+  assert.equal(bond?.safety?.confidence, 71.4);
   // Clean token: every safety signal present -> 100 / 100.
   assert.equal(clean?.safety?.score, 100);
   assert.equal(clean?.safety?.confidence, 100);

@@ -197,6 +197,39 @@ function stubRoutes(nowMs: number, opts: { badAllFail?: boolean; goodPoolsFail?:
     data: { id: 'x', type: 'ohlcv_request_response', attributes: { ohlcv_list: candles }, meta: {} },
   });
   routes.set(`/onchain/networks/solana/pools/${POOL_GOOD}/ohlcv/day`, ohlcv([[1796169600, 0.009, 0.011, 0.008, 0.01, 100_000]]));
+  // P2-4: latest trades, one page per token (the Opportunity inputs).
+  const trades = (): Record<string, unknown> => {
+    const trade = (i: number, kind: 'buy' | 'sell', wallet: string, vol: string): Record<string, unknown> => ({
+      id: `solana_1_${i}`,
+      type: 'trade',
+      attributes: {
+        block_number: 1000 + i,
+        block_timestamp: '2026-12-02T10:00:00Z',
+        tx_hash: `hash${i}`,
+        tx_from_address: wallet,
+        kind,
+        from_token_address: 'So11111111111111111111111111111111111111112',
+        to_token_address: 'TokenMint11111111111111111111111111111111',
+        from_token_amount: '1',
+        to_token_amount: '100',
+        price_from_in_usd: '64',
+        price_to_in_usd: '0.001',
+        volume_in_usd: vol,
+      },
+    });
+    return {
+      data: [
+        trade(1, 'buy', 'BuyerA111111111111111111111111111111111', '10'),
+        trade(2, 'buy', 'BuyerB111111111111111111111111111111111', '20'),
+        trade(3, 'buy', 'BuyerC111111111111111111111111111111111', '30'),
+        trade(4, 'sell', 'SellerD11111111111111111111111111111111', '5'),
+      ],
+    };
+  };
+  routes.set(`/onchain/networks/solana/pools/${POOL_GOOD}/trades`, trades());
+  if (!opts.badAllFail) {
+    routes.set(`/onchain/networks/solana/pools/${POOL_BAD}/trades`, trades());
+  }
   if (!opts.badAllFail) {
     routes.set(`/onchain/networks/solana/tokens/${MINT_BAD}/top_holders`, holders([15, 5, 4, 3, 2, 1, 0.5, 0.5, 0.3, 0.2]));
     routes.set(`/onchain/networks/solana/tokens/${MINT_BAD}/holders_chart`, chart([['2026-11-25T00:00:00Z', 5_000], ['2026-12-02T00:00:00Z', 4_600]]));
@@ -297,16 +330,17 @@ test('Gate 2 (2): provenance timestamps are the real per-source fetch times', as
     const found = findCycle(historyDir, runId);
     assert.ok(found);
     const obs = found.data.observations[0].record;
-    // 5 sources (token, pools, top_holders, holders_chart, ohlcv).
-    assert.equal(obs.provenance.length, 5);
+    // 6 sources (token, pools, top_holders, holders_chart, ohlcv, trades).
+    assert.equal(obs.provenance.length, 6);
     const endpoints = obs.provenance.map((p) => p.endpoint);
     assert.ok(endpoints.some((e) => e === `/onchain/networks/solana/tokens/${MINT_GOOD}`));
     assert.ok(endpoints.some((e) => e === `/onchain/networks/solana/tokens/${MINT_GOOD}/pools`));
     assert.ok(endpoints.some((e) => e === `/onchain/networks/solana/tokens/${MINT_GOOD}/top_holders`));
     assert.ok(endpoints.some((e) => e === `/onchain/networks/solana/tokens/${MINT_GOOD}/holders_chart`));
     assert.ok(endpoints.some((e) => e === `/onchain/networks/solana/pools/${POOL_GOOD}/ohlcv/day`));
+    assert.ok(endpoints.some((e) => e === `/onchain/networks/solana/pools/${POOL_GOOD}/trades`));
     // No duplicate endpoints.
-    assert.equal(new Set(endpoints).size, 5);
+    assert.equal(new Set(endpoints).size, 6);
     // Every fetchedAt is a real receipt time: after the cycle start
     // (the stub delays each call) and a valid ISO timestamp.
     for (const p of obs.provenance) {
@@ -321,7 +355,7 @@ test('Gate 2 (2): provenance timestamps are the real per-source fetch times', as
     // (e.g. the assembly time) for all five entries would still fail
     // this assertion (all five would carry the same counter value).
     const times = obs.provenance.map((p) => p.fetchedAt);
-    assert.equal(new Set(times).size, 5, `all five fetchedAt distinct: ${times.join(', ')}`);
+    assert.equal(new Set(times).size, 6, `all six fetchedAt distinct: ${times.join(', ')}`);
     // F-5: sequentially-called endpoints complete in time order. The
     // four per-token fetches run in parallel with staggered delays
     // (token 10ms → pools 20ms → top_holders 30ms → holders_chart
@@ -385,7 +419,7 @@ test('Gate 2 (3): one token failing to fetch does not corrupt the other token', 
     const obs = found.data.observations[0].record;
     assert.equal(obs.facts.priceUsd, 0.01);
     assert.equal(obs.facts.totalReserveUsd, 100_000);
-    assert.equal(obs.provenance.length, 5);
+    assert.equal(obs.provenance.length, 6);
   } finally {
     restore();
     cleanup(dir);
@@ -534,7 +568,7 @@ test('Gate 2 (8/9): history:check passes and history is readable after a cycle',
     assert.equal(obs[0].mint, MINT_GOOD);
     assert.equal(obs[0].chainId, HISTORY_CHAIN_ID);
     assert.equal(obs[0].facts.priceUsd, 0.01);
-    assert.equal(obs[0].provenance.length, 5);
+    assert.equal(obs[0].provenance.length, 6);
   } finally {
     restore();
     cleanup(dir);

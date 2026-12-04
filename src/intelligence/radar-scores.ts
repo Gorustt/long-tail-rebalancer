@@ -24,6 +24,8 @@ export interface SafetyConfig {
     topHolderPctOver15: number;
     topHolderPctOver25: number;
     top10PctOver50: number;
+    /** Top-3 buyers' share of first-5-min buy volume over the threshold (young tokens only). */
+    earlyBuyerConcentrationOver60: number;
   };
   thresholds: {
     thinLiquidityUsd: number;
@@ -31,6 +33,8 @@ export interface SafetyConfig {
     topHolderHighPct: number;
     topHolderDangerPct: number;
     top10HighPct: number;
+    /** Top-3 share of first-5-min buy volume (%) above which the penalty applies. */
+    earlyBuyerConcentrationHighPct: number;
   };
   /** A present danger signal forces the DANGER classification. */
   dangerSignals: string[];
@@ -70,10 +74,68 @@ export interface RadarConfig {
   holdersChart: { minAgeHours: number; minPoints: number };
   schedule: { cycleMinutes: number; tokensPerCycle: number };
   credit: Record<string, unknown>;
+  /**
+   * Strategy presets (P2-4, LOCKED 2026-12-05 — see docs/flags-and-outcomes.md).
+   * A flag is written per preset whose thresholds the token meets.
+   */
+  presets: {
+    safe: PresetConfig;
+    balanced: PresetConfig;
+    degen: PresetConfig;
+  };
+  /** Locked result definitions for the evaluator (P2-4, do not change after seeing data). */
+  outcomes: OutcomesConfig;
+  /** Flag-log rules. */
+  flags: { cooldownHours: number };
 }
 
+/** One strategy preset: flag thresholds + the simulation's trade size and exit rules. */
+export interface PresetConfig {
+  /** Minimum Opportunity score to flag. */
+  opportunityMin: number;
+  /** Minimum Safety score to flag (below this, a high Opportunity is a BLOCK). */
+  safetyMin: number;
+  /** Simulated trade size in SOL (Jupiter quote only, no transaction). */
+  solPerTrade: number;
+  /** Take-profit exit: price multiple of the flag price. */
+  takeProfitPct: number;
+  /** Stop-loss exit: price drop % from the flag price (negative). */
+  stopLossPct: number;
+  /** Timeout exit in hours. */
+  timeoutHours: number;
+}
+
+export interface OutcomesConfig {
+  /** RUN: price reaches this multiple of the flag price within runWindowHours. */
+  runMultiple: number;
+  runWindowHours: number;
+  /** LEAD TIME: first time price reaches this multiple of the flag price. */
+  leadMultiple: number;
+  /** "late": the token already rose this % in the hour before the flag. */
+  latePreRisePct: number;
+  latePreRiseHours: number;
+  /** RUG window after a flag/block, in hours. */
+  rugWindowHours: number;
+  /** RUG: price falls this % (from the flag price) within the rug window. */
+  rugPriceDropPct: number;
+  /** RUG: pool liquidity falls this % (from the flag-time liquidity). */
+  rugLiquidityDropPct: number;
+  /** RUN requires pool liquidity to stay >= this USD through the window. */
+  minLiquidityUsd: number;
+  /** OHLCV candle width in minutes for outcome checks (15-min candles cover 24h in one call; minute candles cannot — the 1000-candle limit). */
+  ohlcvAggregateMinutes: number;
+  /** OHLCV candles fetched per check (100 × 15 min = 25h coverage). */
+  ohlcvLimit: number;
+  /** Outcome checks run every N minutes. */
+  checkIntervalMinutes: number;
+}
+
+/** Scorer implementation versions, recorded on every flag row so a flag is never re-scored with a newer version. */
+export const SAFETY_VERSION = 'safety-v1';
+export const OPPORTUNITY_VERSION = 'opportunity-v1';
+
 export const DEFAULT_RADAR_CONFIG: RadarConfig = {
-  version: 'p2-v1',
+  version: 'p2-v2',
   safety: {
     penalties: {
       mintAuthorityActive: 60,
@@ -83,6 +145,7 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
       topHolderPctOver15: 20,
       topHolderPctOver25: 40,
       top10PctOver50: 20,
+      earlyBuyerConcentrationOver60: 20,
     },
     thresholds: {
       thinLiquidityUsd: 10000,
@@ -90,6 +153,7 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
       topHolderHighPct: 25,
       topHolderDangerPct: 30,
       top10HighPct: 50,
+      earlyBuyerConcentrationHighPct: 60,
     },
     dangerSignals: ['mintAuthorityActive', 'freezeAuthorityActive', 'lpCreatorHeldUnlocked', 'topHolderPctOver30'],
     dangerThreshold: 50,
@@ -122,6 +186,26 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
   holdersChart: { minAgeHours: 1, minPoints: 3 },
   schedule: { cycleMinutes: 30, tokensPerCycle: 8 },
   credit: {},
+  presets: {
+    safe: { opportunityMin: 70, safetyMin: 85, solPerTrade: 0.25, takeProfitPct: 60, stopLossPct: -20, timeoutHours: 24 },
+    balanced: { opportunityMin: 60, safetyMin: 70, solPerTrade: 0.5, takeProfitPct: 100, stopLossPct: -30, timeoutHours: 24 },
+    degen: { opportunityMin: 50, safetyMin: 50, solPerTrade: 1, takeProfitPct: 200, stopLossPct: -50, timeoutHours: 24 },
+  },
+  outcomes: {
+    runMultiple: 2,
+    runWindowHours: 24,
+    leadMultiple: 1.5,
+    latePreRisePct: 50,
+    latePreRiseHours: 1,
+    rugWindowHours: 6,
+    rugPriceDropPct: 80,
+    rugLiquidityDropPct: 70,
+    minLiquidityUsd: 10000,
+    ohlcvAggregateMinutes: 15,
+    ohlcvLimit: 100,
+    checkIntervalMinutes: 15,
+  },
+  flags: { cooldownHours: 24 },
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -145,6 +229,20 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
   const fresh = isObject(d.freshness) ? d.freshness : {};
   const hc = isObject(d.holdersChart) ? d.holdersChart : {};
   const sched = isObject(d.schedule) ? d.schedule : {};
+  const presets = isObject(d.presets) ? d.presets : {};
+  const outcomes = isObject(d.outcomes) ? d.outcomes : {};
+  const flags = isObject(d.flags) ? d.flags : {};
+  const parsePreset = (raw: unknown, fallback: PresetConfig): PresetConfig => {
+    const p = isObject(raw) ? raw : {};
+    return {
+      opportunityMin: num(p.opportunityMin, fallback.opportunityMin),
+      safetyMin: num(p.safetyMin, fallback.safetyMin),
+      solPerTrade: num(p.solPerTrade, fallback.solPerTrade),
+      takeProfitPct: num(p.takeProfitPct, fallback.takeProfitPct),
+      stopLossPct: num(p.stopLossPct, fallback.stopLossPct),
+      timeoutHours: num(p.timeoutHours, fallback.timeoutHours),
+    };
+  };
   return {
     version: typeof d.version === 'string' ? d.version : def.version,
     safety: {
@@ -156,6 +254,7 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
         topHolderPctOver15: num(safetyPen.topHolderPctOver15, def.safety.penalties.topHolderPctOver15),
         topHolderPctOver25: num(safetyPen.topHolderPctOver25, def.safety.penalties.topHolderPctOver25),
         top10PctOver50: num(safetyPen.top10PctOver50, def.safety.penalties.top10PctOver50),
+        earlyBuyerConcentrationOver60: num(safetyPen.earlyBuyerConcentrationOver60, def.safety.penalties.earlyBuyerConcentrationOver60),
       },
       thresholds: {
         thinLiquidityUsd: num(safetyThr.thinLiquidityUsd, def.safety.thresholds.thinLiquidityUsd),
@@ -163,6 +262,7 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
         topHolderHighPct: num(safetyThr.topHolderHighPct, def.safety.thresholds.topHolderHighPct),
         topHolderDangerPct: num(safetyThr.topHolderDangerPct, def.safety.thresholds.topHolderDangerPct),
         top10HighPct: num(safetyThr.top10HighPct, def.safety.thresholds.top10HighPct),
+        earlyBuyerConcentrationHighPct: num(safetyThr.earlyBuyerConcentrationHighPct, def.safety.thresholds.earlyBuyerConcentrationHighPct),
       },
       dangerSignals: Array.isArray(safety.dangerSignals)
         ? (safety.dangerSignals as unknown[]).filter((s): s is string => typeof s === 'string')
@@ -206,6 +306,28 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
       tokensPerCycle: num(sched.tokensPerCycle, def.schedule.tokensPerCycle),
     },
     credit: isObject(d.credit) ? d.credit : {},
+    presets: {
+      safe: parsePreset(presets.safe, def.presets.safe),
+      balanced: parsePreset(presets.balanced, def.presets.balanced),
+      degen: parsePreset(presets.degen, def.presets.degen),
+    },
+    outcomes: {
+      runMultiple: num(outcomes.runMultiple, def.outcomes.runMultiple),
+      runWindowHours: num(outcomes.runWindowHours, def.outcomes.runWindowHours),
+      leadMultiple: num(outcomes.leadMultiple, def.outcomes.leadMultiple),
+      latePreRisePct: num(outcomes.latePreRisePct, def.outcomes.latePreRisePct),
+      latePreRiseHours: num(outcomes.latePreRiseHours, def.outcomes.latePreRiseHours),
+      rugWindowHours: num(outcomes.rugWindowHours, def.outcomes.rugWindowHours),
+      rugPriceDropPct: num(outcomes.rugPriceDropPct, def.outcomes.rugPriceDropPct),
+      rugLiquidityDropPct: num(outcomes.rugLiquidityDropPct, def.outcomes.rugLiquidityDropPct),
+      minLiquidityUsd: num(outcomes.minLiquidityUsd, def.outcomes.minLiquidityUsd),
+      ohlcvAggregateMinutes: num(outcomes.ohlcvAggregateMinutes, def.outcomes.ohlcvAggregateMinutes),
+      ohlcvLimit: num(outcomes.ohlcvLimit, def.outcomes.ohlcvLimit),
+      checkIntervalMinutes: num(outcomes.checkIntervalMinutes, def.outcomes.checkIntervalMinutes),
+    },
+    flags: {
+      cooldownHours: num(flags.cooldownHours, def.flags.cooldownHours),
+    },
   };
 }
 
@@ -238,6 +360,14 @@ export interface SafetyInput {
    * null/undefined = unknown (e.g. pool layout unverified).
    */
   lpCreatorHeldUnlocked?: boolean | null;
+  /**
+   * Top-3 buyers' share (%) of the first-5-minutes buy volume.
+   * Young tokens only (bonding curve or age < 1h): undefined = the
+   * signal does not apply (older token — not counted in the
+   * confidence denominator); null = young token, data unavailable
+   * (confidence down, score never down).
+   */
+  earlyBuyerConcentrationPct?: number | null;
 }
 
 export interface SafetyResult {
@@ -250,6 +380,8 @@ export interface SafetyResult {
 }
 
 const SAFETY_SIGNALS = 6;
+/** The early-buyer signal only applies to young tokens (7th signal when defined). */
+const SAFETY_SIGNALS_YOUNG = 7;
 
 export function scoreSafety(input: SafetyInput, cfg: RadarConfig = DEFAULT_RADAR_CONFIG): SafetyResult {
   const p = cfg.safety.penalties;
@@ -322,10 +454,23 @@ export function scoreSafety(input: SafetyInput, cfg: RadarConfig = DEFAULT_RADAR
       reasons.push('LP burned/locked or not creator-held');
     }
   });
+  // 7th signal, young tokens only: when the field is undefined the
+  // signal does not apply and the denominator stays 6 (older token).
+  // When it is defined but null, it is unavailable (confidence down).
+  const totalSignals = input.earlyBuyerConcentrationPct === undefined ? SAFETY_SIGNALS : SAFETY_SIGNALS_YOUNG;
+  if (input.earlyBuyerConcentrationPct !== undefined) {
+    check(input.earlyBuyerConcentrationPct, 'early buyer concentration', () => {
+      const pct = input.earlyBuyerConcentrationPct as number;
+      if (pct > t.earlyBuyerConcentrationHighPct) {
+        score -= p.earlyBuyerConcentrationOver60;
+        reasons.push(`Top-3 buyers took ${round1(pct)}% of first-5-min buy volume (-${p.earlyBuyerConcentrationOver60})`);
+      }
+    });
+  }
 
   return {
     score: Math.max(0, Math.min(100, round1(score))),
-    confidence: round1((known / SAFETY_SIGNALS) * 100),
+    confidence: round1((known / totalSignals) * 100),
     dangers,
     reasons,
     unavailable,

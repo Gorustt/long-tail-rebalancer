@@ -169,7 +169,7 @@ test('C1: classification — RUNNER / SAFE_QUIET / FADING / DANGER / INSUFFICIEN
 test('C2: config file loads and matches the defaults', () => {
   // The runner executes from the repo root; __dirname would point at dist/tests/.
   const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
-  assert.equal(cfg.version, 'p2-v1');
+  assert.equal(cfg.version, 'p2-v2');
   assert.equal(cfg.schedule.cycleMinutes, 30);
   assert.equal(cfg.schedule.tokensPerCycle, 8);
   assert.equal(cfg.freshness.ttlMinutes, 15);

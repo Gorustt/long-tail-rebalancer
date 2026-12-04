@@ -14,6 +14,12 @@
  * holders_chart, ohlcv on the largest pool). trades/range is
  * deliberately NOT fetched in v0 — no v0 component consumes it
  * (net flow is Topic/S4 work).
+ *
+ * P2-4 adds one latest-trades call per scored token (the Opportunity
+ * inputs: unique buyers, buy/sell ratio, tx trend) and, while a token
+ * is young (bonding curve or age < 1h) and its first 5 minutes are
+ * still fresh (pool age < 10 min), one trades/range call for those
+ * first 5 minutes (arXiv 2608.20271).
  */
 import { CoinGeckoClient, CoinGeckoError } from './coingecko';
 import { QuotaGuard } from '../analysis/quota';
@@ -32,10 +38,16 @@ import {
   fetchTopHolders,
   fetchHoldersChart,
   fetchPoolOhlcv,
+  fetchPoolTrades,
+  fetchPoolTradesRange,
+  toRangeMinute,
   Fetched,
   PoolData,
   TrendingCandidate,
 } from './fetch';
+import { computeTradeFeatures, TradeFeatures } from './trades';
+import { readSnapshotHistory, SnapshotRow } from './snapshots';
+import { evaluateFlagsForToken, FlagRow } from './flags';
 import {
   CyclePayload,
   HISTORY_CHAIN_ID,
@@ -75,7 +87,9 @@ import { isBondingCurvePhase } from './pool-state';
 import { gatherSafety, SafetyRpc } from './safety';
 import {
   scoreSafety,
+  scoreOpportunity,
   SafetyInput,
+  OpportunityInput,
   RadarConfig,
   DEFAULT_RADAR_CONFIG,
 } from './radar-scores';
@@ -190,6 +204,12 @@ export interface DiscoveryResult {
   checkpoint: CheckpointV3;
   /** Mints that got their firstSeenAt in this poll (new to the checkpoint). */
   newFirstSeenMints: string[];
+  /**
+   * P2-4: every pool the discovery step saw (trending page 1 + all
+   * new_pools pages), BEFORE the per-mint merge — the universe log.
+   * No extra calls; these are the responses already fetched.
+   */
+  discoveredPools: TrendingCandidate[];
 }
 
 /**
@@ -430,6 +450,7 @@ export async function discoverCandidates(
     discoveryWarnings: warnings,
     checkpoint,
     newFirstSeenMints: applied.newFirstSeenMints,
+    discoveredPools: [...(trending?.data ?? []), ...newPages.flatMap((p) => p.data)],
   };
 }
 
@@ -470,6 +491,14 @@ interface TokenDatasets {
   safetyEvidence?: string[];
   /** P2-3: pool kind detected from the pool account's owner program. */
   poolKind?: string | null;
+  /** P2-4: latest-trades features (one page, primary pool). null when the fetch failed. */
+  trades?: TradeFeatures | null;
+  /** P2-4: first-5-minutes trade features (trades/range, captured when first seen). */
+  earlyTrades?: TradeFeatures | null;
+  /** P2-4: receipt time of the latest-trades fetch. */
+  tradesFetchedAt?: string | null;
+  /** P2-4: previous snapshot rows for this mint (past cycles only — trend + fade inputs). */
+  history?: SnapshotRow[];
 }
 
 function largestPool(pools: PoolData[]): PoolData | null {
@@ -491,6 +520,7 @@ function oldestPool(pools: PoolData[]): PoolData | null {
 async function fetchOneToken(
   client: CoinGeckoClient,
   candidate: TrendingCandidate,
+  nowMs: number,
 ): Promise<TokenDatasets> {
   const ds: TokenDatasets = {
     candidate,
@@ -558,6 +588,47 @@ async function fetchOneToken(
     } catch (err) {
       note('pool ohlcv', err);
     }
+    // P2-4: latest trades, one page (300 rows) on the primary pool —
+    // the Opportunity inputs (unique buyers, buy/sell ratio, tx trend).
+    try {
+      const trades = await fetchPoolTrades(client, primary.address);
+      ds.trades = computeTradeFeatures(trades.data);
+      ds.tradesFetchedAt = trades.fetchedAt;
+    } catch (err) {
+      note('pool trades', err);
+      ds.trades = null;
+    }
+    // P2-4: first-5-minutes capture — when the token is young and its
+    // first 5 minutes are still fresh (pool age < 10 min). At the
+    // 15-min cadence a token is < 10 min old in at most one cycle, so
+    // this fires at most once per token. The window's end is clamped
+    // to now: a `to` in the future makes the API answer 400 (seen
+    // live 2026-12-05 on brand-new bonding tokens). When the window
+    // is empty at minute granularity (token < 1 min old) the fetch
+    // is skipped — the next cycle the window is fully in the past
+    // and the capture fires then.
+    const launchpad = ds.token?.launchpad ?? null;
+    const isBonding = launchpad !== null && isBondingCurvePhase(launchpad);
+    const oldest = oldestPool(pools);
+    const createdAt = oldest?.createdAt ?? candidate.discoveryPool.createdAt ?? null;
+    const ageHours =
+      createdAt !== null ? (nowMs - Date.parse(createdAt)) / 3_600_000 : null;
+    const isYoung = isBonding || (ageHours !== null && ageHours < 1);
+    if (isYoung && createdAt !== null && ageHours !== null && ageHours * 60 < 10) {
+      const fromMs = Date.parse(createdAt);
+      const toMs = Math.min(fromMs + 5 * 60_000, nowMs);
+      const from = toRangeMinute(new Date(fromMs).toISOString());
+      const to = toRangeMinute(new Date(toMs).toISOString());
+      if (to > from) {
+        try {
+          const early = await fetchPoolTradesRange(client, primary.address, from, to);
+          ds.earlyTrades = computeTradeFeatures(early.data);
+        } catch (err) {
+          note('early trades (first 5 min)', err);
+          ds.earlyTrades = null;
+        }
+      }
+    }
   } else {
     ds.fetchErrors.push('pool ohlcv skipped (no pool address)');
   }
@@ -603,6 +674,10 @@ export interface RadarRun {
   screenedOut: ScreenedOut[];
   failedMints: string[];
   errors: string[];
+  /** P2-4: every pool discovery saw (pre-merge) — the universe log. */
+  universePools: TrendingCandidate[];
+  /** P2-4: flag/block rows decided this cycle (chaining + cooldown happen at append time, in the CLI). */
+  flagRows: Omit<FlagRow, 'prevHash' | 'hash'>[];
 }
 
 function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfig = DEFAULT_RADAR_CONFIG): {
@@ -703,6 +778,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
   const holdersSrc = `/onchain/networks/solana/tokens/${candidate.mint}/top_holders`;
   const chartSrc = `/onchain/networks/solana/tokens/${candidate.mint}/holders_chart`;
   const ohlcvSrc = primary?.address ? `/onchain/networks/solana/pools/${primary.address}/ohlcv/day` : 'ohlcv (unavailable)';
+  const tradesSrc = primary?.address ? `/onchain/networks/solana/pools/${primary.address}/trades` : 'trades (unavailable)';
   const ts = (t: string | null): string => t ?? nowIso;
 
   const h1 = primary?.priceChangeH1 ?? candidate.discoveryPool.priceChangeH1 ?? null;
@@ -846,6 +922,73 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
   if (ds.safetyInput) {
     scored.safety = scoreSafety(ds.safetyInput, radarConfig);
   }
+  // P2-4: Opportunity — computed for every scored token (its inputs
+  // are all CoinGecko/snapshot data, no RPC). Missing inputs lower
+  // confidence only, never the score (same rule as Safety).
+  {
+    const history = ds.history ?? [];
+    const last = history.length > 0 ? history[history.length - 1] : null;
+    const pctChange = (cur: number | null, prev: number | null): number | null =>
+      cur !== null && prev !== null && prev !== 0 ? ((cur - prev) / prev) * 100 : null;
+    // Holder growth: the chart window when available; for <1h tokens
+    // the chart is empty, so the Guardian's own snapshots fill in.
+    let holderGrowth = holderTrend7dPct;
+    if (holderGrowth === null && history.length > 0 && holderCount !== null) {
+      const firstHolders = history[0].holders;
+      if (firstHolders !== null && firstHolders > 0) {
+        holderGrowth = ((holderCount - firstHolders) / firstHolders) * 100;
+      }
+    }
+    // Opportunity inputs come from the LATEST trades page (current
+    // buyer activity). The first-5-minutes features feed the Safety
+    // concentration only (and are recorded on the flag row) — the
+    // early window naturally has few buyers, so using its count here
+    // would penalise a token for being young.
+    const tradeSrc = ds.trades ?? null;
+    const tradeVolume = ds.trades?.totalVolumeUsd ?? null;
+    const tradeCount = ds.trades?.tradeCount ?? null;
+    // Fade inputs from the history (past cycles only — no lookahead).
+    let volumeDownPolls = 0;
+    if (tradeVolume !== null && last !== null && last.tradeVolumeUsd !== null) {
+      if (tradeVolume < last.tradeVolumeUsd) {
+        volumeDownPolls = 1;
+        for (let i = history.length - 1; i > 0; i--) {
+          const cur = history[i].tradeVolumeUsd;
+          const prev = history[i - 1].tradeVolumeUsd;
+          if (cur !== null && prev !== null && cur < prev) volumeDownPolls += 1;
+          else break;
+        }
+      }
+    }
+    const peakPrice = history.reduce((m, r) => (r.priceUsd !== null ? Math.max(m, r.priceUsd) : m), 0);
+    const peakLiquidity = history.reduce((m, r) => (r.liquidityUsd !== null ? Math.max(m, r.liquidityUsd) : m), 0);
+    const priceVsPeakPct =
+      priceUsd !== null && peakPrice > 0 ? ((priceUsd - peakPrice) / peakPrice) * 100 : null;
+    const liquidityVsPeakPct =
+      totalReserveUsd !== null && peakLiquidity > 0
+        ? ((totalReserveUsd - peakLiquidity) / peakLiquidity) * 100
+        : null;
+    const holderDeclining =
+      holderCount !== null && last !== null && last.holders !== null ? holderCount < last.holders : false;
+    const oppInput: OpportunityInput = {
+      ageHours: poolAgeSeconds !== null ? poolAgeSeconds / 3600 : null,
+      holderGrowthPct: holderGrowth,
+      uniqueBuyers: tradeSrc?.uniqueBuyers ?? null,
+      volumeTrendPct: pctChange(tradeVolume, last?.tradeVolumeUsd ?? null),
+      txTrendPct: pctChange(tradeCount, last?.tradeCount ?? null),
+      buySellRatio: tradeSrc?.buySellRatio ?? null,
+      liquidityTrendPct: pctChange(totalReserveUsd, last?.liquidityUsd ?? null),
+      trending: candidate.discoverySource === 'trending_pools' || candidate.alsoInOtherSource,
+      volumeDownPolls,
+      priceVsPeakPct,
+      liquidityVsPeakPct,
+      holderDeclining,
+    };
+    scored.opportunity = scoreOpportunity(oppInput, radarConfig);
+    scored.tradeVolumeUsd = tradeVolume;
+    scored.tradeCount = tradeCount;
+    if (scored.opportunity.fading && !flags.includes('FADING')) flags.push('FADING');
+  }
   // Attach the advice inputs for the second pass (duplicate detection
   // re-classifies with symbolDuplicate=true, same other inputs).
   const adviceInput: AdviceInput = {
@@ -898,6 +1041,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
   if (ds.holdersFetchedAt) provenance.push({ endpoint: holdersSrc, fetchedAt: ds.holdersFetchedAt, timeSource: 'receipt' });
   if (ds.chartFetchedAt) provenance.push({ endpoint: chartSrc, fetchedAt: ds.chartFetchedAt, timeSource: 'receipt' });
   if (ds.ohlcvFetchedAt) provenance.push({ endpoint: ohlcvSrc, fetchedAt: ds.ohlcvFetchedAt, timeSource: 'receipt' });
+  if (ds.tradesFetchedAt) provenance.push({ endpoint: tradesSrc, fetchedAt: ds.tradesFetchedAt, timeSource: 'receipt' });
   const observation: RadarObservation = {
     mint: candidate.mint,
     facts: scored.facts,
@@ -936,6 +1080,12 @@ export interface RadarOptions {
   rpc?: SafetyRpc;
   /** P2-3: radar thresholds/weights (default: DEFAULT_RADAR_CONFIG). */
   radarConfig?: RadarConfig;
+  /**
+   * P2-4: sha256 of config/radar.json, recorded on every flag row so a
+   * flag is traceable to the exact locked config it was written with.
+   * The CLI computes it; tests pass 'test-config' or omit it.
+   */
+  configHash?: string;
 }
 
 export async function runRadar(
@@ -987,6 +1137,13 @@ export async function runRadar(
 
   const radarConfig = opts.radarConfig ?? DEFAULT_RADAR_CONFIG;
 
+  // P2-4: previous snapshot rows for the trend + fade inputs. Read
+  // BEFORE scoring: the snapshot file is written by the CLI after
+  // runRadar returns, so it holds only PAST cycles (no lookahead).
+  const historyByMint: Map<string, SnapshotRow[]> = opts.stateDir
+    ? readSnapshotHistory(opts.stateDir, new Set(candidates.map((c) => c.mint)))
+    : new Map();
+
   // Fetch per-token data, 4 at a time (gentle on the API). When an RPC
   // is provided (P2-3), the safety inputs are gathered per token right
   // after its CoinGecko fetches resolve (they need the primary pool).
@@ -995,10 +1152,19 @@ export async function runRadar(
     const batch = candidates.slice(i, i + 4);
     const results = await Promise.all(
       batch.map(async (c) => {
-        const ds = await fetchOneToken(client, c);
+        const ds = await fetchOneToken(client, c, nowMs);
+        ds.history = historyByMint.get(c.mint) ?? [];
         if (opts.rpc) {
           const pools = ds.pools.length > 0 ? ds.pools : [c.discoveryPool];
           const primaryPool = largestPool(pools);
+          // Young = bonding curve or pool age < 1h (the early-buyer
+          // signal only applies to young tokens).
+          const launchpad = ds.token?.launchpad ?? null;
+          const isBonding = launchpad !== null && isBondingCurvePhase(launchpad);
+          const oldest = oldestPool(pools);
+          const createdAt = oldest?.createdAt ?? c.discoveryPool.createdAt ?? null;
+          const ageHours = createdAt !== null ? (nowMs - Date.parse(createdAt)) / 3_600_000 : null;
+          const isYoung = isBonding || (ageHours !== null && ageHours < 1);
           const gathered = await gatherSafety({
             mint: c.mint,
             primaryPoolAddress: primaryPool?.address ?? null,
@@ -1007,6 +1173,8 @@ export async function runRadar(
             totalReserveUsd: ds.token?.totalReserveUsd ?? null,
             rpc: opts.rpc,
             config: radarConfig,
+            earlyTrades: ds.earlyTrades ?? null,
+            isYoung,
           });
           ds.safetyInput = gathered.input;
           ds.safetyEvidence = gathered.evidence;
@@ -1085,6 +1253,22 @@ export async function runRadar(
     droppedCandidates: discovery.droppedCandidates,
     stats,
   };
+  // P2-4: flag/block decisions for the RANKED tokens (the snapshot's
+  // top N). The early-trade summary comes from the token's datasets.
+  const datasetsByMint = new Map(datasets.map((d) => [d.candidate.mint, d]));
+  const configHash = opts.configHash ?? 'unknown';
+  const flagRows: Omit<FlagRow, 'prevHash' | 'hash'>[] = [];
+  for (const t of ranked) {
+    const ds = datasetsByMint.get(t.mint);
+    const early = ds?.earlyTrades
+      ? {
+          uniqueBuyers: ds.earlyTrades.uniqueBuyers,
+          buySellRatio: ds.earlyTrades.buySellRatio,
+          top3BuyerConcentrationPct: ds.earlyTrades.top3BuyerConcentrationPct,
+        }
+      : null;
+    flagRows.push(...evaluateFlagsForToken(t, radarConfig, configHash, nowIso, early));
+  }
   return {
     snapshot,
     startedAt: nowIso,
@@ -1094,6 +1278,8 @@ export async function runRadar(
     screenedOut,
     failedMints: [],
     errors: [],
+    universePools: discovery.discoveredPools,
+    flagRows,
   };
 }
 

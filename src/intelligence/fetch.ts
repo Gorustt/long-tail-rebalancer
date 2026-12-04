@@ -29,6 +29,8 @@ export interface PoolData {
   /** CoinGecko dex id (from relationships.dex), e.g. 'raydium', 'pumpswap', 'pump-fun', 'meteora-damm-v2'. */
   dexId?: string | null;
   createdAt: string | null;
+  /** Base token price in USD (base_token_price_usd). null when the pool object omits it. */
+  priceUsd?: number | null;
   reserveUsd: number | null;
   marketCapUsd: number | null;
   fdvUsd: number | null;
@@ -38,6 +40,28 @@ export interface PoolData {
   uniqueTradersH24: number | null;
   buysH24: number | null;
   sellsH24: number | null;
+}
+
+/**
+ * One pool trade (verified live 2026-12-05 on the QI pool: 300 rows,
+ * attributes carry kind 'buy'/'sell', tx_from_address, volume_in_usd).
+ * For a BUY the buyer pays the quote token (SOL) and receives the base
+ * token; for a SELL the seller sends the base token. The wallet in
+ * tx_from_address is the buyer on a buy and the seller on a sell.
+ */
+export interface TradeData {
+  blockNumber: number | null;
+  blockTimestamp: string | null;
+  txHash: string | null;
+  txFromAddress: string | null;
+  kind: 'buy' | 'sell' | null;
+  fromTokenAddress: string | null;
+  toTokenAddress: string | null;
+  fromTokenAmount: number | null;
+  toTokenAmount: number | null;
+  priceFromUsd: number | null;
+  priceToUsd: number | null;
+  volumeUsd: number | null;
 }
 
 export interface TrendingCandidate {
@@ -156,6 +180,7 @@ export function parsePoolAttributes(a: unknown): PoolData {
     name: str(r.name),
     dexId: null,
     createdAt: iso(r.pool_created_at),
+    priceUsd: num(r.base_token_price_usd),
     reserveUsd: num(r.reserve_in_usd),
     marketCapUsd: num(r.market_cap_usd),
     fdvUsd: num(r.fdv_usd),
@@ -166,6 +191,32 @@ export function parsePoolAttributes(a: unknown): PoolData {
     buysH24: num(h24.buys),
     sellsH24: num(h24.sells),
   };
+}
+
+export function parseTradeAttributes(a: unknown): TradeData {
+  const r = asRecord(a) ?? {};
+  const kind = str(r.kind);
+  return {
+    blockNumber: num(r.block_number),
+    blockTimestamp: iso(r.block_timestamp),
+    txHash: str(r.tx_hash),
+    txFromAddress: str(r.tx_from_address),
+    kind: kind === 'buy' || kind === 'sell' ? kind : null,
+    fromTokenAddress: str(r.from_token_address),
+    toTokenAddress: str(r.to_token_address),
+    fromTokenAmount: num(r.from_token_amount),
+    toTokenAmount: num(r.to_token_amount),
+    priceFromUsd: num(r.price_from_in_usd),
+    priceToUsd: num(r.price_to_in_usd),
+    volumeUsd: num(r.volume_in_usd),
+  };
+}
+
+function parseTradeItems(body: unknown): TradeData[] {
+  const items = Array.isArray(asRecord(body)?.data) ? (asRecord(body)?.data as unknown[]) : [];
+  return items
+    .map((it) => parseTradeAttributes(asRecord(it)?.attributes))
+    .filter((t) => t.txHash !== null || t.blockTimestamp !== null);
 }
 
 function mintFromTokenId(id: unknown): string | null {
@@ -392,9 +443,13 @@ export async function fetchHoldersChart(
 export async function fetchPoolOhlcv(
   client: CoinGeckoClient,
   poolAddress: string,
+  opts: { timeframe?: 'day' | 'hour' | 'minute'; aggregate?: number; limit?: number } = {},
 ): Promise<Fetched<OhlcvData>> {
-  const source = `/onchain/networks/solana/pools/${poolAddress}/ohlcv/day`;
-  const body = await client.get(source, { aggregate: '1', limit: '5' });
+  const timeframe = opts.timeframe ?? 'day';
+  const aggregate = opts.aggregate ?? 1;
+  const limit = opts.limit ?? 5;
+  const source = `/onchain/networks/solana/pools/${poolAddress}/ohlcv/${timeframe}`;
+  const body = await client.get(source, { aggregate: String(aggregate), limit: String(limit) });
   const fetchedAt = new Date().toISOString();
   const attrs = asRecord(asRecord(asRecord(body)?.data)?.attributes) ?? {};
   const raw = Array.isArray(attrs.ohlcv_list) ? (attrs.ohlcv_list as unknown[]) : [];
@@ -413,4 +468,46 @@ export async function fetchPoolOhlcv(
   }
   candles.sort((a, b) => b.ts - a.ts);
   return { data: { candles }, fetchedAt, source };
+}
+
+/**
+ * Latest pool trades, one page (300 rows — the P2-2 rule: one page per
+ * token per cycle). Used for the Opportunity inputs (unique buyers,
+ * buy/sell ratio) and the tx trend. Verified live 2026-12-05.
+ *
+ * Endpoint: GET /onchain/networks/solana/pools/{pool}/trades.
+ */
+export async function fetchPoolTrades(
+  client: CoinGeckoClient,
+  poolAddress: string,
+): Promise<Fetched<TradeData[]>> {
+  const source = `/onchain/networks/solana/pools/${poolAddress}/trades`;
+  const body = await client.get(source);
+  const fetchedAt = new Date().toISOString();
+  return { data: parseTradeItems(body), fetchedAt, source };
+}
+
+/**
+ * Trades in a time window (first page, up to 100 rows — enough for the
+ * first-5-minutes features). The range endpoint takes `from`/`to` as
+ * ISO datetimes in the form YYYY-MM-DDTHH:MM (no seconds, no Z — the
+ * API answers 400 otherwise; probed live 2026-12-05).
+ *
+ * Endpoint: GET /onchain/networks/solana/pools/{pool}/trades/range.
+ */
+export async function fetchPoolTradesRange(
+  client: CoinGeckoClient,
+  poolAddress: string,
+  fromIsoMinute: string,
+  toIsoMinute: string,
+): Promise<Fetched<TradeData[]>> {
+  const source = `/onchain/networks/solana/pools/${poolAddress}/trades/range`;
+  const body = await client.get(source, { from: fromIsoMinute, to: toIsoMinute });
+  const fetchedAt = new Date().toISOString();
+  return { data: parseTradeItems(body), fetchedAt, source };
+}
+
+/** Format an ISO timestamp as YYYY-MM-DDTHH:MM (the trades/range parameter form). */
+export function toRangeMinute(isoTs: string): string {
+  return isoTs.slice(0, 16);
 }

@@ -481,6 +481,40 @@ function ohlcvBody(candles: number[][]): Record<string, unknown> {
 }
 
 /**
+ * P2-4 trades fixture: 3 buys from 3 distinct wallets + 1 sell.
+ * Features: uniqueBuyers 3, buySellRatio 0.75, top-3 concentration
+ * 100% of buy volume, 4 trades, $65 volume.
+ */
+function tradesBody(): Record<string, unknown> {
+  const trade = (i: number, kind: 'buy' | 'sell', wallet: string, vol: string): Record<string, unknown> => ({
+    id: `solana_1_${i}`,
+    type: 'trade',
+    attributes: {
+      block_number: 1000 + i,
+      block_timestamp: '2026-12-02T10:00:00Z',
+      tx_hash: `hash${i}`,
+      tx_from_address: wallet,
+      kind,
+      from_token_address: 'So11111111111111111111111111111111111111112',
+      to_token_address: 'TokenMint11111111111111111111111111111111',
+      from_token_amount: '1',
+      to_token_amount: '100',
+      price_from_in_usd: '64',
+      price_to_in_usd: '0.001',
+      volume_in_usd: vol,
+    },
+  });
+  return {
+    data: [
+      trade(1, 'buy', 'BuyerA111111111111111111111111111111111', '10'),
+      trade(2, 'buy', 'BuyerB111111111111111111111111111111111', '20'),
+      trade(3, 'buy', 'BuyerC111111111111111111111111111111111', '30'),
+      trade(4, 'sell', 'SellerD11111111111111111111111111111111', '5'),
+    ],
+  };
+}
+
+/**
  * Route key with serialized params (v1.1 §6.1): the stub must
  * distinguish page=1 from page=2 for pagination tests. Routes
  * registered under a plain path still match any params (fallback),
@@ -572,6 +606,10 @@ function stubRoutes(): Map<string, unknown> {
     '/onchain/networks/solana/pools/PoolC1/ohlcv/day',
     ohlcvBody([[1796169600, 0.0002, 0.0003, 0.0001, 0.00025, 10_000]]),
   );
+  // P2-4: latest trades, one page per token (the Opportunity inputs).
+  routes.set('/onchain/networks/solana/pools/PoolA1/trades', tradesBody());
+  routes.set('/onchain/networks/solana/pools/PoolB1/trades', tradesBody());
+  routes.set('/onchain/networks/solana/pools/PoolC1/trades', tradesBody());
   return routes;
 }
 
@@ -588,7 +626,8 @@ test('pipeline (stub): A ranks first (75.0, INVESTIGATE), B second (32.7, HIGH R
     scored: 2,
     // MVP-P0-1: runRadar now makes one extra discovery call
     // (fetchNewPools page 1, empty in this fixture) — 16 → 17.
-    apiCalls: 17,
+    // P2-4: +1 latest-trades call per token (3 tokens) — 17 → 20.
+    apiCalls: 20,
     discoveredPoolsTrending: 4,
     discoveredPoolsNew: 0,
     droppedCandidates: 0,
@@ -837,6 +876,8 @@ function addTokenRoutes(routes: Map<string, unknown>, t: FixtureToken, extraPool
   routes.set(`/onchain/networks/solana/tokens/${t.mint}/top_holders`, holdersBody([10, 5, 4, 3, 2, 2, 1.5, 1, 0.8, 0.7]));
   routes.set(`/onchain/networks/solana/tokens/${t.mint}/holders_chart`, chartBody([['2026-11-25T00:00:00Z', 100_000], ['2026-12-02T00:00:00Z', 98_000]]));
   routes.set(`/onchain/networks/solana/pools/${t.poolAddress}/ohlcv/day`, ohlcvBody([[1796169600, 0.0009, 0.0011, 0.0008, 0.001, 1_000_000]]));
+  // P2-4: latest trades, one page per token (the Opportunity inputs).
+  routes.set(`/onchain/networks/solana/pools/${t.poolAddress}/trades`, tradesBody());
 }
 
 /** Token-detail paths fetched, in order (the selection order). */
@@ -1016,8 +1057,10 @@ test('T5: allocation MVP-P0-1-SLOT — 12 new + 7 trending → 4 newest new + 4 
     distinctTokens: 19,
     screenedOut: 0,
     scored: 8,
-    // 2 discovery calls + 8 tokens × 5 calls.
-    apiCalls: 42,
+    // 2 discovery calls + 8 tokens × 6 calls (P2-4 adds latest trades)
+    // + 4 first-5-min range calls (the 4 selected NEW tokens were
+    // created 10:26-10:29, i.e. < 10 min old at the 10:30 run).
+    apiCalls: 54,
     discoveredPoolsTrending: 7,
     discoveredPoolsNew: 12,
     droppedCandidates: 11,
@@ -1841,6 +1884,8 @@ function addTokenRoutesNoPools(routes: Map<string, unknown>, t: FixtureToken): v
   routes.set(`/onchain/networks/solana/tokens/${t.mint}/top_holders`, holdersBody([10, 5, 4, 3, 2, 2, 1.5, 1, 0.8, 0.7]));
   routes.set(`/onchain/networks/solana/tokens/${t.mint}/holders_chart`, chartBody([['2026-11-25T00:00:00Z', 100_000], ['2026-12-02T00:00:00Z', 98_000]]));
   routes.set(`/onchain/networks/solana/pools/${t.poolAddress}/ohlcv/day`, ohlcvBody([[1796169600, 0.0009, 0.0011, 0.0008, 0.001, 1_000_000]]));
+  // P2-4: latest trades, one page per token (the Opportunity inputs).
+  routes.set(`/onchain/networks/solana/pools/${t.poolAddress}/trades`, tradesBody());
 }
 
 test('T21: new_pools-source candidate, pools fetch fails → provenance cites new_pools with its receipt', async () => {
@@ -2118,9 +2163,10 @@ test('T55: run succeeds → delta recorded exactly once (store used increases by
     const code = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard });
     assert.equal(code, 0);
     // Baseline stub: ping 1 + /key 1 + trending 1 + new_pools 1 +
-    // per-token 15 (A/B/C × 5) = 19 calls; callsBefore was 0.
-    assert.equal(client.callCount, 19, 'call delta is 19');
-    assert.equal(await usedOf(storeFile), 19, 'store used increased by exactly the delta (once, not twice)');
+    // per-token 18 (A/B/C × 6, P2-4 adds latest trades) = 22 calls;
+    // callsBefore was 0.
+    assert.equal(client.callCount, 22, 'call delta is 22');
+    assert.equal(await usedOf(storeFile), 22, 'store used increased by exactly the delta (once, not twice)');
   } finally {
     restore();
   }
@@ -2143,11 +2189,11 @@ test('T56: run fails (runRadar throws after API calls) → delta still recorded;
     const guard = guardForClient(client, storeFile);
     const code = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard });
     assert.equal(code, 1, 'failed cycle, exit 1');
-    // ping 1 + /key 1 + trending 1 + new_pools 1 + per-token 5
-    // (token, pools, top_holders, holders_chart, ohlcv — all attempted,
-    // all failed, but each counts) = 9 calls, still recorded.
-    assert.equal(client.callCount, 9, 'call delta is 9');
-    assert.equal(await usedOf(storeFile), 9, 'delta recorded even though the run failed');
+    // ping 1 + /key 1 + trending 1 + new_pools 1 + per-token 6
+    // (token, pools, top_holders, holders_chart, ohlcv, trades — all
+    // attempted, all failed, but each counts) = 10 calls, still recorded.
+    assert.equal(client.callCount, 10, 'call delta is 10');
+    assert.equal(await usedOf(storeFile), 10, 'delta recorded even though the run failed');
     // The main error is preserved in the failed-cycle record (disk).
     const found = findCycle(historyDir, runId);
     assert.ok(found, 'failed cycle recorded');
@@ -2256,14 +2302,14 @@ test('T59: exactly-once across exit paths — guard absent → no recording; ret
       const guard = guardForClient(client, storeFile);
       const code1 = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard });
       assert.equal(code1, 0);
-      assert.equal(await usedOf(storeFile), 19, 'first run: delta recorded once');
+      assert.equal(await usedOf(storeFile), 22, 'first run: delta recorded once');
       // Second run with the same runId takes the retry path (already
       // committed) — it never reaches the accounting finally.
       const client2 = new CoinGeckoClient(new StubTransport(commandRoutes({ used: 100, limit: 500_000 })));
       const guard2 = guardForClient(client2, storeFile);
       const code2 = await runRadarCommand(client2, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard2 });
       assert.equal(code2, 0, 'retry path verifies the committed cycle');
-      assert.equal(await usedOf(storeFile), 19, 'retry path: no second recording');
+      assert.equal(await usedOf(storeFile), 22, 'retry path: no second recording');
     } finally {
       restore();
     }
@@ -2284,7 +2330,7 @@ test('T59: exactly-once across exit paths — guard absent → no recording; ret
       const guard = guardForClient(client, storeFile);
       const code = await runRadarCommand(client, parseArgs(['--run-id', runId]), { historyDir, snapshotPath, stateDir, nowMs, quotaGuard: guard });
       assert.equal(code, 1);
-      assert.equal(await usedOf(storeFile), 9, 'failed run: delta recorded exactly once');
+      assert.equal(await usedOf(storeFile), 10, 'failed run: delta recorded exactly once');
     } finally {
       restore();
     }

@@ -78,7 +78,7 @@ export type ScoreStatus = 'PROVISIONAL' | 'FINAL';
 
 export type ConfidenceBand = 'FULL' | 'LOW_CONFIDENCE' | 'INSUFFICIENT_DATA';
 
-import { SafetyResult } from './radar-scores';
+import { SafetyResult, OpportunityResult } from './radar-scores';
 
 export interface ScoredToken {
   /** Token mint address — identity is (solana, mint), never the symbol. */
@@ -92,10 +92,16 @@ export interface ScoredToken {
   /**
    * P2 two-score layer (set only when the data was gathered):
    * `safety` when the RPC safety inputs were gathered (P2-3);
-   * `phase`/`graduationPct` when the token carries launchpad_details.
+   * `phase`/`graduationPct` when the token carries launchpad_details;
+   * `opportunity` when the P2-4 Opportunity scorer ran (always, since
+   * its inputs are all CoinGecko/snapshot data — no RPC needed).
    * Absent in v0-only runs, so existing snapshots are unchanged.
    */
   safety?: SafetyResult;
+  opportunity?: OpportunityResult;
+  /** Latest-trades page volume/count (P2-4 trend inputs, recorded on the snapshot row). */
+  tradeVolumeUsd?: number | null;
+  tradeCount?: number | null;
   phase?: 'bonding-curve' | 'migrated' | 'other';
   graduationPct?: number | null;
   components: ComponentResult[];

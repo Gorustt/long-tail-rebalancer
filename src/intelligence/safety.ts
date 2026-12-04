@@ -126,6 +126,19 @@ export async function gatherSafety(args: {
   totalReserveUsd: number | null;
   rpc: SafetyRpc;
   config?: RadarConfig;
+  /**
+   * P2-4: first-5-minutes trade features (top-3 buyer concentration).
+   * Only meaningful for young tokens; see `isYoung` below.
+   */
+  earlyTrades?: { top3BuyerConcentrationPct: number | null } | null;
+  /**
+   * P2-4: true when the token is young (bonding curve, or pool age
+   * < 1h). When false the early-buyer signal does not apply (the
+   * field stays undefined — not counted in the confidence
+   * denominator); when true and the features are missing it is null
+   * (unavailable — confidence down, score never down).
+   */
+  isYoung?: boolean;
 }): Promise<GatheredSafety> {
   const cfg = args.config ?? DEFAULT_RADAR_CONFIG;
   const evidence: string[] = [];
@@ -235,6 +248,19 @@ export async function gatherSafety(args: {
     }
   } else {
     evidence.push('top holders: unavailable (top_holders fetch failed)');
+  }
+
+  // 5. Early-buyer concentration (P2-4, young tokens only). The
+  // first-5-minutes features are computed by the radar from the
+  // trades/range fetch; when the token is young and the features are
+  // missing, the signal is null (unavailable). When the token is not
+  // young the field stays undefined — the signal does not apply and
+  // is not counted in the confidence denominator.
+  if (args.isYoung === true) {
+    input.earlyBuyerConcentrationPct = args.earlyTrades?.top3BuyerConcentrationPct ?? null;
+    if (input.earlyBuyerConcentrationPct === null) {
+      evidence.push('early buyer concentration: unavailable (first-5-min trades not captured)');
+    }
   }
 
   return { input, poolKind, poolState, evidence };

@@ -33,7 +33,7 @@
  * a response body, never a key.
  */
 import * as path from 'path';
-import { existsSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { randomBytes } from 'crypto';
 import {
   CoinGeckoClient,
@@ -43,6 +43,11 @@ import {
 } from './coingecko';
 import { runRadar, buildCyclePayload, MAX_TOKENS, RadarRun } from './radar';
 import { readCheckpoint, CheckpointCorruptError } from './discovery-checkpoint';
+import { appendSnapshotRows } from './snapshots';
+import { appendUniverseRows } from './universe';
+import { appendFlagRows, sha256Hex } from './flags';
+import { checkOpenOutcomes } from './outcomes';
+import { DEFAULT_RADAR_CONFIG, loadRadarConfig, RadarConfig } from './radar-scores';
 import { connectionToSafetyRpc, SafetyRpc } from './safety';
 import { getConnection } from '../solana/wallet';
 import { QuotaStore } from '../analysis/quota-store';
@@ -210,6 +215,24 @@ export interface RadarCommandOptions {
    * mainnet Connection adapter; tests pass a fake or none.
    */
   rpc?: SafetyRpc;
+  /**
+   * Backtest snapshots (P2-4/P5): when true, one compact row per
+   * scored token is appended to state/snapshots/YYYY-MM-DD.jsonl.
+   * Opt-in (same pattern as the quota guard): the production entry
+   * (main) always passes true; tests pass nothing, so the fixture
+   * runs never pollute the real dataset.
+   */
+  snapshotRows?: boolean;
+  /** P2-4: when true, one universe row per discovered pool is appended to state/universe/YYYY-MM-DD.jsonl. */
+  universeRows?: boolean;
+  /** P2-4: when true, flag/block rows are appended to state/flags/YYYY-MM-DD.jsonl (chained hash, 24h cooldown). */
+  flagRows?: boolean;
+  /** P2-4: when true, open flags' outcomes are checked (OHLCV + fresh reserve, 2-3 calls per open flag). */
+  outcomeCheck?: boolean;
+  /** P2-4: sha256 of config/radar.json, recorded on every flag row (computed by main()). */
+  configHash?: string;
+  /** P2-4: radar config (loaded from config/radar.json by main(); defaults when absent). */
+  radarConfig?: RadarConfig;
 }
 
 /**
@@ -329,6 +352,8 @@ export async function runRadarCommand(
         checkpointWarnings: checkpointLoad.warnings,
         quotaGuard: opts.quotaGuard,
         rpc: opts.rpc,
+        configHash: opts.configHash,
+        radarConfig: opts.radarConfig,
       });
     } finally {
       const delta = client.callCount - callsBefore;
@@ -361,6 +386,48 @@ export async function runRadarCommand(
     }
     const payload = buildCyclePayload(run, runId);
     const result = runCycle(historyDir, payload, { snapshotPath });
+    // Backtest snapshots (P2-4/P5): one compact row per scored token.
+    // Opt-in (main() passes snapshotRows: true); never fails the cycle.
+    if (opts.snapshotRows === true) {
+      try {
+        const rowsPath = appendSnapshotRows(stateDir, run, runId);
+        console.log(`Backtest rows: ${rowsPath}`);
+      } catch (err) {
+        console.warn(`WARNING: backtest snapshot append failed: ${(err as Error).message}`);
+      }
+    }
+    // Universe log (P2-4): every pool discovery saw, from the
+    // responses already fetched. Opt-in; never fails the cycle.
+    if (opts.universeRows === true) {
+      try {
+        const u = appendUniverseRows(stateDir, run.universePools, startedAt, runId);
+        console.log(`Universe rows: ${u.rows} pools -> ${u.filePath}`);
+      } catch (err) {
+        console.warn(`WARNING: universe log append failed: ${(err as Error).message}`);
+      }
+    }
+    // Flag/block log (P2-4): chained hash + 24h cooldown, enforced
+    // at append time. Opt-in; never fails the cycle.
+    if (opts.flagRows === true) {
+      try {
+        const cfg = opts.radarConfig ?? DEFAULT_RADAR_CONFIG;
+        const f = appendFlagRows(stateDir, run.flagRows, cfg, nowMs);
+        console.log(`Flag rows: ${f.written} written, ${f.skipped} skipped (cooldown) -> ${f.filePath}`);
+      } catch (err) {
+        console.warn(`WARNING: flag log append failed: ${(err as Error).message}`);
+      }
+    }
+    // Outcome check (P2-4): open flags only, 2-3 calls each, zero
+    // calls when nothing is open. Opt-in; never fails the cycle.
+    if (opts.outcomeCheck === true) {
+      try {
+        const cfg = opts.radarConfig ?? DEFAULT_RADAR_CONFIG;
+        const oc = await checkOpenOutcomes(client, stateDir, cfg, nowMs);
+        if (oc.checked > 0) console.log(`Outcome check: ${oc.checked} open flag(s) checked`);
+      } catch (err) {
+        console.warn(`WARNING: outcome check failed: ${(err as Error).message}`);
+      }
+    }
     if (args.json) {
       console.log(JSON.stringify(run.snapshot, null, 2));
     } else {
@@ -459,7 +526,28 @@ async function main(): Promise<number> {
   // public default). Tests call runRadarCommand directly and pass no
   // RPC, so they never touch the network.
   const rpc = connectionToSafetyRpc(getConnection('mainnet-beta', process.env.SOLANA_RPC_URL));
-  return runRadarCommand(client, args, { quotaGuard, rpc });
+  // P2-4: the locked config (config/radar.json) + its hash, recorded
+  // on every flag row. A missing/unreadable file falls back to the
+  // in-code defaults (kept in sync by the C2 test) with hash 'unknown'.
+  let radarConfig: RadarConfig = DEFAULT_RADAR_CONFIG;
+  let configHash = 'unknown';
+  try {
+    const configPath = path.join(process.cwd(), 'config', 'radar.json');
+    radarConfig = loadRadarConfig(configPath);
+    configHash = sha256Hex(readFileSync(configPath, 'utf8'));
+  } catch {
+    // Defaults + 'unknown' hash (the flag rows still record the version).
+  }
+  return runRadarCommand(client, args, {
+    quotaGuard,
+    rpc,
+    snapshotRows: true,
+    universeRows: true,
+    flagRows: true,
+    outcomeCheck: true,
+    radarConfig,
+    configHash,
+  });
 }
 
 if (require.main === module) {
