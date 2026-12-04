@@ -26,6 +26,8 @@ import { CoinGeckoClient } from './coingecko';
 export interface PoolData {
   address: string | null;
   name: string | null;
+  /** CoinGecko dex id (from relationships.dex), e.g. 'raydium', 'pumpswap', 'pump-fun', 'meteora-damm-v2'. */
+  dexId?: string | null;
   createdAt: string | null;
   reserveUsd: number | null;
   marketCapUsd: number | null;
@@ -75,6 +77,18 @@ export interface TokenData {
   fdvUsd: number | null;
   totalReserveUsd: number | null;
   volumeH24: number | null;
+  /**
+   * Launchpad (pump.fun) details, when the token is a launchpad token.
+   * null when the response carries no launchpad_details. The bonding-curve
+   * phase rule (verified 2026-12-05): completed == false (graduation < 100%)
+   * means the token is still on the bonding curve; completed == true means
+   * it migrated, and migratedPoolAddress is the destination pool.
+   */
+  launchpad?: {
+    completed: boolean | null;
+    graduationPct: number | null;
+    migratedPoolAddress: string | null;
+  } | null;
 }
 
 export interface TopHoldersData {
@@ -140,6 +154,7 @@ export function parsePoolAttributes(a: unknown): PoolData {
   return {
     address: str(r.address),
     name: str(r.name),
+    dexId: null,
     createdAt: iso(r.pool_created_at),
     reserveUsd: num(r.reserve_in_usd),
     marketCapUsd: num(r.market_cap_usd),
@@ -280,6 +295,7 @@ export async function fetchToken(
     : null;
   const a = attrs ?? {};
   const vol = asRecord(a.volume_usd) ?? {};
+  const launch = asRecord(a.launchpad_details);
   return {
     data: {
       address: str(a.address),
@@ -290,6 +306,14 @@ export async function fetchToken(
       fdvUsd: num(a.fdv_usd),
       totalReserveUsd: num(a.total_reserve_in_usd),
       volumeH24: num(vol.h24),
+      launchpad:
+        launch === null
+          ? null
+          : {
+              completed: typeof launch.completed === 'boolean' ? launch.completed : null,
+              graduationPct: num(launch.graduation_percentage),
+              migratedPoolAddress: str(launch.migrated_destination_pool_address),
+            },
     },
     fetchedAt,
     source,
@@ -307,7 +331,13 @@ export async function fetchTokenPools(
     ? (asRecord(body)?.data as unknown[])
     : [];
   const pools = items
-    .map((it) => parsePoolAttributes(asRecord(it)?.attributes))
+    .map((it) => {
+      const pool = parsePoolAttributes(asRecord(it)?.attributes);
+      // Dex id lives in relationships.dex.data.id, not in attributes.
+      const dex = asRecord(asRecord(asRecord(it)?.relationships)?.dex)?.data;
+      pool.dexId = str(asRecord(dex)?.id);
+      return pool;
+    })
     .filter((p) => p.address !== null);
   return { data: pools, fetchedAt, source };
 }

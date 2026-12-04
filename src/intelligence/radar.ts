@@ -71,6 +71,14 @@ import {
   detectSymbolDuplicates,
   Agreement,
 } from './score';
+import { isBondingCurvePhase } from './pool-state';
+import { gatherSafety, SafetyRpc } from './safety';
+import {
+  scoreSafety,
+  SafetyInput,
+  RadarConfig,
+  DEFAULT_RADAR_CONFIG,
+} from './radar-scores';
 
 export const MAX_TOKENS = 8;
 
@@ -456,6 +464,12 @@ interface TokenDatasets {
    * observation was assembled — never the cycle start time.
    */
   assembledAt: string | null;
+  /** P2-3: gathered safety inputs (only when runRadar was given an RPC). */
+  safetyInput?: SafetyInput | null;
+  /** P2-3: evidence lines from the safety gather. */
+  safetyEvidence?: string[];
+  /** P2-3: pool kind detected from the pool account's owner program. */
+  poolKind?: string | null;
 }
 
 function largestPool(pools: PoolData[]): PoolData | null {
@@ -591,7 +605,7 @@ export interface RadarRun {
   errors: string[];
 }
 
-function scoreOneToken(ds: TokenDatasets, nowMs: number): {
+function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfig = DEFAULT_RADAR_CONFIG): {
   scored: ScoredToken | null;
   screened: ScreenedOut | null;
   adviceInput: AdviceInput | null;
@@ -629,16 +643,43 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
   const poolAgeDays = poolCreatedAt ? (nowMs - Date.parse(poolCreatedAt)) / 86_400_000 : null;
   const poolAgeSeconds = poolCreatedAt ? (nowMs - Date.parse(poolCreatedAt)) / 1000 : null;
 
+  // Phase (P2-3, owner rule): a token still on the pump.fun bonding
+  // curve ENTERS the radar, labelled "bonding curve" — it is the
+  // earliest runner. Graduation percentage and its rise rate are
+  // Opportunity signals (P2-4). Once completed == true the token has
+  // migrated: largestPool already follows the migrated pool (the old
+  // pump-fun pool's reserve is $0), so nothing else needs to change.
+  const launchpad = token?.launchpad ?? null;
+  const phase: 'bonding-curve' | 'migrated' | 'other' =
+    launchpad === null
+      ? 'other'
+      : isBondingCurvePhase(launchpad)
+        ? 'bonding-curve'
+        : launchpad.completed === true
+          ? 'migrated'
+          : 'other';
+  const graduationPct = launchpad?.graduationPct ?? null;
+
   // Screening (Tahap 2 §6). Reserve falls back to the largest pool
   // when the token aggregate is missing (design's own rule).
   const screenReserve = totalReserveUsd ?? primary?.reserveUsd ?? null;
-  const screen = screenToken({
-    reserve: screenReserve,
-    volumeH24,
-    marketCap: marketCapUsd,
-    uniqueTraders: uniqueTradersH24,
-    poolAgeDays,
-  });
+  // Bonding-curve tokens have no AMM pool: the v0 reserve/volume/mcap
+  // screens do not apply (a curve's reserve is small by nature). They
+  // enter when the token + pool data exist at all.
+  const screen =
+    phase === 'bonding-curve'
+      ? {
+          pass: token !== null && primary !== null,
+          reasons:
+            token === null ? ['token detail unavailable'] : primary === null ? ['no pool'] : [],
+        }
+      : screenToken({
+          reserve: screenReserve,
+          volumeH24,
+          marketCap: marketCapUsd,
+          uniqueTraders: uniqueTradersH24,
+          poolAgeDays,
+        });
   if (!screen.pass) {
     return {
       scored: null,
@@ -732,6 +773,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
   if (hasDivergence) flags.push('DATA_DIVERGENCE');
   if (poolCount === 1) flags.push('SINGLE_POOL');
   if (ds.fetchErrors.length > 0) flags.push('PARTIAL_FETCH');
+  if (phase === 'bonding-curve') flags.push('BONDING_CURVE');
 
   const missing: string[] = [
     ...components.flatMap((c) => c.missing),
@@ -795,6 +837,15 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number): {
     // start. The per-source fetch times live in the provenance.
     fetchedAt: ds.assembledAt ?? nowIso,
   };
+  // P2 two-score layer: only when the data was gathered, so v0-only
+  // runs keep the exact old snapshot shape.
+  if (launchpad !== null) {
+    scored.phase = phase;
+    scored.graduationPct = graduationPct;
+  }
+  if (ds.safetyInput) {
+    scored.safety = scoreSafety(ds.safetyInput, radarConfig);
+  }
   // Attach the advice inputs for the second pass (duplicate detection
   // re-classifies with symbolDuplicate=true, same other inputs).
   const adviceInput: AdviceInput = {
@@ -876,6 +927,15 @@ export interface RadarOptions {
    * skips new_pools. When absent, behaviour is unchanged.
    */
   quotaGuard?: QuotaGuard;
+  /**
+   * P2-3: Solana RPC for the safety inputs (mint/freeze authority,
+   * pool state, LP supply). Opt-in: when absent, no safety layer is
+   * gathered and the snapshot keeps the v0 shape. The production CLI
+   * passes a mainnet Connection adapter; tests pass a fake or nothing.
+   */
+  rpc?: SafetyRpc;
+  /** P2-3: radar thresholds/weights (default: DEFAULT_RADAR_CONFIG). */
+  radarConfig?: RadarConfig;
 }
 
 export async function runRadar(
@@ -925,11 +985,36 @@ export async function runRadar(
     }
   }
 
-  // Fetch per-token data, 4 at a time (gentle on the API).
+  const radarConfig = opts.radarConfig ?? DEFAULT_RADAR_CONFIG;
+
+  // Fetch per-token data, 4 at a time (gentle on the API). When an RPC
+  // is provided (P2-3), the safety inputs are gathered per token right
+  // after its CoinGecko fetches resolve (they need the primary pool).
   const datasets: TokenDatasets[] = [];
   for (let i = 0; i < candidates.length; i += 4) {
     const batch = candidates.slice(i, i + 4);
-    const results = await Promise.all(batch.map((c) => fetchOneToken(client, c)));
+    const results = await Promise.all(
+      batch.map(async (c) => {
+        const ds = await fetchOneToken(client, c);
+        if (opts.rpc) {
+          const pools = ds.pools.length > 0 ? ds.pools : [c.discoveryPool];
+          const primaryPool = largestPool(pools);
+          const gathered = await gatherSafety({
+            mint: c.mint,
+            primaryPoolAddress: primaryPool?.address ?? null,
+            primaryPoolDexId: primaryPool?.dexId ?? null,
+            holders: ds.holders,
+            totalReserveUsd: ds.token?.totalReserveUsd ?? null,
+            rpc: opts.rpc,
+            config: radarConfig,
+          });
+          ds.safetyInput = gathered.input;
+          ds.safetyEvidence = gathered.evidence;
+          ds.poolKind = gathered.poolKind;
+        }
+        return ds;
+      }),
+    );
     datasets.push(...results);
   }
 
@@ -938,7 +1023,7 @@ export async function runRadar(
   const screenedOut: ScreenedOut[] = [];
   const adviceInputs = new Map<string, AdviceInput>();
   for (const ds of datasets) {
-    const { scored: s, screened, adviceInput, observation } = scoreOneToken(ds, nowMs);
+    const { scored: s, screened, adviceInput, observation } = scoreOneToken(ds, nowMs, radarConfig);
     if (s) {
       scored.push(s);
       if (adviceInput) adviceInputs.set(s.mint, adviceInput);

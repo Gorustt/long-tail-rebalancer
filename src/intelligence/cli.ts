@@ -43,6 +43,8 @@ import {
 } from './coingecko';
 import { runRadar, buildCyclePayload, MAX_TOKENS, RadarRun } from './radar';
 import { readCheckpoint, CheckpointCorruptError } from './discovery-checkpoint';
+import { connectionToSafetyRpc, SafetyRpc } from './safety';
+import { getConnection } from '../solana/wallet';
 import { QuotaStore } from '../analysis/quota-store';
 import { QuotaGuard } from '../analysis/quota';
 import {
@@ -202,6 +204,12 @@ export interface RadarCommandOptions {
    * stub/temp guard or none.
    */
   quotaGuard?: QuotaGuard;
+  /**
+   * P2-3: Solana RPC for the safety inputs (opt-in, same pattern as
+   * the quota guard). The production entry (main) always passes a
+   * mainnet Connection adapter; tests pass a fake or none.
+   */
+  rpc?: SafetyRpc;
 }
 
 /**
@@ -320,6 +328,7 @@ export async function runRadarCommand(
         stateDir,
         checkpointWarnings: checkpointLoad.warnings,
         quotaGuard: opts.quotaGuard,
+        rpc: opts.rpc,
       });
     } finally {
       const delta = client.callCount - callsBefore;
@@ -445,7 +454,12 @@ async function main(): Promise<number> {
     () => client.usage().then((u) => ({ used: u.total_call_used, limit: u.monthly_call_credit })),
     new QuotaStore(QuotaStore.defaultPath()),
   );
-  return runRadarCommand(client, args, { quotaGuard });
+  // P2-3: the production CLI always gathers the safety inputs from
+  // Solana mainnet (read-only RPC; SOLANA_RPC_URL overrides the
+  // public default). Tests call runRadarCommand directly and pass no
+  // RPC, so they never touch the network.
+  const rpc = connectionToSafetyRpc(getConnection('mainnet-beta', process.env.SOLANA_RPC_URL));
+  return runRadarCommand(client, args, { quotaGuard, rpc });
 }
 
 if (require.main === module) {

@@ -183,6 +183,7 @@ test('P11: detectPoolKind maps Meteora programs and the pump program', () => {
   assert.equal(detectPoolKind(METEORA_DAMM_V2_PROGRAM), 'meteora-damm-v2');
   assert.equal(detectPoolKind(METEORA_DAMM_V1_PROGRAM), 'meteora-damm');
   assert.equal(detectPoolKind(PUMP_PROGRAM), 'bonding-curve');
+  assert.equal(detectPoolKind(null, 'meteora-dbc'), 'bonding-curve');
 });
 
 test('P12: bonding-curve phase comes from launchpad_details (verified rule)', () => {

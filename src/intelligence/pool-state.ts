@@ -90,6 +90,8 @@ export const PUMP_PROGRAM = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
 /** CPMM global LP-mint authority PDA (shared by all CPMM pools). */
 export const RAYDIUM_CPMM_AUTHORITY = 'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL';
 export const PUMP_FUN_DEX_ID = 'pump-fun';
+/** Meteora DBC (Dynamic Bonding Curve) dex id — owner rule (2026-12-05): DBC tokens are treated as bonding-curve phase, like pump-fun. */
+export const METEORA_DBC_DEX_ID = 'meteora-dbc';
 
 /** Minimum account lengths the parsers accept (longer accounts read their known prefix). */
 export const CPMM_POOL_STATE_LEN = 637;
@@ -158,7 +160,7 @@ export function isBondingCurvePhase(details: LaunchpadDetails | null | undefined
  * signals for pool-level detection.
  */
 export function detectPoolKind(ownerProgramId: string | null, dexId: string | null = null): PoolKind {
-  if (dexId === PUMP_FUN_DEX_ID) return 'bonding-curve';
+  if (dexId === PUMP_FUN_DEX_ID || dexId === METEORA_DBC_DEX_ID) return 'bonding-curve';
   switch (ownerProgramId) {
     case RAYDIUM_CPMM_PROGRAM:
       return 'raydium-cpmm';

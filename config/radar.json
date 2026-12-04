@@ -1,31 +1,22 @@
 {
   "comment": "Guardian Radar two-score config (P2). All thresholds and weights live here, not in code. Credit numbers are measured live 2026-12-05 (see p2-2 credit table): ~1 credit per onchain call, budgeted at 2 (worst observed, counter noise +/-1).",
   "credit": {
-    "comment": "Per-token calls (6): token, pools, top_holders, holders_chart, trades (1 page), top_traders. Measured 2026-12-05: each ~1 credit (counter noise +/-1), budgeted at 2. 30-min cadence = ~161k/month worst case, well under the 400k guard ceiling; 15-min = ~323k/month, still under but leaves little headroom for backtest and other work.",
+    "comment": "Tiered schedule (see schedule section). Per-token calls (6): token, pools, top_holders, holders_chart, ohlcv, trades (1 page). top_traders is NOT in the scheduled cycle (analysis path only). Measured 2026-12-05: each endpoint ~1 credit (counter noise +/-1), budgeted at 2. Calls/day: discovery 864 + fast tier 3456 + slow tier 288 = 4608; guard /key reads ~264/day (~8k/month). Worst case (2 credits/call): 9216/day = 276480/month + ~8000 guard = ~284k/month, under the 300k target. Measured rate (~1 credit/call): ~146k/month. If all 8 tokens ran in the fast tier the worst case would be ~336k/month (over target) \u2014 that is why the fast tier is capped at 6.",
     "guardCeilingPct": 80,
     "monthlyLimit": 500000,
     "perCallCreditsBudgeted": 2,
-    "perCycle": {
-      "creditsAtBudgetedRate": 112,
-      "discoveryCalls": 6,
-      "perTokenCalls": 6,
-      "pingAndKeyCalls": 2,
-      "tokens": 8,
-      "totalCalls": 56
+    "perDay": {
+      "calls": 4608,
+      "creditsAtBudgetedRate": 9216,
+      "creditsAtMeasuredRate": 4608,
+      "discoveryCalls": 864,
+      "fastTierCalls": 3456,
+      "guardKeyCalls": 264,
+      "slowTierCalls": 288
     },
-    "perDayAt15Min": {
-      "credits": 10752,
-      "cycles": 96
-    },
-    "perDayAt30Min": {
-      "credits": 5376,
-      "cycles": 48
-    },
-    "perMonthAt15Min": {
-      "credits": 322560
-    },
-    "perMonthAt30Min": {
-      "credits": 161280
+    "perMonth": {
+      "creditsAtBudgetedRate": 284480,
+      "creditsAtMeasuredRate": 146240
     }
   },
   "freshness": {
@@ -87,8 +78,11 @@
     }
   },
   "schedule": {
-    "comment": "30-minute cadence from 6 Dec. 15-minute cadence would double the monthly credit (see credit section).",
-    "cycleMinutes": 30,
+    "comment": "Tiered schedule from 6 Dec (owner decision 2026-12-05). Discovery (trending + new_pools pp.1-5) every 10 min. Full scoring every 15 min for tokens < 7 days + runner candidates (fast tier, max 6 tokens); every 60 min for the rest. The 6-token fast-tier cap is what keeps the budgeted worst case under 300k/month.",
+    "discoveryMinutes": 10,
+    "fastTierMinutes": 15,
+    "fastTierMaxTokens": 6,
+    "slowTierMinutes": 60,
     "tokensPerCycle": 8
   },
   "version": "p2-v1"

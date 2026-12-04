@@ -78,6 +78,8 @@ export type ScoreStatus = 'PROVISIONAL' | 'FINAL';
 
 export type ConfidenceBand = 'FULL' | 'LOW_CONFIDENCE' | 'INSUFFICIENT_DATA';
 
+import { SafetyResult } from './radar-scores';
+
 export interface ScoredToken {
   /** Token mint address — identity is (solana, mint), never the symbol. */
   mint: string;
@@ -87,6 +89,15 @@ export interface ScoredToken {
   /** Pool addresses used: largest by reserve (primary) and oldest (age). */
   primaryPool: string | null;
   oldestPool: string | null;
+  /**
+   * P2 two-score layer (set only when the data was gathered):
+   * `safety` when the RPC safety inputs were gathered (P2-3);
+   * `phase`/`graduationPct` when the token carries launchpad_details.
+   * Absent in v0-only runs, so existing snapshots are unchanged.
+   */
+  safety?: SafetyResult;
+  phase?: 'bonding-curve' | 'migrated' | 'other';
+  graduationPct?: number | null;
   components: ComponentResult[];
   /** Weighted average of COMPUTABLE components (redistributed). Null when none computable. */
   composite: number | null;
