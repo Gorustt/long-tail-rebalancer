@@ -217,3 +217,9 @@ test('demo bag: a token 80%+ down since its flag reads Rugged, never Hold', () =
   const html = W.render({ rulesVersion: 'w1', chainOk: true, targets: [{ mint: MINT, symbol: 'KIN', ...t, signals: [], notChecked: [] }], alerts: [], anchors: [] });
   assert.ok(html.includes('Rugged'));
 });
+
+test('pop-up: one small line, no buttons, no sell quote box', () => {
+  const html = W.toastHtml({ key: 'k', level: 'EXIT', symbol: 'QEPE', why: 'Price -40% in 5 min', more: '+2 more', quote: 'Selling $100…', label: 'Live alert' });
+  assert.ok(html.includes('Get out') && html.includes('QEPE') && html.includes('Price -40% in 5 min'));
+  assert.ok(!html.includes('<button') && !html.includes('Selling'));
+});

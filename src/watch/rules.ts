@@ -210,7 +210,7 @@ export function evaluateWatch(
       const ratio = priceAdjustedLiquidityRatio(obs.liquidityUsd, obs.priceUsd, peak.liquidityUsd, peak.priceUsd);
       if (ratio !== null) {
         const raw = 1 - obs.liquidityUsd / peak.liquidityUsd;
-        const detail = `Liquidity down ${(raw * 100).toFixed(0)}% from ${fmtUsd(peak.liquidityUsd)} to ${fmtUsd(obs.liquidityUsd)}, more than the price move explains`;
+        const detail = `Money in the pool fell ${(raw * 100).toFixed(0)}%, from ${fmtUsd(peak.liquidityUsd)} to ${fmtUsd(obs.liquidityUsd)}. That is more than the price drop explains, so sellers may be pulling out`;
         if (ratio < r.liquidityPulled.exitRatio) {
           signals.push({ code: 'LIQUIDITY_PULLED', level: 'exit', detail, source: SRC_POOL });
         } else if (ratio < r.liquidityPulled.warnRatio) {
@@ -250,9 +250,9 @@ export function evaluateWatch(
       const big = [...byWallet.values()].filter((v) => v >= r.whaleExit.warnUsd);
       const total = [...byWallet.values()].reduce((s, v) => s + v, 0);
       if (big.length >= r.whaleExit.exitDistinctWallets) {
-        signals.push({ code: 'WHALE_EXIT', level: 'exit', detail: `${big.length} top-10 holders sold ${fmtUsd(total)}`, source: `${SRC_TRADES} + top_holders` });
+        signals.push({ code: 'WHALE_EXIT', level: 'exit', detail: `${big.length} of the 10 biggest holders sold ${fmtUsd(total)}`, source: `${SRC_TRADES} + top_holders` });
       } else if (big.length === 1) {
-        signals.push({ code: 'WHALE_EXIT', level: 'warn', detail: `A top-10 holder sold ${fmtUsd(big[0])}`, source: `${SRC_TRADES} + top_holders` });
+        signals.push({ code: 'WHALE_EXIT', level: 'warn', detail: `One of the 10 biggest holders sold ${fmtUsd(big[0])}`, source: `${SRC_TRADES} + top_holders` });
       }
     }
     // Sell pressure over the window.
@@ -270,7 +270,7 @@ export function evaluateWatch(
       signals.push({
         code: 'SELL_PRESSURE',
         level: 'warn',
-        detail: `Sells ${fmtUsd(sellUsd)} vs buys ${fmtUsd(buyUsd)} in ${r.sellPressure.windowMinutes} min (${ratio})`,
+        detail: `People sold ${fmtUsd(sellUsd)} and bought ${fmtUsd(buyUsd)} in the last ${r.sellPressure.windowMinutes} min (${ratio})`,
         source: SRC_TRADES,
       });
     }
@@ -307,7 +307,7 @@ export function evaluateWatch(
         signals.push({
           code: 'WHALE_EXIT',
           level: 'warn',
-          detail: `Top-10 holders went from ${before.toFixed(1)}% to ${obs.top10Pct.toFixed(1)}% of supply while the price fell`,
+          detail: `The 10 biggest holders went from ${before.toFixed(1)}% to ${obs.top10Pct.toFixed(1)}% of the coins while the price fell`,
           source: SRC_HOLDERS,
         });
       }

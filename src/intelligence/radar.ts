@@ -22,7 +22,8 @@
  * first 5 minutes (arXiv 2608.20271).
  */
 import { applySafetyScreen, screenContextFor } from './safety-screen';
-import { readTokenInfo } from './token-info';
+import { readTokenInfo, refreshTokenInfo } from './token-info';
+import { pickRecheck, readRecentSnapshotRows } from './recheck';
 import { CoinGeckoClient, CoinGeckoError } from './coingecko';
 import { QuotaGuard, QuotaCheck, isOverSlowCeiling } from '../analysis/quota';
 import {
@@ -752,6 +753,8 @@ export interface RadarRun {
   extra?: LaneToken[];
   /** Radar p4-v1 (test): Safety inputs and early trades of the live scored tokens (mint -> inputs). */
   liveInputs?: Map<string, Omit<LaneToken, 'token'>>;
+  /** Second look: tokens fetched again this cycle (snapshot rows + history only, never flagged). */
+  recheck?: ScoredToken[];
 }
 
 function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfig = DEFAULT_RADAR_CONFIG): {
@@ -1227,6 +1230,13 @@ export interface RadarOptions {
   extraCandidates?: TrendingCandidate[];
   /** Past snapshot rows for the extra lane (its own log), merged into the trend history. */
   extraHistory?: (mints: Set<string>) => Map<string, SnapshotRow[]>;
+  /**
+   * Second look (recheck.ts): fetch again, 20+ minutes later, the
+   * tokens whose last row was under the confidence line (the data a
+   * one-minute-old launch lacks appears later). Same fetch, gather,
+   * scorer and screen; never a flag candidate, never in the p4 lane.
+   */
+  recheck?: boolean;
 }
 
 /** One scored token of the extra (p4 test) lane, or a live token seen by p4, with the inputs p4 checks. */
@@ -1491,6 +1501,41 @@ export async function runRadar(
     }
   }
 
+  // Second look (recheck.ts). Fetch policy only: the scorer, the
+  // Safety gather, the screen and the confidence rule are the locked
+  // ones. Kept apart from `scored`, so it never reaches a flag or the
+  // p4 lane; the CLI writes its snapshot rows and history records.
+  const recheck: ScoredToken[] = [];
+  const recheckObs: RadarObservation[] = [];
+  if (opts.recheck === true && opts.stateDir) {
+    const taken = new Set<string>([...liveMints, ...extraCandidates.map((c) => c.mint), ...scored.map((t) => t.mint)]);
+    const picks = pickRecheck(readRecentSnapshotRows(opts.stateDir, nowMs), nowMs, taken);
+    if (picks.length > 0 && quotaHigh) {
+      discoveryWarnings.push('second-look-skipped: quota over the 70% slow ceiling');
+    } else if (picks.length > 0) {
+      try {
+        const past = readSnapshotHistory(opts.stateDir, new Set(picks.map((c) => c.mint)));
+        for (const [m, rows] of past) historyByMint.set(m, rows);
+        const sets = await assembleAll(picks);
+        if (radarConfig.safetyScreen) {
+          await refreshTokenInfo(client, opts.stateDir, picks.map((c) => c.mint), nowMs, picks.length);
+        }
+        const infoByMint = radarConfig.safetyScreen ? readTokenInfo(opts.stateDir) : {};
+        for (const ds of sets) {
+          const { scored: s, observation } = scoreOneToken(ds, nowMs, radarConfig);
+          if (!s || !observation) continue;
+          if (radarConfig.safetyScreen && s.safety) {
+            s.safety = applySafetyScreen(s.safety, screenContextFor(s, infoByMint[s.mint], nowMs), radarConfig.safetyScreen);
+          }
+          recheck.push(s);
+          recheckObs.push(observation);
+        }
+      } catch (err) {
+        discoveryWarnings.push(`second-look-failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+  }
+
   // Second pass: symbol duplicates affect advice (same inputs, only
   // the duplicate flag flips).
   const dups = detectSymbolDuplicates(scored);
@@ -1548,6 +1593,7 @@ export async function runRadar(
     screenedOut,
     droppedCandidates: discovery.droppedCandidates,
     stats,
+    ...(recheck.length > 0 ? { recheck } : {}),
   };
   // P2-4: flag/block decisions for the RANKED tokens (the snapshot's
   // top N). The early-trade summary comes from the token's datasets.
@@ -1569,8 +1615,9 @@ export async function runRadar(
     snapshot,
     startedAt: nowIso,
     generatedAt: nowIso,
-    observations,
+    observations: [...observations, ...recheckObs],
     scored,
+    recheck,
     screenedOut,
     failedMints: [],
     errors: [],
@@ -1607,7 +1654,7 @@ export function buildCyclePayload(run: RadarRun, runId: string): CyclePayload {
   const obsByMint = new Map(run.observations.map((o) => [o.mint, o]));
   const observations: ObservationRecord[] = [];
   const scores: ScoreRecord[] = [];
-  for (const t of run.scored) {
+  for (const t of [...run.scored, ...(run.recheck ?? [])]) {
     const obs = obsByMint.get(t.mint);
     if (!obs) {
       throw new Error(`buildCyclePayload: scored token ${t.mint} has no observation (internal inconsistency)`);

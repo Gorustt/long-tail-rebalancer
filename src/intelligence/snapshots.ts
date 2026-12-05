@@ -79,7 +79,7 @@ export interface SnapshotRow {
 }
 
 export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] {
-  return run.scored.map((t) => snapshotRowFor(t, run.generatedAt, runId));
+  return [...run.scored, ...(run.recheck ?? [])].map((t) => snapshotRowFor(t, run.generatedAt, runId));
 }
 
 /** One snapshot row for one scored token (also used by the radar p4 test lane for its own log). */

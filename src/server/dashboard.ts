@@ -63,6 +63,10 @@ export interface RadarToken {
   flags?: string[];
   /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
   ageHours: number | null;
+  /** Times Guardian read this token today (a second look comes 20+ min later, up to 3; see recheck.ts). */
+  looks?: number;
+  /** First read today (ISO). */
+  firstSeenAt?: string;
   /** Safety danger signals from the latest full radar snapshot (intelligence.json); [] when none or unknown. */
   dangers?: string[];
   /** Safety reasons (plain words) from the latest full radar snapshot; [] when unknown. */
@@ -263,9 +267,16 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
   const byMint = new Map<string, SnapshotRow>();
   // Logo: the newest row that carried one (a rescoring path may not).
   const imgByMint = new Map<string, { ts: string; url: string }>();
+  const looks = new Map<string, { n: number; first: string }>();
   for (const row of rows) {
     const prev = byMint.get(row.mint);
     if (prev === undefined || row.ts >= prev.ts) byMint.set(row.mint, row);
+    const l = looks.get(row.mint);
+    if (l === undefined) looks.set(row.mint, { n: 1, first: row.ts });
+    else {
+      l.n += 1;
+      if (row.ts < l.first) l.first = row.ts;
+    }
     const url = safeImageUrl((row as { imageUrl?: unknown }).imageUrl);
     const seen = imgByMint.get(row.mint);
     if (url !== null && (seen === undefined || row.ts >= seen.ts)) imgByMint.set(row.mint, { ts: row.ts, url });
@@ -306,6 +317,8 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
       hot5mRank: hotRank(hot, r.mint, r.ts),
       flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
+      looks: looks.get(r.mint)?.n ?? 1,
+      firstSeenAt: looks.get(r.mint)?.first ?? r.ts,
       dangers: detail.get(r.mint)?.dangers ?? [],
       safetyReasons: detail.get(r.mint)?.reasons ?? [],
       notChecked: detail.get(r.mint)?.unavailable ?? [],
@@ -533,8 +546,11 @@ export function readTokenDetail(stateDir: string): Map<string, TokenDetail> {
   } catch {
     return out;
   }
-  const tokens = (parsed as { tokens?: unknown }).tokens;
-  if (!Array.isArray(tokens)) return out;
+  const main = (parsed as { tokens?: unknown }).tokens;
+  if (!Array.isArray(main)) return out;
+  // Second-look tokens (recheck.ts) come after, so a token in both keeps the main row.
+  const again = (parsed as { recheck?: unknown }).recheck;
+  const tokens = Array.isArray(again) ? [...again, ...main] : main;
   for (const t of tokens) {
     if (typeof t !== 'object' || t === null) continue;
     const mint = (t as { mint?: unknown }).mint;

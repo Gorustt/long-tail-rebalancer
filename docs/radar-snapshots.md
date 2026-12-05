@@ -111,3 +111,9 @@ tiered schedule (discovery 10 min, fast tier 15 min for tokens
 **Backtest use (P5):** a row's `ts` + `mint` joins to the price 24h later
 (via pool OHLCV or the next day's rows) to measure: % of flagged
 runners still up after 24h, and how many danger-flagged tokens rugged.
+
+## Second look (added 5 Dec)
+
+Measured on 5 Dec: 238 of the day's 255 radar tokens were pump.fun launches read about one minute after they were created. At that age CoinGecko has no holder list, no holder chart and often no reserve yet, and the trend checks need an earlier row, so 238 of 238 ended as "Not enough data" and were never read again. A live probe the same day read 20 of those tokens again hours later: all 20 had a reserve by then and 16 had a holder list.
+
+So each cycle now reads again up to 6 tokens whose latest row is under the confidence line, first seen 20 minutes to 6 hours ago, at least 20 minutes after their latest look, at most 3 looks in all (`src/intelligence/recheck.ts`). The fetch, the Safety checks, the scores and the confidence line (under 50 answers "Not enough data") are unchanged. A second-look token gets a new snapshot row and history record, so the Radar shows its newest answer. It is never a flag candidate and never enters the p4 test lane, so the flag log and the anchored p4 rules are untouched. While a further look is coming, the Radar says "Too new to check" in plain words instead of "Not enough data".
