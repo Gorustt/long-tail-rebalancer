@@ -102,7 +102,7 @@ test('pop-up: toast text is escaped', () => {
 
 type Ev = { level: string; signals: { code: string; level: string; detail: string }[]; notChecked: string[] };
 const W2 = W as unknown as {
-  evalMine: (h: (number | null)[][], rules?: unknown) => Ev;
+  evalMine: (h: (number | null)[][], rules?: unknown, win?: unknown) => Ev;
   watchToken: (mint: string, meta?: unknown) => { ok: boolean; reason?: string; count?: number };
   unwatchToken: (mint: string) => number;
   isWatched: (mint: string) => boolean;
@@ -147,4 +147,28 @@ test('your list: add from Radar, alert once when the level rises, remove', () =>
   assert.equal(W2.updateMine(radar(30, 1, 5000)).length, 0);
   assert.equal(W2.unwatchToken(MINT), 0);
   assert.ok(!W2.isWatched(MINT));
+});
+
+test('your list: shared Radar key, add/remove, radar 5-min window', () => {
+  W2._reset();
+  const G = W as unknown as {
+    add: (i: unknown) => { ok: boolean; count?: number };
+    remove: (m: string) => number;
+    myTokens: () => { mint: string; entryPrice: number | null }[];
+  };
+  assert.equal(G.add({ mint: MINT, pool: 'P', symbol: 'BONK', preset: 'balanced', entryPrice: 2, sizeUsd: null, addedAt: '2026-12-05T10:00:00Z' }).ok, true);
+  assert.equal(G.add({ mint: MINT }).count, 1);
+  assert.equal(G.myTokens()[0].entryPrice, 2);
+  const radar = (min: number, p: number, m5: number | null) => ({
+    generatedAt: new Date(M(min)).toISOString(),
+    tokens: [{ mint: MINT, priceUsd: p, liquidityUsd: null, priceChange: { m5, h1: -10 } }],
+  });
+  assert.equal(W2.updateMine(radar(0, 2, -3)).length, 0);
+  const t = W2.updateMine(radar(15, 1.4, -30));
+  assert.equal(t.length, 1);
+  assert.equal(t[0].level, 'EXIT');
+  assert.ok(t[0].why.includes('in 5 min'));
+  const ev = W2.evalMine([[M(0), 1, null]], undefined, { m5: -1, h1: -2 } as unknown as undefined);
+  assert.ok(!ev.notChecked.includes('5-min crash'));
+  assert.equal(G.remove(MINT), 0);
 });

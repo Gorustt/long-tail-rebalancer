@@ -242,12 +242,19 @@
 
   var LAST_KEY = 'gw-last-alert-ts';
   var DEMO_KEY = 'gw-demo-shown';
+  // Browser storage, with an in-memory stand-in when it is blocked (private mode, tests).
+  var memStore = {};
   function store(kind, key, val) {
+    var k = kind + ':' + key;
     try {
       var st = kind === 'session' ? root.sessionStorage : root.localStorage;
-      if (val === undefined) return st.getItem(key);
+      if (val === undefined) { var got = st.getItem(key); return got === null && k in memStore ? memStore[k] : got; }
       st.setItem(key, val);
-    } catch (e) { /* storage blocked: alerts still show, just again next time */ }
+      return null;
+    } catch (e) {
+      if (val === undefined) return k in memStore ? memStore[k] : null;
+      memStore[k] = val;
+    }
     return null;
   }
 
@@ -371,60 +378,104 @@
   // the w1 price and liquidity rules, nothing else. All seven signals,
   // around the clock, need the hand-over to your Telegram bot.
 
-  var MINE_KEY = 'gw-mine';
-  var MAX_MINE = 10;
+  // The list itself is shared with the Radar's Watch button:
+  // localStorage 'guardian.watch.v1' = [{ mint, pool, symbol, preset,
+  // entryPrice, sizeUsd, addedAt }], max 20. Price history and the last
+  // level per token are this file's own ('gw-watch-hist').
+  var LIST_KEY = 'guardian.watch.v1';
+  var HIST_KEY = 'gw-watch-hist';
+  var MAX_MINE = 20;
   var HIST_MS = 6 * 3600000;
   var DEFAULT_RULES = {
     priceCrash: { warn15mPct: -15, exit5mPct: -25, exit1hPct: -45 },
     liquidityPulled: { warnRatio: 0.85, exitRatio: 0.7, lookbackHours: 6 }
   };
-  var mineMem = null;
+
+  function readList() {
+    var a = null;
+    try { a = JSON.parse(store('local', LIST_KEY) || '[]'); } catch (e) { a = []; }
+    if (!Array.isArray(a)) a = [];
+    var seen = {};
+    return a.filter(function (x) {
+      if (!x || !MINT_RE.test(String(x.mint || '')) || seen[x.mint]) return false;
+      seen[x.mint] = true;
+      return true;
+    }).slice(0, MAX_MINE);
+  }
+  function writeList(a) { store('local', LIST_KEY, JSON.stringify(a.slice(0, MAX_MINE))); }
+
   function mineLoad() {
-    if (mineMem) return mineMem;
-    var m = null;
-    try { m = JSON.parse(store('local', MINE_KEY) || 'null'); } catch (e) { m = null; }
-    if (!m || !Array.isArray(m.tokens)) m = { tokens: [], hist: {}, level: {} };
-    m.hist = m.hist || {};
-    m.level = m.level || {};
-    mineMem = m;
+    var h = null;
+    try { h = JSON.parse(store('local', HIST_KEY) || 'null'); } catch (e) { h = null; }
+    if (!h || typeof h !== 'object') h = {};
+    var m = { hist: h.hist || {}, level: h.level || {}, first: h.first || {}, win: h.win || {} };
+    m.tokens = readList().map(function (x) {
+      var size = Number(x.sizeUsd);
+      var entry = typeof x.entryPrice === 'number' && isFinite(x.entryPrice) && x.entryPrice > 0 ? x.entryPrice : null;
+      return {
+        mint: x.mint,
+        symbol: x.symbol ? String(x.symbol).slice(0, 32) : null,
+        preset: x.preset ? String(x.preset).slice(0, 16) : null,
+        addedAt: x.addedAt || null,
+        addedPrice: entry !== null ? entry : (m.first[x.mint] || null),
+        sizeUsd: isFinite(size) && size > 0 && size < 1e7 ? size : 100
+      };
+    });
     return m;
   }
-  function mineSave(m) { mineMem = m; store('local', MINE_KEY, JSON.stringify(m)); }
+  function mineSave(m) {
+    var keep = {};
+    m.tokens.forEach(function (t) { keep[t.mint] = true; });
+    ['hist', 'level', 'first', 'win'].forEach(function (k) { for (var x in m[k]) if (!keep[x]) delete m[k][x]; });
+    store('local', HIST_KEY, JSON.stringify({ hist: m.hist, level: m.level, first: m.first, win: m.win }));
+  }
 
-  /** Add a token from Radar. meta: { symbol, priceUsd, liquidityUsd, sizeUsd }. */
-  function watchToken(mint, meta) {
-    mint = String(mint || '').trim();
+  /** Radar's Watch button: item = { mint, pool, symbol, preset, entryPrice, sizeUsd, addedAt }. */
+  function add(item) {
+    item = item || {};
+    var mint = String(item.mint || '').trim();
     if (!MINT_RE.test(mint)) return { ok: false, reason: 'not a Solana token address' };
-    var m = mineLoad();
-    var have = m.tokens.filter(function (t) { return t.mint === mint; })[0];
-    if (!have) {
-      if (m.tokens.length >= MAX_MINE) return { ok: false, reason: 'Your list is full (' + MAX_MINE + ' tokens). Remove one first.' };
-      meta = meta || {};
-      var price = typeof meta.priceUsd === 'number' && isFinite(meta.priceUsd) && meta.priceUsd > 0 ? meta.priceUsd : null;
-      var size = Number(meta.sizeUsd);
-      m.tokens.unshift({
+    var list = readList();
+    if (!list.some(function (x) { return x.mint === mint; })) {
+      if (list.length >= MAX_MINE) return { ok: false, reason: 'Your list is full (' + MAX_MINE + ' tokens). Remove one first.' };
+      var entry = typeof item.entryPrice === 'number' && isFinite(item.entryPrice) && item.entryPrice > 0 ? item.entryPrice : null;
+      list.unshift({
         mint: mint,
-        symbol: meta.symbol ? String(meta.symbol).slice(0, 32) : null,
-        addedAt: new Date().toISOString(),
-        addedPrice: price,
-        sizeUsd: isFinite(size) && size > 0 && size < 1e7 ? size : 100
+        pool: item.pool ? String(item.pool).slice(0, 64) : null,
+        symbol: item.symbol ? String(item.symbol).slice(0, 32) : null,
+        preset: item.preset ? String(item.preset).slice(0, 16) : null,
+        entryPrice: entry,
+        sizeUsd: typeof item.sizeUsd === 'number' && item.sizeUsd > 0 ? item.sizeUsd : null,
+        addedAt: item.addedAt || new Date().toISOString()
       });
-      // History starts with the next radar snapshot, so every point carries the radar's own time.
-      m.hist[mint] = [];
-      mineSave(m);
+      writeList(list);
+      if (poller.started) setTimeout(checkAlerts, 0);
     }
-    return { ok: true, count: m.tokens.length, telegramLink: handoffLink(poller.last && poller.last.botUsername, mint, (have || m.tokens[0]).sizeUsd) };
+    var tok = mineLoad().tokens.filter(function (t) { return t.mint === mint; })[0];
+    return { ok: true, count: readList().length, telegramLink: handoffLink(poller.last && poller.last.botUsername, mint, tok ? tok.sizeUsd : null) };
   }
-  function unwatchToken(mint) {
-    var m = mineLoad();
-    m.tokens = m.tokens.filter(function (t) { return t.mint !== mint; });
-    delete m.hist[mint];
-    delete m.level[mint];
-    mineSave(m);
-    return m.tokens.length;
+  function remove(mint) {
+    var list = readList().filter(function (x) { return x.mint !== mint; });
+    writeList(list);
+    mineSave(mineLoad());
+    return list.length;
   }
-  function isWatched(mint) { return mineLoad().tokens.some(function (t) { return t.mint === mint; }); }
-  function myTokens() { return mineLoad().tokens.slice(); }
+  function watchToken(mint, meta) {
+    meta = meta || {};
+    return add({ mint: mint, symbol: meta.symbol, entryPrice: meta.priceUsd, sizeUsd: meta.sizeUsd, pool: meta.pool, preset: meta.preset });
+  }
+  function isWatched(mint) { return readList().some(function (x) { return x.mint === mint; }); }
+  function myTokens() { return readList(); }
+
+  function num(x) { return typeof x === 'number' && isFinite(x) ? x : (typeof x === 'string' && x !== '' && isFinite(Number(x)) ? Number(x) : null); }
+  /** The radar's own 5-min and 1-hour price change for a token, in %, when it has them. */
+  function radarWindows(r) {
+    if (!r) return null;
+    var pc = r.priceChange || r.priceChangePct || r.price_change_percentage || r.changes || {};
+    var m5 = num(pc.m5); if (m5 === null) m5 = num(r.change5mPct); if (m5 === null) m5 = num(r.priceChange5m); if (m5 === null) m5 = num(r.change5m);
+    var h1 = num(pc.h1); if (h1 === null) h1 = num(r.change1hPct); if (h1 === null) h1 = num(r.priceChange1h); if (h1 === null) h1 = num(r.change1h);
+    return m5 === null && h1 === null ? null : { m5: m5, h1: h1 };
+  }
 
   /** Closest point at least `minAgo` and at most `maxAgo` ms before `now`. */
   function pointAgo(hist, now, minAgo, maxAgo) {
@@ -442,7 +493,7 @@
    * The 5-minute crash rule needs minute data, which the 15-min radar
    * snapshot does not have, so it is listed as not checked.
    */
-  function evalMine(hist, rules) {
+  function evalMine(hist, rules, win) {
     rules = rules || DEFAULT_RULES;
     var pc = rules.priceCrash || DEFAULT_RULES.priceCrash;
     var lp = rules.liquidityPulled || DEFAULT_RULES.liquidityPulled;
@@ -456,7 +507,12 @@
     var p1h = pointAgo(hist, t, 45 * 60000, 90 * 60000);
     var c1h = p1h && p1h[1] > 0 ? (now[1] / p1h[1] - 1) * 100 : null;
     var c15 = p15 && p15[1] > 0 ? (now[1] / p15[1] - 1) * 100 : null;
-    if (c1h !== null && c1h <= pc.exit1hPct) out.signals.push({ code: 'PRICE_CRASH', level: 'exit', detail: 'Price ' + pct(c1h, 0) + ' in about 1 hour' });
+    // The radar's own 5-min and 1-hour windows, when the snapshot carries them, are exact; prefer them.
+    var c5 = win && typeof win.m5 === 'number' ? win.m5 : null;
+    if (win && typeof win.h1 === 'number') c1h = win.h1;
+    if (c5 !== null) out.notChecked = out.notChecked.filter(function (x) { return x !== '5-min crash'; });
+    if (c5 !== null && c5 <= pc.exit5mPct) out.signals.push({ code: 'PRICE_CRASH', level: 'exit', detail: 'Price ' + pct(c5, 0) + ' in 5 min' });
+    else if (c1h !== null && c1h <= pc.exit1hPct) out.signals.push({ code: 'PRICE_CRASH', level: 'exit', detail: 'Price ' + pct(c1h, 0) + ' in about 1 hour' });
     else if (c15 !== null && c15 <= pc.warn15mPct) out.signals.push({ code: 'PRICE_CRASH', level: 'warn', detail: 'Price ' + pct(c15, 0) + ' in about 15 min' });
     if (typeof now[2] === 'number' && now[2] > 0) {
       var peak = null;
@@ -500,11 +556,14 @@
       if (r && typeof r.priceUsd === 'number' && r.priceUsd > 0 && isFinite(R.at)) {
         if (!h.length || R.at > h[h.length - 1][0]) h.push([R.at, r.priceUsd, typeof r.liquidityUsd === 'number' ? r.liquidityUsd : null]);
         if (!tok.symbol && r.symbol) tok.symbol = String(r.symbol).slice(0, 32);
+        if (!m.first[tok.mint]) m.first[tok.mint] = r.priceUsd;
+        var wnd = radarWindows(r);
+        if (wnd) m.win[tok.mint] = wnd; else delete m.win[tok.mint];
         if (tok.addedPrice === null) tok.addedPrice = r.priceUsd;
       }
       h = h.filter(function (x) { return R.at - x[0] <= HIST_MS; }).slice(-40);
       m.hist[tok.mint] = h;
-      var ev = evalMine(h, rules);
+      var ev = evalMine(h, rules, m.win[tok.mint]);
       var before = m.level[tok.mint] || 'HOLD';
       if ((ev.level === 'WARN' || ev.level === 'EXIT') && rank[ev.level] > rank[before]) {
         var main = ev.signals.filter(function (x) { return x.level === 'exit'; })[0] || ev.signals[0];
@@ -515,7 +574,7 @@
           why: main.detail,
           more: ev.signals.length > 1 ? '+' + (ev.signals.length - 1) + ' more reason' : '',
           quote: null,
-          label: 'Your list · checked from Guardian radar data at ' + when(new Date(h[h.length - 1][0]).toISOString())
+          label: 'Your list · checked from the latest radar snapshot (every 15 min), ' + when(new Date(h[h.length - 1][0]).toISOString())
         });
       }
       if (ev.level !== 'NO_DATA') m.level[tok.mint] = ev.level;
@@ -535,7 +594,7 @@
       (bot ? 'For all seven signals around the clock, send a token to your Telegram bot.' : 'All seven signals around the clock need your own Telegram bot (see docs).') + '</p>';
     body += m.tokens.map(function (tok) {
       var h = m.hist[tok.mint] || [];
-      var ev = evalMine(h, rules);
+      var ev = evalMine(h, rules, m.win[tok.mint]);
       var last = h[h.length - 1];
       var meta = [];
       if (last && tok.addedPrice) meta.push('since you added ' + pct((last[1] / tok.addedPrice - 1) * 100));
@@ -615,7 +674,7 @@
     for (var i = 0; i < rm.length; i++) {
       rm[i].addEventListener('click', function (ev) {
         ev.preventDefault();
-        unwatchToken(this.getAttribute('data-gw-remove'));
+        remove(this.getAttribute('data-gw-remove'));
         rootEl.innerHTML = render(w);
         wire(rootEl, w);
       });
@@ -661,15 +720,17 @@
 
   var api = {
     mount: mount, render: render, startAlerts: startAlerts, previewAlert: previewAlert,
-    watchToken: watchToken, unwatchToken: unwatchToken, isWatched: isWatched, myTokens: myTokens,
+    add: add, remove: remove, watchToken: watchToken, unwatchToken: remove, isWatched: isWatched, myTokens: myTokens,
     handoffLink: handoffLink, esc: esc, planToasts: planToasts, toastHtml: toastHtml, evalMine: evalMine, updateMine: updateMine,
-    _reset: function () { mineMem = null; }
+    _reset: function () { memStore = {}; }
   };
   root.GuardianWallet = api;
   // Pop-ups start by themselves on the page; the dashboard may call
   // startAlerts(get) to switch to its own loader (live or Snapshot).
   if (typeof document !== 'undefined' && typeof setTimeout === 'function') {
     setTimeout(function () { if (!poller.started) startAlerts(); }, 1500);
+    // The Radar writes the shared list itself when this file loads late; pick up its changes.
+    if (root.addEventListener) root.addEventListener('guardian:watch', function () { if (poller.started) checkAlerts(); });
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

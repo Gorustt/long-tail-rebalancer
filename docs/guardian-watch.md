@@ -15,7 +15,7 @@ Radar finds the token, Strategy picks the entry, Watch guards the exit.
 | Demo bag | The newest tokens the radar flagged (last 24 h, up to 6). This is what a trader following Guardian would hold. | Yes: `snapshot/watch.json` and the Wallet screen |
 | Bought | Tokens you hand over after a buy: the Strategy screen's **Watch after buying** link, `/watch <token>` to your bot, or `npm run watch -- --add <token> --usd 250` locally | No |
 | Wallet | The SPL tokens in `WATCH_WALLET` (read-only; up to 6, worth at least $1) | No |
-| Your list | Tokens you add with **Watch** on the Radar (up to 10). Kept in your browser only and checked against Guardian's 15-min radar data with the w1 price and liquidity rules while Guardian is open. **Send to my bot** moves one to the full 24/7 watch. | No (browser only) |
+| Your list | Tokens you add with **Watch** on the Radar (up to 20). Kept in your browser only (`localStorage` key `guardian.watch.v1`, shared with the Radar) and checked against Guardian's 15-min radar data with the w1 price and liquidity rules while Guardian is open. **Send to my bot** moves one to the full 24/7 watch. | No (browser only) |
 
 The private lists never go to the data branch, the snapshot or the
 Actions log (the log prints counts only). In GitHub Actions they are
@@ -123,12 +123,14 @@ devnet proof. The dashboard mounts it with
 wallet never appear there.
 
 **Watch from the Radar.** The Radar's Watch button calls
-`window.GuardianWallet.watchToken(mint, { symbol, priceUsd, liquidityUsd, sizeUsd })`
-(`isWatched(mint)` and `unwatchToken(mint)` too). Those tokens get the
-two rules that the 15-min radar data supports (1-hour price crash,
-15-min price drop, price-adjusted liquidity pull); the Wallet screen
-lists what is not checked there. The 5-minute crash rule needs minute
-data, so it runs only in the collector and the local loop.
+`window.GuardianWallet.add({ mint, pool, symbol, preset, entryPrice, sizeUsd, addedAt })`
+and `remove(mint)` (`isWatched(mint)` for the button state). Those tokens
+are checked from the latest radar snapshot (every 15 min) with the w1
+price rules (the radar's own 5-min and 1-hour windows when it has them,
+else the 15-min drop between snapshots) and the price-adjusted liquidity
+rule. Developer, top-holder, sell-pressure, safety-flip and holder
+signals need the collector, so the screen lists them as not checked and
+offers the optional hand-over to your Telegram bot.
 
 **Pop-up alerts.** When a watched token goes to WARN or EXIT, a small
 alert pops up in the corner of any Guardian screen (above the bottom
