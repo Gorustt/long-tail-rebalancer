@@ -25,6 +25,7 @@ import type { FlagAnchorRow } from '../decision/memo';
 import { DEFAULT_RADAR_CONFIG, loadRadarConfig, type RadarConfig } from '../intelligence/radar-scores';
 import { presetVerdicts, type PresetVerdicts } from '../chat/radar-tools';
 import { displayName } from './display-name';
+import { buildTokenBrief, type TokenBrief } from './token-brief';
 
 /** One token as the Radar screen shows it (latest snapshot row per mint). */
 export interface RadarToken {
@@ -77,6 +78,19 @@ export interface RadarToken {
   name?: string;
   /** True when the symbol was missing or had to be cleaned (shown as "Unverified ticker"). */
   nameUnverified?: boolean;
+  /** Facts from the latest full snapshot (CoinGecko onchain), null when absent. */
+  top10Pct?: number | null;
+  top1Pct?: number | null;
+  marketCapUsd?: number | null;
+  uniqueTradersH24?: number | null;
+  holderTrend7dPct?: number | null;
+  /** p2 Safety before the p3 screen, and the caps the screen applied. */
+  safetyRaw?: { score: number; confidence: number } | null;
+  safetyCaps?: string[];
+  opportunityParts?: { key: string; score: number; reason: string }[];
+  fading?: boolean | null;
+  /** Guardian brief: reds/greens with sources, what would change it, peers, watch, all details. */
+  brief?: TokenBrief;
   ts: string;
 }
 
@@ -285,9 +299,20 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
         (r.safetyConfidence !== null && r.safetyConfidence < 50) ||
         (r.opportunityConfidence !== null && r.opportunityConfidence < 50),
       ...displayName(r.symbol, r.mint),
+      top10Pct: detail.get(r.mint)?.top10Pct ?? null,
+      top1Pct: detail.get(r.mint)?.top1Pct ?? null,
+      marketCapUsd: detail.get(r.mint)?.marketCapUsd ?? null,
+      uniqueTradersH24: detail.get(r.mint)?.uniqueTradersH24 ?? null,
+      holderTrend7dPct: detail.get(r.mint)?.holderTrend7dPct ?? null,
+      safetyRaw: detail.get(r.mint)?.safetyRaw ?? null,
+      safetyCaps: detail.get(r.mint)?.safetyCaps ?? [],
+      opportunityParts: detail.get(r.mint)?.opportunityParts ?? [],
+      fading: detail.get(r.mint)?.fading ?? null,
       ts: r.ts,
     }))
     .sort((a, b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
+  // The brief compares each token with the others of the same snapshot.
+  for (const t of tokens as RadarToken[]) t.brief = buildTokenBrief(t, tokens, cfg);
   const generatedAt = rows.length > 0 ? rows.reduce((m, r) => (r.ts > m ? r.ts : m), rows[0].ts) : null;
 
   const tracked = new Set(universe.map((u) => u.mint)).size;
@@ -437,6 +462,22 @@ export interface TokenDetail {
   dangers: string[];
   reasons: string[];
   unavailable: string[];
+  /** Facts from the same full snapshot (CoinGecko onchain), null when absent. */
+  top10Pct?: number | null;
+  top1Pct?: number | null;
+  marketCapUsd?: number | null;
+  uniqueTradersH24?: number | null;
+  holderTrend7dPct?: number | null;
+  /** p2-v2 Safety before the p3 screen, and the caps the screen applied. */
+  safetyRaw?: { score: number; confidence: number } | null;
+  safetyCaps?: string[];
+  /** Opportunity components (key, 0-100 score, plain reason) and the fade flag. */
+  opportunityParts?: { key: string; score: number; reason: string }[];
+  fading?: boolean | null;
+}
+
+function numOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
 function stringArray(v: unknown): string[] {
@@ -471,10 +512,28 @@ export function readTokenDetail(stateDir: string): Map<string, TokenDetail> {
     if (typeof mint !== 'string') continue;
     const s = (typeof safety === 'object' && safety !== null ? safety : {}) as Record<string, unknown>;
     const o = (typeof opp === 'object' && opp !== null ? opp : {}) as Record<string, unknown>;
+    const facts = ((t as { facts?: unknown }).facts ?? {}) as Record<string, unknown>;
+    const raw = (s.raw ?? null) as Record<string, unknown> | null;
+    const comps = Array.isArray(o.components) ? (o.components as unknown[]) : [];
     out.set(mint, {
       dangers: stringArray(s.dangers),
       reasons: stringArray(s.reasons),
       unavailable: [...new Set([...stringArray(s.unavailable), ...stringArray(o.unavailable)])],
+      top10Pct: numOrNull(facts.top10SumPct),
+      top1Pct: numOrNull(facts.top1Pct),
+      marketCapUsd: numOrNull(facts.marketCapUsd),
+      uniqueTradersH24: numOrNull(facts.uniqueTradersH24),
+      holderTrend7dPct: numOrNull(facts.holderTrend7dPct),
+      safetyRaw:
+        raw && numOrNull(raw.score) !== null && numOrNull(raw.confidence) !== null
+          ? { score: raw.score as number, confidence: raw.confidence as number }
+          : null,
+      safetyCaps: stringArray(s.caps),
+      opportunityParts: comps
+        .filter((c): c is Record<string, unknown> => typeof c === 'object' && c !== null)
+        .filter((c) => typeof c.key === 'string' && numOrNull(c.score) !== null)
+        .map((c) => ({ key: c.key as string, score: c.score as number, reason: typeof c.reason === 'string' ? c.reason : '' })),
+      fading: typeof o.fading === 'boolean' ? o.fading : null,
     });
   }
   return out;

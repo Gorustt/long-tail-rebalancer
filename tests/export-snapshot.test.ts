@@ -45,8 +45,8 @@ test('readTokenDetail: dangers, reasons and unavailable signals per mint; empty 
     }),
   );
   const d = readTokenDetail(dir);
-  assert.deepEqual(d.get('M1'), { dangers: ['mint authority ACTIVE'], reasons: ['top-10 hold 61%'], unavailable: ['top holders', 'holder growth'] });
-  assert.deepEqual(d.get('M2'), { dangers: [], reasons: [], unavailable: [] });
+  assert.deepEqual(d.get('M1'), { dangers: ['mint authority ACTIVE'], reasons: ['top-10 hold 61%'], unavailable: ['top holders', 'holder growth'], top10Pct: null, top1Pct: null, marketCapUsd: null, uniqueTradersH24: null, holderTrend7dPct: null, safetyRaw: null, safetyCaps: [], opportunityParts: [], fading: null });
+  assert.deepEqual(d.get('M2'), { dangers: [], reasons: [], unavailable: [], top10Pct: null, top1Pct: null, marketCapUsd: null, uniqueTradersH24: null, holderTrend7dPct: null, safetyRaw: null, safetyCaps: [], opportunityParts: [], fading: null });
   fs.writeFileSync(path.join(dir, 'intelligence.json'), '{not json');
   assert.equal(readTokenDetail(dir).size, 0);
 });

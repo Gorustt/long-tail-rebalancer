@@ -108,15 +108,6 @@
     var h = (z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / d;
     return [Math.max(0, Math.round((c - h) * 100)), Math.min(100, Math.round((c + h) * 100))];
   }
-  /** Hit rate with honest small-sample wording. precision is runs/resolved in %. */
-  function hitRate(precision, nResolved) {
-    if (!nResolved) return { big: '—', small: 'no resolved flags yet' };
-    var k = Math.round((precision || 0) / 100 * nResolved);
-    var ci = wilson(k, nResolved);
-    var ciTxt = ci ? '95% CI ' + ci[0] + '–' + ci[1] + '%' : '';
-    if (nResolved < MIN_N) return { big: k + ' of ' + nResolved, small: 'resolved ran 2× · too early to call · ' + ciTxt };
-    return { big: n1(precision) + '%', small: k + ' of ' + nResolved + ' resolved ran 2× · ' + ciTxt };
-  }
   function sk(n) { var s = ''; for (var i = 0; i < (n || 3); i++) s += '<span class="sk' + (i === n - 1 ? ' w60' : '') + '"></span>'; return s; }
   function errBox(msg) { return '<div class="card muted">' + esc(msg) + '</div>'; }
 
@@ -188,6 +179,12 @@
     if (nav) { show(nav.getAttribute('data-v')); return; }
     var tok = e.target.closest('[data-mint]');
     if (tok) { openDrawer(tok.getAttribute('data-mint')); return; }
+    var mb = e.target.closest('[data-more]');
+    if (mb) {
+      var box = mb.parentNode.querySelector('.more');
+      if (box) { box.hidden = !box.hidden; mb.textContent = box.hidden ? 'Show more' : 'Show less'; }
+      return;
+    }
     var q = e.target.closest('[data-q]');
     if (q) { ask(q.getAttribute('data-q')); }
   });
@@ -316,7 +313,11 @@
         if (b.limitReached && text.indexOf('Answered from radar data') < 0) {
           text = "Today's AI chat limit is used up. Ask about a token by name, the trending list or a preset, and I'll answer from radar data.";
         }
-        done(md(text) + (b.decisionCard && b.decisionCard.verdict !== 'pending' ? decisionHtml(b.decisionCard) : ''));
+        var card = b.decisionCard && b.decisionCard.verdict !== 'pending' ? decisionHtml(b.decisionCard) : '';
+        get('radar').then(function (rd) {
+          var t = findToken(q, rd.tokens || []);
+          done(md(text) + (t ? briefHtml(t, presetIn(q)) : '') + card);
+        }, function () { done(md(text) + card); });
       })
       .catch(function () { done('<p>Chat is busy, try again in a minute.</p>'); });
   }
@@ -357,26 +358,73 @@
     }
     return null;
   }
-  function tokenMd(t) {
-    var lines = ['**' + tokName(t) + '** · Safety ' + n1(t.safety) + ' (confidence ' + n1(t.safetyConfidence) + ') · Opportunity ' + n1(t.opportunity) + ' (confidence ' + n1(t.opportunityConfidence) + ')'];
-    if (t.lowConfidence) lines.push('Low confidence · not enough data');
-    if (t.presets) {
-      lines.push('', '| Preset | Verdict |', '|---|---|');
-      PRESETS.forEach(function (p) {
-        var v = t.presets[p];
-        if (!v) return;
-        var w = v.verdict === 'pass' ? 'Passes' : v.verdict === 'fail' ? 'Fails · ' + v.reason : 'Not enough data';
-        lines.push('| ' + NAMES[p] + ' | ' + String(w).replace(/\|/g, '/') + ' |');
-      });
-      lines.push('');
-    }
-    if (t.dangers && t.dangers.length) lines.push('Danger: ' + t.dangers.join(', '));
-    if (t.safetyReasons && t.safetyReasons.length) lines.push('Why: ' + t.safetyReasons.slice(0, 2).join('; '));
-    if (t.notChecked && t.notChecked.length) lines.push('Not checked: ' + t.notChecked.join(', '));
-    lines.push('Price ' + usd(t.priceUsd) + ' · Liquidity ' + usd(t.liquidityUsd) + ' · Volume 24h ' + usd(t.volumeH24Usd));
-    lines.push('Data as of ' + fmtTime(t.ts));
-    return lines.join('\n');
+  /** The preset the question names, else the one picked in the header. */
+  function presetIn(q) { return PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0] || S.preset; }
+
+  /** One-line verdict, first thing in every token answer. */
+  function verdictLine(t, preset) {
+    var nm = tokName(t), P = NAMES[preset];
+    var sc = 'Safety ' + n1(t.safety) + ' (confidence ' + n1(t.safetyConfidence) + '), Opportunity ' + n1(t.opportunity) + ' (confidence ' + n1(t.opportunityConfidence) + ')';
+    var v = t.presets && t.presets[preset];
+    if (t.dangers && t.dangers.length) return { cls: 'block', text: nm + ': avoid. Guardian found a danger signal. ' + sc + '.' };
+    if (t.lowConfidence || !v || v.verdict === 'unknown') return { cls: 'unknown', text: nm + ': not enough data to judge yet. ' + sc + '; Guardian needs both confidences at 50 or more.' };
+    if (v.verdict === 'pass') return { cls: 'allow', text: nm + ' passes ' + P + '. ' + sc + '.' };
+    return { cls: 'block', text: nm + ' does not pass ' + P + '. ' + sc + '.' };
   }
+
+  function srcTag(s) { return ' <span class="src">' + esc(s) + '</span>'; }
+  function lineList(xs, cls) {
+    return '<ul class="bl ' + cls + '">' + xs.map(function (l) { return '<li>' + esc(l.text) + srcTag(l.source) + '</li>'; }).join('') + '</ul>';
+  }
+
+  /**
+   * The Guardian brief under a token answer: verdict first, strongest
+   * red and green flags with sources, then about half of the token's
+   * facts; "Show more" opens the rest in place (what would change it,
+   * trending peers, what Guardian would watch after a buy).
+   */
+  function briefHtml(t, preset) {
+    var b = t.brief || { reds: [], greens: [], changes: [], peers: [], watch: [], details: [], notChecked: t.notChecked || [] };
+    var v = verdictLine(t, preset);
+    var h = '<div class="brief"><p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p>';
+    if (b.reds.length) h += '<h4>Red flags</h4>' + lineList(b.reds, 'red');
+    if (b.greens.length) h += '<h4>Green flags</h4>' + lineList(b.greens, 'green');
+    var half = Math.ceil(b.details.length / 2);
+    var cell = function (d) { return '<div><small>' + esc(d.label) + '</small><b>' + esc(d.value) + '</b><em>' + esc(d.source) + '</em></div>'; };
+    if (b.details.length) h += '<div class="facts">' + b.details.slice(0, half).map(cell).join('') + '</div>';
+    var more = '';
+    if (b.details.length > half) more += '<div class="facts">' + b.details.slice(half).map(cell).join('') + '</div>';
+    if (b.changes.length) more += '<h4>What would change the verdict</h4><ul class="bl">' + b.changes.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>';
+    if (b.peers.length) more += '<h4>Against today\'s trending tokens</h4><ul class="bl">' + b.peers.map(function (c) { return '<li>' + esc(c) + srcTag('GeckoTerminal') + '</li>'; }).join('') + '</ul>';
+    if (b.watch.length) more += '<h4>What Guardian would watch after a buy</h4><ul class="bl">' + b.watch.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>';
+    if (more) h += '<div class="more" hidden>' + more + '</div><button class="btn more-btn" type="button" data-more>Show more</button>';
+    if (b.notChecked.length) h += '<p class="small muted nc">Not checked: ' + esc(b.notChecked.join(', ')) + '</p>';
+    h += '<p class="small muted">Safety is a screening signal, not a guarantee. Data as of ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API</p></div>';
+    return h;
+  }
+
+  /* General crypto questions in snapshot mode: a short built-in glossary (no AI). */
+  var GLOSSARY = [
+    [/rug ?pull|\brug\b/i, 'A rug pull is when the people behind a token drain its liquidity or dump their supply, so the price collapses and holders cannot sell at a fair price. Guardian counts a rug as the price falling 80% or liquidity falling 70% within 6 hours of a flag.'],
+    [/honeypot/i, 'A honeypot is a token you can buy but cannot sell, usually because of a hidden rule in the token. Guardian reads CoinGecko\'s honeypot flag; a flagged token is always blocked.'],
+    [/mint authority/i, 'Mint authority is the right to create new tokens. If it is still active, the creator can print supply and dilute holders. Guardian reads it from the Solana chain; revoked is what you want.'],
+    [/freeze authority/i, 'Freeze authority lets someone freeze a wallet\'s tokens so they cannot be moved or sold. Guardian reads it from the Solana chain; revoked is what you want.'],
+    [/bonding curve|pump\.?fun|graduat/i, 'A bonding curve is the launchpad stage of a new token: the price follows a formula until enough is bought, then the token "graduates" to a normal DEX pool. Tokens still on the curve are riskier, so Guardian caps their Safety at 65.'],
+    [/price impact|slippage/i, 'Price impact is how much your own buy moves the price. In a thin pool a small buy can cost several percent. Guardian checks it with a Jupiter quote (no trade) and allows at most 1% for Safe, 2% for Balanced and 5% for Degen.'],
+    [/\blp\b|liquidity (lock|burn)|locked liquidity|burn/i, 'Liquidity is the pool of tokens and SOL that lets people trade. If the creator holds the LP tokens unlocked, they can pull the liquidity at any time; burned or locked LP removes that risk. Guardian reads it on chain.'],
+    [/liquidity/i, 'Liquidity is the money in a token\'s trading pool. More liquidity means you can buy and sell with less price impact. Guardian treats under $10K as thin and under $50K as shallow.'],
+    [/market cap|mcap|fdv/i, 'Market cap is price times circulating supply. For small tokens, compare it with liquidity: a market cap far above liquidity means a crowded exit if holders start selling.'],
+    [/holder|whale|top ?10|concentrat/i, 'Holder concentration is how much of the supply the largest wallets hold. If the top 10 wallets hold most of it, a few sellers can crash the price. Guardian reads holders and the top-10 share from CoinGecko onchain.'],
+    [/opportunity/i, 'Opportunity is Guardian\'s 0 to 100 score for early momentum: holder growth, distinct buyers, rising volume and trades, buyers versus sellers, liquidity trend, age and trending rank. It is shown with a confidence for how much of it could be measured.'],
+    [/safety|confidence/i, 'Safety is Guardian\'s 0 to 100 screening score: it starts at 100 and loses points for measured red flags, then is capped by how many checks ran, so it never reads as a guarantee. Confidence is the share of checks that ran; below 50, Guardian says "Not enough data".'],
+    [/gt score|geckoterminal score|trust score/i, 'The GT score is GeckoTerminal\'s 0 to 100 trust score, built from pool, transactions, creation, info and holders. Guardian shows it for context next to its own checks.'],
+    [/trending/i, null],
+  ];
+  function glossary(q) {
+    for (var i = 0; i < GLOSSARY.length; i++) if (GLOSSARY[i][0].test(q)) return GLOSSARY[i][1];
+    return null;
+  }
+
   function snapshotAnswer(q) {
     return get('radar').then(function (rd) {
       var tokens = rd.tokens;
@@ -384,11 +432,10 @@
       var t = findToken(q, tokens);
       if (t) {
         return get('decisions').catch(function () { return { decisions: [] }; }).then(function (dd) {
-          var want = PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0] || S.preset;
+          var want = presetIn(q);
           var mine = (dd.decisions || []).filter(function (d) { return d.mint === t.mint; });
           var rec = mine.filter(function (d) { return d.preset === want; })[0] || mine[0] || null;
-          return md(tokenMd(t) + '\n' + foot) + (rec ? recordedDecisionHtml(rec) : '') +
-            '<p><button class="btn" type="button" data-mint="' + esc(t.mint) + '">Open token details</button></p>';
+          return briefHtml(t, want) + (rec ? recordedDecisionHtml(rec) : '') + md(foot);
         });
       }
       var preset = PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0];
@@ -407,7 +454,9 @@
         });
         return md('**' + title + '**\n\n| Token | Safety (conf.) | Opportunity (conf.) | |\n|---|---|---|---|\n' + rows.join('\n') + '\n' + foot);
       }
-      return md('In snapshot mode I can answer about a token by name or contract address, the trending list, or a preset (Safe, Balanced, Degen). The live AI chat runs on the local server.');
+      var g = glossary(q);
+      if (g) return md(g + '\n\nAsk about any token on the radar by name or contract address and I\'ll check it.');
+      return md('In snapshot mode I can answer about a token by name or contract address, the trending list, a preset (Safe, Balanced, Degen), or a term like rug pull, honeypot, mint authority or price impact. The live AI chat runs on the local server.');
     });
   }
 
@@ -455,7 +504,7 @@
   }
   function int(x) { return isNum(x) ? Math.round(x).toLocaleString('en-US') : '—'; }
   // CoinGecko check in the token drawer: shown for context; the locked
-  // scoring config p2-v2 does not use these numbers.
+  // Safety screen (p3-v1) uses holders, honeypot flag and dev holding.
   function cgHtml(t) {
     var i = t.info, m = t.market, rows = [];
     if (i) {
@@ -475,7 +524,7 @@
     if (!rows.length) return '';
     return '<h3 style="margin-top:6px">CoinGecko check</h3><div class="card" style="padding:4px 12px">' +
       rows.map(function (r) { return '<div class="kvrow"><span>' + esc(r[0]) + '</span><b>' + r[1] + '</b></div>'; }).join('') +
-      '<p class="small muted" style="margin:6px 0">' + (i ? 'Read ' + esc(ago(i.fetchedAt)) + '. ' : '') + 'Shown for context. Guardian\'s scores (config p2-v2) do not use these yet.</p></div>';
+      '<p class="small muted" style="margin:6px 0">' + (i ? 'Read ' + esc(ago(i.fetchedAt)) + '. ' : '') + 'Safety (config p3-v1) uses the holder count, honeypot flag and developer holding; the GT score is shown for context.</p></div>';
   }
   function scoreHtml(s, c, danger) {
     if (!isNum(s)) return '<span class="muted">n/a</span>';
@@ -656,25 +705,58 @@
     $('preset-card').innerHTML = '<b>' + NAMES[S.preset] + '</b> <span class="muted small">config ' + esc(cfg.version) + ' / ' + esc(cfg.decisionVersion) + ' (locked)</span><div class="small" style="margin-top:4px">' + desc[S.preset] + '</div>' +
       '<div class="rules"><span>Min Safety <b>' + p.safetyMin + '</b></span><span>Min Opportunity <b>' + p.opportunityMin + '</b></span><span>Max price impact <b>' + cfg.priceImpactLimitsPct[S.preset] + '%</b></span><span>Confidence below 50 <b>Not enough data</b></span><span>Measured danger <b>Block</b></span></div>';
   }
+  /** "k of N" with honest small-sample wording; null k/N reads as Collecting data. */
+  function kOfN(k, n, what) {
+    if (!isNum(n) || n <= 0 || !isNum(k)) return { big: 'Collecting data', small: 'nothing resolved yet', early: true };
+    var ci = wilson(k, n);
+    var ciTxt = ci ? '95% CI ' + ci[0] + '–' + ci[1] + '%' : '';
+    if (n < MIN_N) return { big: k + ' of ' + n, small: what + ' · too early to call · ' + ciTxt, early: true };
+    return { big: n1(k / n * 100) + '%', small: k + ' of ' + n + ' ' + what + ' · ' + ciTxt, early: false };
+  }
+  function kFromPct(pct, n) { return isNum(pct) && isNum(n) ? Math.round(pct / 100 * n) : null; }
+  function kvrow(label, val, note) {
+    return '<div class="kvrow"><span>' + esc(label) + (note ? '<small class="muted" style="display:block">' + esc(note) + '</small>' : '') + '</span><b>' + esc(val) + '</b></div>';
+  }
   function renderMetrics(bt) {
     if (!bt.chainOk) { $('metrics').innerHTML = errBox('The flag hash chain did not verify, so the track record is not shown.'); return; }
     var pr = bt.presets[S.preset], m = pr.full;
-    var hr = hitRate(m.precision, m.nResolved);
-    var rnd = hitRate(bt.baselines.randomPrecision, bt.baselines.randomN), trd = hitRate(bt.baselines.trendingPrecision, bt.baselines.trendingN);
+    var runs = isNum(m.runs) ? m.runs : kFromPct(m.precision, m.nResolved);
+    var hr = kOfN(m.nResolved ? runs : null, m.nResolved, 'resolved ran 2×');
+    var nOpen = isNum(m.nOpen) ? m.nOpen : m.nFlags - m.nResolved;
+    var b = bt.baselines || {}, rc = bt.recall || {};
+    var rnd = kOfN(kFromPct(b.randomPrecision, b.randomN), b.randomN, 'ran 2×');
+    var trd = kOfN(kFromPct(b.trendingPrecision, b.trendingN), b.trendingN, 'ran 2×');
+    var rec = kOfN(rc.universeRuns ? rc.flaggedFirst : null, rc.universeRuns, 'runners flagged first');
     var refused = (bt.lowConfidenceDegenRugs || []).length;
-    var html = '<div class="stats">' +
-      stat('Flags', m.nFlags, m.nResolved + ' resolved · ' + (m.nFlags - m.nResolved) + ' still open') +
+    var lead = !runs ? { big: '—', small: 'no 2× run yet to measure' } :
+      { big: isNum(m.medianLeadMin) ? m.medianLeadMin + ' min' : '—', small: 'flag to first 1.5× · from ' + runs + ' run' + (runs === 1 ? '' : 's') + (runs < 5 ? ', too early to call' : '') };
+    var status = '';
+    if (m.nResolved < MIN_N) {
+      status = '<div class="banner" style="margin-bottom:10px"><b>Collecting data.</b> ' + m.nResolved + ' of ' + m.nFlags + ' ' + NAMES[S.preset] + ' flags resolved; a hit rate is called at ' + MIN_N + ' resolved. ' +
+        nOpen + ' still open' + (m.nextResolveAt ? ', the next window closes ' + esc(fmtTime(m.nextResolveAt)) : '') + '. Numbers below update every cycle with no change to the rules.</div>';
+    }
+    var conf = (m.byConfidence || []).filter(function (c) { return c.n > 0; }).map(function (c) {
+      var label = { high: 'Safety confidence 80+', mid: 'Safety confidence 50–79', low: 'Safety confidence below 50', unknown: 'Safety confidence unknown' }[c.bucket] || c.bucket;
+      var nr = isNum(c.nResolved) ? c.nResolved : null;
+      var r = nr === null ? { big: isNum(c.precision) ? n1(c.precision) + '%' : 'Collecting data', small: '' } : kOfN(nr ? (isNum(c.runs) ? c.runs : kFromPct(c.precision, nr)) : null, nr, 'resolved ran 2×');
+      return kvrow(label, r.big, c.n + ' flag' + (c.n === 1 ? '' : 's') + (r.small ? ' · ' + r.small : ''));
+    }).join('');
+    var html = status + '<div class="stats">' +
+      stat('Flags', m.nFlags, m.nResolved + ' resolved · ' + nOpen + ' still open') +
       stat('Ran 2×', hr.big, hr.small) +
-      stat('Median lead', isNum(m.medianLeadMin) ? m.medianLeadMin + ' min' : '—', 'flag to first 1.5×') +
+      stat('Median lead', lead.big, lead.small) +
       stat(S.preset === 'degen' ? 'Rugs refused' : 'Rugs avoided', S.preset === 'degen' ? refused : m.rugsAvoided, S.preset === 'degen' ? 'low-confidence flags that rugged; decision was Not enough data' : 'blocked tokens that later rugged') +
       '</div>' +
-      '<div class="card small"><div class="kvrow"><span>Late flags (rose 50% in the hour before)</span><b>' + (isNum(m.pctLate) ? Math.round(m.pctLate / 100 * m.nFlags) + ' of ' + m.nFlags : '—') + '</b></div>' +
-      '<div class="kvrow"><span>False blocks (blocked, then ran)</span><b>' + m.falseBlocks + '</b></div>' +
-      '<div class="kvrow"><span>Baseline: random pick</span><b>' + esc(rnd.big) + '</b></div>' +
-      '<div class="kvrow"><span>Baseline: CoinGecko trending</span><b>' + esc(trd.big) + '</b></div>' +
-      '<div class="kvrow"><span>Light-scoring flags (counted separately)</span><b>' + pr.light.nFlags + '</b></div>' +
+      '<div class="card small">' +
+      kvrow('Baseline: random pick', rnd.big, rnd.small) +
+      kvrow('Baseline: CoinGecko trending', trd.big, trd.small) +
+      kvrow('Recall: tracked runners Guardian flagged first', rec.big, rec.small) +
+      conf +
+      kvrow('Late flags (rose 50% in the hour before)', isNum(m.pctLate) ? Math.round(m.pctLate / 100 * m.nFlags) + ' of ' + m.nFlags : '—') +
+      kvrow('False blocks (blocked, then ran)', m.falseBlocks) +
+      kvrow('Light-scoring flags (counted separately)', pr.light.nFlags) +
       '<div class="kvrow" style="border:0"><span>Flag log</span><b>' + bt.flagRows + ' flags · hash chain verified · outcome checker ' + esc((bt.checkerVersions || []).map(function (c) { return c.version; }).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(', ') || '—') + '</b></div></div>' +
-      '<p class="small muted">Logged ' + esc(fmtDate(bt.windowStart)) + ' to ' + esc(fmtTime(bt.windowEnd)) + '. A flag resolves 24h after it fires, or earlier on a RUG. Reproduce with <code>npm run backtest</code>.</p>';
+      '<p class="small muted">Logged ' + esc(fmtDate(bt.windowStart)) + ' to ' + esc(fmtTime(bt.windowEnd)) + '. A flag resolves 24h after it fires, or earlier on a RUG. Below ' + MIN_N + ' resolved, results show as "k of N" with a 95% Wilson interval. Reproduce with <code>npm run backtest</code>.</p>';
     $('metrics').innerHTML = html;
   }
   function renderReplay(flags) {
@@ -798,6 +880,6 @@
   detect().then(function () {
     showMode();
     var start = (location.hash || '').slice(1);
-    show(['chat', 'radar', 'strategy', 'docs', 'settings'].indexOf(start) >= 0 ? start : 'chat');
+    show(['chat', 'radar', 'strategy', 'wallet', 'docs', 'settings'].indexOf(start) >= 0 ? start : 'chat');
   });
 })();

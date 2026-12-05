@@ -205,3 +205,23 @@ summary { cursor: pointer; font-weight: 600; }
 .chip small { opacity: .65; margin-left: 2px; font-size: 11px; }
 .msg-ai, .msg { scroll-margin-bottom: 140px; }
 .tok i img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--panel, #FBF9F4); }
+
+/* Guardian brief (token answer in chat) */
+.brief { font: 14px/1.5 var(--sans); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; margin: 6px 0 8px; }
+.brief h4 { font: 600 13px var(--sans); color: var(--ink2); margin: 12px 0 4px; text-transform: none; }
+.verdict-line { font: 600 16px/1.35 var(--serif); margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--ink3); }
+.verdict-line.allow { border-color: var(--green); }
+.verdict-line.block { border-color: var(--red); }
+.verdict-line.unknown { border-color: var(--amber); }
+.bl { margin: 0; padding-left: 18px; }
+.bl li { margin: 2px 0; }
+.bl.red li::marker { color: var(--red); }
+.bl.green li::marker { color: var(--green); }
+.src { font-size: 11px; color: var(--ink3); background: var(--grey-bg); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; margin: 12px 0 4px; }
+.facts small { display: block; color: var(--ink3); font-size: 11.5px; }
+.facts b { display: block; font-weight: 600; }
+.facts em { display: block; font-style: normal; font-size: 10.5px; color: var(--ink3); }
+.more-btn { margin-top: 8px; }
+.brief .nc { margin: 10px 0 0; }
+@media (max-width: 720px) { .facts { grid-template-columns: 1fr 1fr; } }
