@@ -444,6 +444,12 @@ export interface SafetyInput {
   /** Top-10 holders combined share %. null = unknown. */
   top10Pct?: number | null;
   /**
+   * SHADOW, never scored: top 10 after the same exclusions, taken from 20 fetched
+   * holders, so a pool in the top 10 no longer shrinks it to 9 wallets. Logged
+   * for a later versioned comparison (docs/api-audit.md).
+   */
+  top10PctOf20?: number | null;
+  /**
    * LP held by the pool creator and NOT locked/burned.
    * true = danger present. false = LP burned/locked or held by others.
    * null/undefined = unknown (e.g. pool layout unverified).

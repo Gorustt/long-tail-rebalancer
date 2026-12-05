@@ -1021,6 +1021,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
       totalReserveUsd,
       volumeH24Usd: volumeH24,
       top10SumPct: top10Sum,
+      ...(ds.safetyInput?.top10PctOf20 !== undefined ? { top10PctOf20: ds.safetyInput.top10PctOf20 } : {}),
       top1Pct,
       holderCount,
       holderTrend7dPct,

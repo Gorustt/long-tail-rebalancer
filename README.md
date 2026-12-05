@@ -196,7 +196,11 @@ response times (Analyst) or by the Demo pacing (Demo).
 
 ## How CoinGecko API is used
 
-Data by CoinGecko API. Every market number in the product comes from
+Data by CoinGecko API. Every endpoint call below was checked on 5 Dec
+against CoinGecko's recommended agent skill (`coingecko/skills`) and the
+live API docs; see [docs/api-audit.md](docs/api-audit.md).
+
+Every market number in the product comes from
 the CoinGecko API; on-chain reads (mint/freeze authority, pool
 accounts) come from Solana RPC, never from a third-party market API.
 
@@ -206,7 +210,7 @@ accounts) come from Solana RPC, never from a third-party market API.
 | `GET /onchain/networks/solana/new_pools` | Discovery: newest Solana pools (pages 1–5) | up to 5 | OK |
 | `GET /onchain/networks/solana/tokens/{mint}` | Token info: price, market cap, launchpad | 1 per scored token | Needs a Demo key |
 | `GET /onchain/networks/solana/tokens/{mint}/pools` | Token pools: which pool is primary | 1 per scored token | Needs a Demo key |
-| `GET /onchain/networks/solana/tokens/{mint}/top_holders` | **Safety**: holder concentration (top-1 / top-10) | 1 per scored token | Analyst-only |
+| `GET /onchain/networks/solana/tokens/{mint}/top_holders` | **Safety**: holder concentration (top-1 / top-10); asks for 20 so the true top 10 without the pool is logged as a shadow metric | 1 per scored token | Analyst-only |
 | `GET /onchain/networks/solana/tokens/{mint}/holders_chart` | **Opportunity**: holder growth over 7 days | 1 per scored token | Analyst-only |
 | `GET /onchain/networks/solana/pools/{pool}/trades` | **Opportunity**: latest trades (volume, tx trend, buy/sell ratio, unique buyers) | 1 per scored token | Needs a Demo key |
 | `GET /onchain/networks/solana/pools/{pool}/trades/range` | **Safety**: early-buyer concentration (first 5 min) + early price range | 1 per scored token (pool < 10 min old) | Analyst-only |

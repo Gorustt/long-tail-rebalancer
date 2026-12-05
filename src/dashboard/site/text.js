@@ -166,6 +166,9 @@
     var atFlag = s && num(s.safety) && num(s.opportunity)
       ? 'Safety ' + Math.round(s.safety) + ' (conf ' + conf(s.safetyConfidence) + ') · Opportunity ' + Math.round(s.opportunity) + ' (conf ' + conf(s.opportunityConfidence) + ')'
       : 'Scores not recorded';
+    var latestMs = c.latestAt ? Date.parse(c.latestAt) : NaN;
+    var flagMs = c.ts ? Date.parse(c.ts) : NaN;
+    var quiet = num(latestMs) && num(flagMs) && latestMs <= flagMs;
     var sixH;
     if (c.status !== 'done') sixH = 'Not finished';
     else if (c.rug) sixH = 'Rugged within 6h' + (num(c.returnPct) ? ', ' + signedPct(c.returnPct) + ' after costs' : '');
@@ -176,8 +179,12 @@
       atFlag: atFlag,
       sixH: sixH,
       sixHCls: c.rug || (num(c.returnPct) && c.returnPct < 0) ? 'down' : num(c.returnPct) && c.returnPct > 0 ? 'up' : '',
-      now: num(c.latestPct) ? signedPct(c.latestPct) + ' vs the flag price' : 'No later price',
+      now: num(c.latestPct) ? (quiet ? 'No trades since the flag, ' : '') + signedPct(c.latestPct) + ' vs the flag price' : 'No later price',
       nowCls: num(c.latestPct) ? (c.latestPct < 0 ? 'down' : c.latestPct > 0 ? 'up' : '') : '',
+      // GeckoTerminal skips 15-min candles with no trades, so the "latest" candle can be the
+      // one the flag fell in; then it is the last trade we know of, not a later close.
+      nowLabel: quiet ? 'Last trade' : 'Latest close',
+      nowAt: c.latestAt || null,
     };
   }
 

@@ -28,6 +28,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { CoinGeckoClient } from './coingecko';
+import { TOP_HOLDERS_FETCHED } from './fetch';
 
 export const POOL_TTL_MS = 10 * 60_000;
 export const SLOW_TTL_MS = 60 * 60_000;
@@ -272,7 +273,7 @@ export async function refreshTokenPages(
       hCalls += 1;
       calls += 1;
       try {
-        page(e.mint).holders = parseTopHolders(await client.get(`/onchain/networks/solana/tokens/${e.mint}/top_holders`), now);
+        page(e.mint).holders = parseTopHolders(await client.get(`/onchain/networks/solana/tokens/${e.mint}/top_holders`, { holders: String(TOP_HOLDERS_FETCHED) }), now);
         holders += 1;
       } catch {
         // keep the older list

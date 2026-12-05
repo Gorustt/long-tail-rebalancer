@@ -502,7 +502,7 @@
     return '<div class="fcard"><div class="fc-top"><b>' + esc(c.symbol || shortMint(c.mint)) + '</b><span class="vline ' + w.cls + '"><b>' + esc(w.group) + '</b></span><small>flagged ' + esc(fmtTime(c.ts)) + '</small></div>' +
       '<div class="fc-kv"><div><small>At flag</small>' + esc(w.atFlag) + '</div>' +
       '<div><small>6 hours later</small><span class="' + w.sixHCls + '">' + esc(w.sixH) + '</span></div>' +
-      '<div><small>Latest close' + (c.latestAt ? ' (' + esc(fmtTime(c.latestAt)) + ')' : '') + '</small><span class="' + w.nowCls + '">' + esc(w.now) + '</span></div></div></div>';
+      '<div><small>' + esc(w.nowLabel) + (w.nowAt ? ' (' + esc(fmtTime(w.nowAt)) + ')' : '') + '</small><span class="' + w.nowCls + '">' + esc(w.now) + '</span></div></div></div>';
   }
   function renderScoreboard() {
     var el = $('scoreboard');
@@ -563,7 +563,7 @@
       ['m5', 'h1', 'h6'].forEach(function (k) { (lists[k] ? lists[k].items : []).forEach(function (it) { if (!hit && q.indexOf(it.mint) >= 0) { hit = it; win = k; } }); });
       if (hit) {
         return md('**' + hit.name + '**: Guardian has not scored this token yet. It is #' + hit.rank + ' on GeckoTerminal\'s ' + ({ m5: '5-minute', h1: '1-hour', h6: '6-hour' })[win] + ' trending list.\n\n' +
-          '- **Price:** ' + usd(hit.priceUsd) + ' (1h ' + (isNum(hit.chg1h) ? n1(hit.chg1h) + '%' : '—') + ', 24h ' + (isNum(hit.chg24h) ? n1(hit.chg24h) + '%' : '—') + ')\n' +
+          '- **Price:** ' + usd(hit.priceUsd) + ' (1h ' + (isNum(hit.chg1h) ? sgnPct(hit.chg1h) : '—') + ', 24h ' + (isNum(hit.chg24h) ? sgnPct(hit.chg24h) : '—') + ')\n' +
           '- **Liquidity:** ' + usd(hit.reserveUsd) + '\n- **Volume 24h:** ' + usd(hit.volumeH24Usd) + '\n\n' +
           'Not checked: mint and freeze authority, holders, liquidity lock, honeypot flag. Guardian gives no verdict until the next cycle scores it.' + foot);
       }
@@ -625,7 +625,7 @@
   function chgHtml(c, full) {
     if (!c) return '<span class="muted">—</span>';
     var cls = c.pct >= 0 ? 'up' : 'down';
-    return '<span class="' + cls + '">' + (c.pct >= 0 ? '+' : '') + n1(c.pct) + '%</span>' + (full && c.hours < full * 0.8 ? '<small class="muted"> ' + Math.max(1, Math.round(c.hours)) + 'h</small>' : '');
+    return '<span class="' + cls + '">' + (c.pct > 0 ? '+' : c.pct < 0 ? '−' : '') + n1(Math.abs(c.pct)) + '%</span>' + (full && c.hours < full * 0.8 ? '<small class="muted"> ' + Math.max(1, Math.round(c.hours)) + 'h</small>' : '');
   }
   // CoinGecko's own % change on the token's primary pool, when the
   // snapshot carries it (full window by definition).
@@ -990,7 +990,8 @@
   }
   /* ---------- token page (drawer): GeckoTerminal-standard details ---------- */
   function srcLine(src, at) { return '<p class="srcline">' + esc(src) + (at ? ' · read ' + esc(ago(at)) : '') + '</p>'; }
-  function pctTxt(v) { return isNum(v) ? (v > 0 ? '+' : '') + n1(v) + '%' : '—'; }
+  function pctTxt(v) { return isNum(v) ? (v > 0 ? '+' : v < 0 ? '−' : '') + n1(Math.abs(v)) + '%' : '—'; }
+  function sgnPct(v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + n1(Math.abs(v)) + '%'; }
   function candleChart(chart) {
     var cs = chart && chart.candles;
     if (!cs || cs.length < 3) return '';

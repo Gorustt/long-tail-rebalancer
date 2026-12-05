@@ -153,6 +153,8 @@ export interface ScoredToken {
     totalReserveUsd: number | null;
     volumeH24Usd: number | null;
     top10SumPct: number | null;
+    /** SHADOW, never scored: top 10 with the pool left out, from 20 fetched holders (docs/api-audit.md). */
+    top10PctOf20?: number | null;
     top1Pct: number | null;
     holderCount: number | null;
     holderTrend7dPct: number | null;
