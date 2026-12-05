@@ -76,6 +76,8 @@ test('holdings: top traders leave bots out and count who sold out', () => {
   });
   const s = summarizeTopTraders({ data: { attributes: { traders: [t(0, 5, 100, 95), t(10, 5, 100, 20), t(5, 5000, 100, 0)] } } }, cfg);
   assert.deepEqual(s, { counted: 2, soldOut: 1, holding: 1, netBuyers: 1 });
+  const dust = summarizeTopTraders({ data: { attributes: { traders: [t(1, 5, 100, 95)] } } }, cfg);
+  assert.equal(dust!.holding, 0);
 });
 
 test('holdings: readWallet uses only CoinGecko calls, leaves out stablecoins and dust', async () => {
