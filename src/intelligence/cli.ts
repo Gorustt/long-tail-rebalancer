@@ -334,6 +334,8 @@ export interface RadarCommandOptions {
    * state/discovery/p4. Never touches the locked flags.
    */
   p4?: boolean;
+  /** Second look (recheck.ts): fetch low-confidence tokens again 20+ minutes later. Never flagged. */
+  recheck?: boolean;
 }
 
 /**
@@ -477,6 +479,7 @@ export async function runRadarCommand(
         radarConfig: opts.radarConfig,
         extraCandidates: p4Extra,
         extraHistory: p4Extra.length > 0 ? (mints) => readP4History(stateDir, mints, nowMs) : undefined,
+        recheck: opts.recheck === true,
       });
     } finally {
       const delta = client.callCount - callsBefore;
@@ -865,6 +868,7 @@ async function main(): Promise<number> {
     radarConfig,
     configHash,
     p4: true,
+    recheck: true,
   });
 }
 

@@ -9,6 +9,7 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   decisionAge: (ts: string, nowMs: number, maxMin?: number) => { min: number | null; stale: boolean };
   ageText: (min: number | null) => string;
   rowVerdict: (t: unknown, preset: string) => { word: string; cls: string; reason: string };
+  lookAgain: (t: unknown, nowMs?: number) => string | null;
   lookalikes: (rows: unknown[]) => Record<string, { mint: string; name: string; others: number }>;
   netBuys: (m: unknown, w: string) => number | null;
   netBuysText: (m: unknown) => string | null;
@@ -183,4 +184,15 @@ test('demoPick: this cycle only, a token that passes the preset first, then tren
   const s = T.demoPick(rows, 'safe', gen, cyc);
   assert.deepEqual([s.main!.mint, s.passes], ['T1', false]);
   assert.deepEqual(T.demoPick([tok('X', { ts: old })], 'balanced', gen, cyc), { main: null, passes: false, danger: null });
+});
+
+test('lookAgain: a minutes-old token is "too new to check" until its last look, then plain "not enough data"', () => {
+  const now = Date.parse('2026-12-05T18:00:00Z');
+  const t = { lowConfidence: true, presets: {}, ageHours: 0.01, looks: 1, firstSeenAt: '2026-12-05T17:58:00Z' };
+  assert.match(T.lookAgain(t, now) as string, /reads it again about 20 minutes later/);
+  assert.match(T.lookAgain({ ...t, looks: 2 }, now) as string, /tries once more/);
+  assert.equal(T.lookAgain({ ...t, looks: 3 }, now), null);
+  assert.equal(T.lookAgain({ ...t, firstSeenAt: '2026-12-05T10:00:00Z' }, now), null);
+  assert.equal(T.lookAgain({ ...t, ageHours: 30 }, now), null);
+  assert.equal(T.rowVerdict({ ...t, firstSeenAt: new Date().toISOString() }, 'balanced').word, 'Too new to check');
 });

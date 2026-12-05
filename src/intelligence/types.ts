@@ -211,6 +211,8 @@ export interface RadarSnapshot {
   source: 'coingecko-pro' | 'coingecko-demo';
   mode: 'live';
   tokens: ScoredToken[];
+  /** Second look: tokens fetched again this cycle; shown, never flagged (recheck.ts). */
+  recheck?: ScoredToken[];
   screenedOut: ScreenedOut[];
   /**
    * Candidates that did not get a fetch slot (MVP-P0-1-SLOT).

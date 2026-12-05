@@ -35,6 +35,7 @@ import { runRadar, discoverCandidates, buildCyclePayload } from '../src/intellig
 import { readCheckpoint, checkpointPath, writeCheckpoint, CheckpointV3 } from '../src/intelligence/discovery-checkpoint';
 import { fetchNewPools } from '../src/intelligence/fetch';
 import { validateSnapshot } from '../src/intelligence/snapshot';
+import { snapshotRowsForRun } from '../src/intelligence/snapshots';
 import { parseArgs, runRadarCommand, generateRunId } from '../src/intelligence/cli';
 import { QuotaGuard, type QuotaCheck } from '../src/analysis/quota';
 import { QuotaStore } from '../src/analysis/quota-store';
@@ -2706,4 +2707,32 @@ test('p4 extra lane: Guardian-list tokens are scored apart from the live radar',
   assert.ok(!run.snapshot.tokens.some((t) => t.mint === x.mint));
   assert.ok(!run.flagRows.some((r) => r.mint === x.mint));
   assert.equal(run.liveInputs?.size, run.scored.length);
+});
+
+// Second look (recheck.ts): a low-confidence token seen 30 min ago is
+// fetched again with the same code; it gets snapshot rows and history
+// records but never a flag row and never the p4 lane.
+test('second look: a low-confidence token is read again, shown, never flagged', async () => {
+  const routes = stubRoutes();
+  const x = fixtureToken('AGAINN', 'PoolAG1', '2026-12-01T10:00:00Z');
+  addTokenRoutes(routes, x);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'radar-recheck-'));
+  fs.mkdirSync(path.join(dir, 'snapshots'));
+  const seen = new Date(NOW - 30 * 60_000).toISOString();
+  const prev = { ts: seen, runId: 'r0', mint: x.mint, symbol: x.symbol, pool: x.poolAddress, phase: 'bonding-curve', graduationPct: null,
+    priceUsd: 1, tokenPriceUsd: null, volumeH24Usd: 10, liquidityUsd: null, holders: null, safety: 70, safetyConfidence: 30,
+    opportunity: 40, opportunityConfidence: 45, confidence: 40, tradeVolumeUsd: null, tradeCount: null, trendingRank: null, scoring: 'full' };
+  fs.writeFileSync(path.join(dir, 'snapshots', `${seen.slice(0, 10)}.jsonl`), JSON.stringify(prev) + '\n');
+  const run = await runRadar(new CoinGeckoClient(new StubTransport(routes)), { nowMs: NOW, stateDir: dir, recheck: true });
+  assert.equal(run.recheck?.length, 1);
+  assert.equal(run.recheck?.[0].mint, x.mint);
+  assert.ok(!run.scored.some((t) => t.mint === x.mint));
+  assert.ok(!run.flagRows.some((r) => r.mint === x.mint));
+  assert.ok(run.observations.some((o) => o.mint === x.mint));
+  assert.equal(run.snapshot.recheck?.[0].mint, x.mint);
+  assert.ok(snapshotRowsForRun(run, 'r1').some((r) => r.mint === x.mint));
+  assert.ok(buildCyclePayload(run, 'r1').observations.some((o) => o.mint === x.mint));
+  // Off by default: the same state, no second look.
+  const off = await runRadar(new CoinGeckoClient(new StubTransport(stubRoutes())), { nowMs: NOW, stateDir: dir });
+  assert.equal(off.recheck?.length ?? 0, 0);
 });

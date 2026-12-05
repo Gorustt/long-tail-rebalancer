@@ -498,7 +498,7 @@
     var rv = TXT.rowVerdict(t, preset);
     var sc = 'Safety ' + n1(t.safety) + ' of 100 (' + n1(t.safetyConfidence) + '% checked) · Upside ' + n1(t.opportunity) + ' of 100 (' + n1(t.opportunityConfidence) + '% checked)';
     var head = rv.word === 'Avoid' ? nm + ': Avoid. ' + rv.reason + '.'
-      : rv.word === 'Not enough data' ? nm + ': Not enough data. ' + rv.reason + '.'
+      : rv.word === 'Not enough data' || rv.word === 'Too new to check' ? nm + ': ' + rv.word + '. ' + rv.reason + '.'
       : rv.word === 'Looks OK' ? nm + ': Looks OK for ' + P + '.'
       : nm + ': Skip for ' + P + '.';
     return { cls: rv.cls, text: head, scores: sc };

@@ -93,10 +93,30 @@
     if (t.lowConfidence || !v || v.verdict === 'unknown') {
       var conf = num(sc) && num(oc) ? Math.min(sc, oc) : num(sc) ? sc : num(oc) ? oc : null;
       var miss = (b.notChecked && b.notChecked[0]) || (t.notChecked && t.notChecked[0]) || null;
+      var again = lookAgain(t);
+      if (again) return { word: 'Too new to check', cls: 'unknown', reason: again };
       return { word: 'Not enough data', cls: 'unknown', reason: miss ? 'Missing ' + miss + ', so Guardian won\'t guess' : conf !== null ? 'Only ' + r0(conf) + '% of the checks could run, so Guardian won\'t guess' : 'Too few checks could run, so Guardian won\'t guess' };
     }
     if (v.verdict === 'pass') return { word: 'Looks OK', cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Opportunity ' + r0(t.opportunity) };
     return { word: 'Skip', cls: 'block', reason: reds.length ? reds[0].text : 'Scores under the ' + P + ' bar' };
+  }
+  /**
+   * A token read in its first minutes has no holder list on CoinGecko
+   * yet. Guardian reads it again 20+ minutes after the first look, up
+   * to 3 looks within 6 hours (recheck.ts). Returns the plain line, or
+   * null when no further look is coming.
+   */
+  function lookAgain(t, nowMs) {
+    var first = Date.parse(t.firstSeenAt || '');
+    var looks = num(t.looks) ? t.looks : 1;
+    if (!isFinite(first) || looks >= 3) return null;
+    var now = num(nowMs) ? nowMs : Date.now();
+    if (now - first > 6 * 3600000) return null;
+    var young = num(t.ageHours) && t.ageHours < 1;
+    if (!young && looks === 1) return null;
+    return looks === 1
+      ? 'It was minutes old, before CoinGecko listed its holders. Guardian reads it again about 20 minutes later'
+      : 'Read ' + looks + ' times so far, still missing data. Guardian tries once more, then stops';
   }
   /** Internal names that leak into reasons, said in plain words. */
   function plainReason(s) { return String(s || '').replace(/Real Volume/g, 'real trading volume'); }
@@ -254,7 +274,7 @@
   }
 
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
-    rowVerdict: rowVerdict, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
+    rowVerdict: rowVerdict, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;
