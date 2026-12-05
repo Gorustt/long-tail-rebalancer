@@ -66,10 +66,14 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
   ];
   const lock = readRulesLock(stateDir);
-  const todo = wanted.filter((w) => lockedAt(lock, w.version, w.hash) === null);
+  const changed = wanted.filter((w) => lock[w.version] && lock[w.version].hash !== w.hash);
+  for (const c of changed) {
+    console.error(`rules lock: ${c.version} was anchored with another hash — a rules change must ship as a new version; not sent`);
+  }
+  const todo = wanted.filter((w) => !lock[w.version]);
   if (todo.length === 0) {
-    console.log(`rules lock: already anchored (${wanted.map((w) => `${w.version} ${lock[w.version].tx.slice(0, 8)}…`).join(', ')})`);
-    return 0;
+    console.log(`rules lock: nothing to send (${wanted.map((w) => `${w.version} ${lock[w.version]?.tx.slice(0, 8) ?? '-'}…`).join(', ')})`);
+    return changed.length > 0 ? 1 : 0;
   }
   let keypair;
   try {

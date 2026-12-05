@@ -58,7 +58,7 @@ jobs:
               rm -rf _pages/snapshot
             else
               # Optional extras (token pages; Guardian Watch): copied when the data branch has them.
-              for f in pages watch; do
+              for f in pages watch real-volume scoreboard; do
                 git show "FETCH_HEAD:snapshot/$f.json" > "_pages/snapshot/$f.json" 2>/dev/null || rm -f "_pages/snapshot/$f.json"
               done
             fi
@@ -76,7 +76,7 @@ jobs:
             if [ -d _pages/snapshot ]; then
               printf '%s\n' 'd ./snapshot'
               for f in backtest config decisions flags meta prices radar; do printf 'f ./snapshot/%s.json\n' "$f"; done
-              for f in pages watch; do if [ -f "_pages/snapshot/$f.json" ]; then printf 'f ./snapshot/%s.json\n' "$f"; fi; done
+              for f in pages watch real-volume scoreboard; do if [ -f "_pages/snapshot/$f.json" ]; then printf 'f ./snapshot/%s.json\n' "$f"; fi; done
             fi
           } | LC_ALL=C sort > /tmp/expected.txt
           (cd _pages && find . -mindepth 1 -printf '%y %p\n' | LC_ALL=C sort) > /tmp/actual.txt

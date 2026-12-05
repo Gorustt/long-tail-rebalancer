@@ -33,6 +33,7 @@ import { QuotaGuard } from '../analysis/quota';
 import { QuotaStore } from '../analysis/quota-store';
 import type { Cluster } from '../analysis/types';
 import { buildWatchSnapshot } from '../watch/export';
+import { buildRealVolumeSnapshot, readScoreboard } from '../scoreboard/export';
 
 /** Maximum JSON body size: 64 KiB. Larger bodies get 413. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -595,6 +596,18 @@ function handlePages(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, readPages(deps.stateDir));
 }
 
+function handleRealVolume(res: http.ServerResponse, deps: ServerDeps): void {
+  try {
+    sendJson(res, 200, buildRealVolumeSnapshot(deps.stateDir, path.join(process.cwd(), 'config', 'real-volume.json')));
+  } catch {
+    sendJson(res, 404, { error: 'NO_REAL_VOLUME_DATA' });
+  }
+}
+
+function handleScoreboard(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, { exportedAt: new Date().toISOString(), scoreboard: readScoreboard(deps.stateDir) });
+}
+
 function handleWatch(res: http.ServerResponse, deps: ServerDeps): void {
   try {
     sendJson(res, 200, buildWatchSnapshot(deps.stateDir, path.join(process.cwd(), 'config', 'watch.json')));
@@ -707,6 +720,14 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/api/watch') {
       handleWatch(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/real-volume') {
+      handleRealVolume(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/scoreboard') {
+      handleScoreboard(res, deps);
       return;
     }
     if (method === 'GET' && pathname === '/api/flags') {

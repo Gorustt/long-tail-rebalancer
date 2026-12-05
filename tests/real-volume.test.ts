@@ -83,3 +83,31 @@ test('raw compare: the share CoinGecko flagged as anomalous', () => {
   assert.equal(c.anomalousSharePct, 25);
   assert.equal(computeRawCompare([t({})], cfg, 'x').anomalousSharePct, null);
 });
+
+test('snapshot export: newest row per token, with source, time and the newest CoinGecko compare', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const { appendRealVolumeRows } = await import('../src/intelligence/real-volume');
+  const { buildRealVolumeSnapshot } = await import('../src/scoreboard/export');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rv-'));
+  const now = Date.parse('2026-12-05T12:00:00Z');
+  const result = computeRealVolume(Array.from({ length: 40 }, () => t({})), cfg);
+  const row = (ts: string, raw: boolean) => ({
+    ts, runId: 'r', mint: 'M1', symbol: 'ONE', pool: 'P1', fetchedAt: ts, source: 'CoinGecko onchain /pools/P1/trades',
+    rulesVersion: 'rv1', rulesHash: 'h', scoring: 'full' as const, result,
+    ...(raw ? { rawCompare: computeRawCompare([{ ...t({ volumeUsd: 100 }), isAnomalous: true }, { ...t({ volumeUsd: 300 }), isAnomalous: false }], cfg, ts) } : {}),
+  });
+  appendRealVolumeRows(dir, [row('2026-12-05T10:00:00Z', true)]);
+  appendRealVolumeRows(dir, [row('2026-12-05T11:00:00Z', false)]);
+  appendRealVolumeRows(dir, [{ ...row('2026-12-02T11:00:00Z', false), mint: 'OLD' }]);
+  const snap = buildRealVolumeSnapshot(dir, path.join(process.cwd(), 'config', 'real-volume.json'), now) as {
+    rulesVersion: string; lockedAt: string | null; tokens: Record<string, { ts: string; label: string; anomalousSharePct: number | null; source: string }>;
+  };
+  assert.equal(snap.rulesVersion, 'rv1');
+  assert.equal(snap.lockedAt, null);
+  assert.deepEqual(Object.keys(snap.tokens), ['M1']);
+  assert.equal(snap.tokens.M1.ts, '2026-12-05T11:00:00Z');
+  assert.equal(snap.tokens.M1.label, 'Mostly real');
+  assert.equal(snap.tokens.M1.anomalousSharePct, 25);
+  assert.match(snap.tokens.M1.source, /CoinGecko/);
+});
