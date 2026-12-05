@@ -175,9 +175,20 @@ export interface TokenData {
 }
 
 export interface TopHoldersData {
+  /** The first 10 holders exactly as CoinGecko ranks them (what the locked scores read). */
   holders: { address: string; percentage: number }[];
+  /**
+   * The same ranking out to TOP_HOLDERS_FETCHED (20), with GeckoTerminal's label
+   * ("LP" for the pool). Shadow data only: CoinGecko returns 10 holders by default,
+   * so once the pool is left out the locked "top 10" really sums 8 or 9 wallets.
+   * Logged beside the locked value until a versioned rule decides to use it.
+   */
+  extended?: { address: string; percentage: number; label: string | null }[];
   lastUpdatedAt: string | null;
 }
+
+/** Holders asked for per top_holders call (docs: default 10, Solana max 40; same call cost). */
+export const TOP_HOLDERS_FETCHED = 20;
 
 export interface HoldersChartData {
   points: { timestamp: string; count: number }[];
@@ -473,20 +484,22 @@ export async function fetchTopHolders(
   mint: string,
 ): Promise<Fetched<TopHoldersData>> {
   const source = `/onchain/networks/solana/tokens/${mint}/top_holders`;
-  const body = await client.get(source);
+  const body = await client.get(source, { holders: String(TOP_HOLDERS_FETCHED) });
   const fetchedAt = new Date().toISOString();
   const attrs = asRecord(asRecord(asRecord(body)?.data)?.attributes) ?? {};
   const raw = Array.isArray(attrs.holders) ? (attrs.holders as unknown[]) : [];
-  const holders: { address: string; percentage: number }[] = [];
+  const extended: { address: string; percentage: number; label: string | null }[] = [];
   for (const h of raw) {
     const rec = asRecord(h);
     if (!rec) continue;
     const address = str(rec.address);
     const percentage = num(rec.percentage);
-    if (address && percentage !== null) holders.push({ address, percentage });
+    if (address && percentage !== null) extended.push({ address, percentage, label: str(rec.label) });
   }
+  // Locked scores read the first 10 only, exactly as before the call asked for 20.
+  const holders = extended.slice(0, 10).map((h) => ({ address: h.address, percentage: h.percentage }));
   return {
-    data: { holders, lastUpdatedAt: iso(attrs.last_updated_at) },
+    data: { holders, extended, lastUpdatedAt: iso(attrs.last_updated_at) },
     fetchedAt,
     source,
   };

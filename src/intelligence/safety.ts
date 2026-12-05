@@ -355,6 +355,12 @@ export async function gatherSafety(args: {
         input.topHolderPctExclPoolBurn = Math.max(...filtered.map((h) => h.percentage));
         const top10 = filtered.slice(0, 10).reduce((s, h) => s + h.percentage, 0);
         input.top10Pct = Math.round(top10 * 10000) / 10000;
+        // Shadow (never scored): the same exclusions over 20 holders, plus GeckoTerminal's "LP" label.
+        const ext = args.holders.extended;
+        if (ext && ext.length > 0) {
+          const kept = ext.filter((h) => !excluded.has(h.address) && !(h.label && /^lp$/i.test(h.label.trim())));
+          input.top10PctOf20 = kept.length > 0 ? Math.round(kept.slice(0, 10).reduce((s, h) => s + h.percentage, 0) * 10000) / 10000 : null;
+        }
         if (nExcluded > 0) {
           evidence.push(`top holders: excluded ${nExcluded} pool/program account(s) from the top-10`);
         }

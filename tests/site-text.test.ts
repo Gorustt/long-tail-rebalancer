@@ -13,7 +13,7 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   netBuys: (m: unknown, w: string) => number | null;
   netBuysText: (m: unknown) => string | null;
   signedPct: (p: number | null) => string | null;
-  flagCardText: (c: unknown) => { group: string; cls: string; atFlag: string; sixH: string; sixHCls: string; now: string; nowCls: string };
+  flagCardText: (c: unknown) => { group: string; cls: string; atFlag: string; sixH: string; sixHCls: string; now: string; nowCls: string; nowLabel: string; nowAt: string | null };
   lifecycle: (t: unknown) => { stage: string; label: string; title: string };
   LIFECYCLE_STAGES: string[];
   funnelStatus: (mint: string, F: unknown) => { word: string; cls: string; reason: string } | null;
@@ -120,6 +120,16 @@ test('flagCardText: scores at flag, 6h result after costs, latest close', () => 
   assert.equal(rug.sixH, 'Rugged within 6h, −91% after costs');
   assert.equal(rug.sixHCls, 'down');
   assert.equal(rug.now, 'No later price');
+  assert.equal(won.nowLabel, 'Latest close');
+});
+
+test('flagCardText: a last candle that started before the flag reads as no trades since', () => {
+  // Flag at 01:25 falls in the 01:15 candle; GeckoTerminal skips empty candles, so nothing later exists.
+  const c = T.flagCardText({ mint: 'm', symbol: 'P', ts: '2026-12-05T01:25:00Z', entryPriceUsd: 1, latestAt: '2026-12-05T01:15:00Z',
+    group: 'allowed', status: 'done', returnPct: -3, rug: false, latestPct: 0, scores: null });
+  assert.equal(c.nowLabel, 'Last trade');
+  assert.equal(c.now, 'No trades since the flag, 0% vs the flag price');
+  assert.equal(c.nowAt, '2026-12-05T01:15:00Z');
 });
 
 test('lifecycle: New under 70% on the curve, Near-bond at 70%+, Migrated for any real pool', () => {

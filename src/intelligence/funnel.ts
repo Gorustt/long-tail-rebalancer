@@ -43,6 +43,7 @@ import {
 } from './discovery-v2';
 import { readTokenInfo, refreshTokenInfo, type TokenInfo } from './token-info';
 import { parseTopHolders, type HolderList } from './token-page';
+import { TOP_HOLDERS_FETCHED } from './fetch';
 import { POOL_PROGRAM_HOLDER_EXCLUSIONS } from './safety';
 import { computeRealVolume, type RealVolumeConfig, type RealVolumeVerdict } from './real-volume';
 import { parseTradeItems, parseHoldersChart, type HoldersChartData } from './fetch';
@@ -163,19 +164,29 @@ export interface HolderFacts {
   top10ExclPool: number | null;
   largestExclPool: number | null;
   excluded: number;
+  /** SHADOW, never a gate: the same top 10 over 20 fetched holders (docs/api-audit.md). */
+  top10ExclPoolOf20?: number | null;
 }
 
 const POOL_LABEL = /\b(lp|pool|liquidity|bonding|curve|vault|burn)\b/i;
 
 /** Top 10 holders with the pool, its LP-labelled accounts, pool programs and burn left out. */
 export function holderFacts(list: HolderList, poolAddress: string, at: string): HolderFacts {
-  const out = list.holders.filter((h) => !POOL_PROGRAM_HOLDER_EXCLUSIONS.has(h.address) && h.address !== poolAddress && !(h.label && POOL_LABEL.test(h.label)));
-  if (out.length === 0) return { at, top10ExclPool: null, largestExclPool: null, excluded: list.holders.length };
+  const keep = (h: HolderList['holders'][number]): boolean =>
+    !POOL_PROGRAM_HOLDER_EXCLUSIONS.has(h.address) && h.address !== poolAddress && !(h.label && POOL_LABEL.test(h.label));
+  // The rules (p4-v1/v2) read CoinGecko's default 10 holders; the call now asks for 20,
+  // so the gate keeps using the first 10 and the rest only feeds the shadow value.
+  const first10 = list.holders.slice(0, 10);
+  const out = first10.filter(keep);
+  const all = list.holders.filter(keep);
+  const shadow = list.holders.length > 10 && all.length > 0 ? r1(all.slice(0, 10).reduce((s, h) => s + h.pct, 0)) : undefined;
+  if (out.length === 0) return { at, top10ExclPool: null, largestExclPool: null, excluded: first10.length, ...(shadow !== undefined ? { top10ExclPoolOf20: shadow } : {}) };
   return {
     at,
-    top10ExclPool: r1(out.slice(0, 10).reduce((s, h) => s + h.pct, 0)),
+    top10ExclPool: r1(out.reduce((s, h) => s + h.pct, 0)),
     largestExclPool: r1(Math.max(...out.map((h) => h.pct))),
-    excluded: list.holders.length - out.length,
+    excluded: first10.length - out.length,
+    ...(shadow !== undefined ? { top10ExclPoolOf20: shadow } : {}),
   };
 }
 
@@ -560,7 +571,7 @@ export async function runFunnel(args: {
     if (holderCalls >= cfg.safety.maxHolderCalls || left() <= 0) continue;
     holderCalls += 1;
     try {
-      const list = parseTopHolders(await get(`/onchain/networks/solana/tokens/${r.c.mint}/top_holders`), at);
+      const list = parseTopHolders(await get(`/onchain/networks/solana/tokens/${r.c.mint}/top_holders`, { holders: String(TOP_HOLDERS_FETCHED) }), at);
       r.holders = holderFacts(list, r.c.pool.address, at);
       cache.holders[r.c.mint] = { ...r.holders, pool: r.c.pool.address };
     } catch (err) {
