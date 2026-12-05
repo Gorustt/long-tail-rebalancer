@@ -711,7 +711,7 @@
     Promise.all([get('radar'), get('backtest').catch(function () { return null; }), get('prices').catch(function () { return { prices: {} }; }), get('discovery').catch(function () { return null; })]).then(function (p) {
       S.radar = p[0]; S.prices = p[2].prices || {}; S.disc = p[3];
       var rd = p[0], bt = p[1];
-      $('radar-sub').textContent = rd.generatedAt ? 'New pools and trending Solana tokens, scored ' + fmtTime(rd.generatedAt) + '.' : 'No radar snapshot yet.';
+      $('radar-sub').textContent = rd.generatedAt ? 'Today\'s trending Solana tokens, each checked by Guardian before you look. Scored ' + fmtTime(rd.generatedAt) + '.' : 'No radar snapshot yet.';
       var refused = bt && bt.chainOk ? (bt.lowConfidenceDegenRugs || []).length : null;
       $('radar-stats').innerHTML =
         stat('Tokens tracked', rd.counts.tracked, 'today (UTC)') +
@@ -1024,7 +1024,8 @@
     var trendOld = trendAll.filter(function (t) { return !isFresh(t, gen); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
     var pairs = rd.tokens.filter(function (t) { return !isNum(t.trendingRank); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts) || (ageNow(a) || 0) - (ageNow(b) || 0); });
     var discN = S.disc && S.disc.latest ? S.disc.latest.passed : null;
-    var chips = [['trending', 'Trending now', trendNow.length], ['disc', 'Guardian list', discN], ['new', 'New pairs', pairs.length], ['pass', 'Passes ' + NAMES[S.preset], null], ['danger', 'Danger', null]];
+    var trendN = rd.trending && rd.trending.h24 ? rd.trending.h24.items.length : trendNow.length;
+    var chips = [['trending', 'Trending now', trendN], ['disc', 'Guardian list', discN], ['new', 'New pairs', pairs.length], ['pass', 'Passes ' + NAMES[S.preset], null], ['danger', 'Danger', null]];
     $('radar-chips').innerHTML = chips.map(function (c) { return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-f="' + c[0] + '">' + esc(c[1]) + (c[2] !== null ? ' <small>' + c[2] + '</small>' : '') + '</button>'; }).join('');
     document.querySelectorAll('#radar-chips .chip').forEach(function (c) { c.addEventListener('click', function () { S.filter = c.getAttribute('data-f'); S.more = false; renderRadar(); }); });
     if (rd.tokens.length === 0) { body.innerHTML = errBox('No radar data yet. The next cycle writes the first snapshot.'); return; }
@@ -1066,7 +1067,7 @@
         var have = w[0] === 'h24' || lists[w[0]];
         return '<button type="button" data-tw="' + w[0] + '"' + (tw === w[0] ? ' class="on"' : '') + (have ? '' : ' disabled') + '>' + w[1] + '</button>';
       }).join('') + '</div>';
-      if (tw !== 'h24' && lists[tw]) {
+      if (lists[tw]) {
         var byMint = {};
         rd.tokens.forEach(function (t) { byMint[t.mint] = t; });
         var l = lists[tw];
@@ -1076,7 +1077,7 @@
           if (t) { scored++; return radarRows([t], twins, { rank: false, gtRank: it.rank }); }
           return gtRow(it);
         }).join('');
-        html = seg + '<p class="radar-note">GeckoTerminal\'s trending Solana pools for the last ' + esc(tw === 'm5' ? '5 minutes' : tw === 'h1' ? 'hour' : '6 hours') + ', in GeckoTerminal\'s order, read ' + esc(ago(l.fetchedAt)) + '. Guardian has scored ' + scored + ' of ' + l.items.length + '; the rest show GeckoTerminal\'s numbers until the next cycle scores them.</p>' +
+        html = seg + '<p class="radar-note">GeckoTerminal\'s trending Solana pools for the last ' + esc(tw === 'm5' ? '5 minutes' : tw === 'h1' ? 'hour' : tw === 'h6' ? '6 hours' : 'day') + ', in GeckoTerminal\'s order, read ' + esc(ago(l.fetchedAt)) + ', via the CoinGecko API. Guardian checked ' + scored + ' of ' + l.items.length + ' (each cycle it scores the top 10 of the day\'s list first); the rest show GeckoTerminal\'s numbers until a cycle scores them.</p>' +
           radarTable(rowsHtml);
       } else {
         html = seg + (trendNow.length
