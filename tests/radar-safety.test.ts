@@ -301,13 +301,20 @@ test('P2-3 wiring: bonding-curve token enters the radar, labelled; safety attach
   assert.equal(bond?.phase, 'bonding-curve');
   assert.equal(bond?.graduationPct, 12.5);
   assert.ok(bond?.flags.includes('BONDING_CURVE'));
-  assert.equal(bond?.safety?.score, 100);
+  assert.equal(bond?.safety?.raw?.score, 100);
   // P2-4: the early-buyer signal is now known (10 equal buyers, top-3
   // 30% < 60% — no penalty), so 5 of 7 signals are known: 71.4.
-  assert.equal(bond?.safety?.confidence, 71.4);
-  // Clean token: every safety signal present -> 100 / 100.
-  assert.equal(clean?.safety?.score, 100);
-  assert.equal(clean?.safety?.confidence, 100);
+  assert.equal(bond?.safety?.raw?.confidence, 71.4);
+  // p3-v1: still on the curve -> capped at 65.
+  assert.equal(bond?.safety?.score, 65);
+  assert.ok(bond?.safety?.caps?.some((c) => c.includes('bonding curve')));
+  // Clean token: every p2 signal present -> 100 / 100 before the
+  // screen; p3-v1 never shows 100 (ceiling 90, and the confidence
+  // cap when CoinGecko's market checks did not run).
+  assert.equal(clean?.safety?.raw?.score, 100);
+  assert.equal(clean?.safety?.raw?.confidence, 100);
+  assert.ok((clean?.safety?.score ?? 100) <= 90);
+  assert.ok((clean?.safety?.confidence ?? 100) < 100);
   assert.equal(clean?.phase, undefined);
   assert.deepEqual(validateSnapshot(snap), { ok: true, errors: [] });
 });

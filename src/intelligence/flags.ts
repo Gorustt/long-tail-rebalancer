@@ -121,7 +121,7 @@ export function evaluateFlagsForToken(
     confidence: scored.confidencePct,
     scoring: scored.scoring ?? 'full',
     earlyTrades,
-    safetyVersion: SAFETY_VERSION,
+    safetyVersion: scored.safety?.screen ? `${SAFETY_VERSION}+${scored.safety.screen}` : SAFETY_VERSION,
     opportunityVersion: OPPORTUNITY_VERSION,
     configHash,
   };

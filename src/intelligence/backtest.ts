@@ -27,6 +27,7 @@ import {
 } from './outcomes';
 import { DEFAULT_RADAR_CONFIG, loadRadarConfig, type RadarConfig } from './radar-scores';
 import type { UniverseRow } from './universe';
+import { compareSafetyScreen, type SafetyCompare } from './safety-compare';
 
 export const BB84_MINT = 'BB843oCDKgqZyQXiGfF5RAHF1ZYsEBQx8oxGq5dPZqHq';
 
@@ -111,6 +112,10 @@ export interface BacktestResult {
   /** Checker versions of the outcome rows actually used (latest per flag). */
   checkerVersions: { version: string; n: number }[];
   presets: Record<'safe' | 'balanced' | 'degen', BacktestPreset>;
+  /** p3-v1 screen replayed on the p2-v2 flags (null when the config has no screen). */
+  safetyCompare: SafetyCompare | null;
+  /** Flag counts per Safety scorer version, oldest first, with their time span. */
+  safetyEras: { safetyVersion: string; n: number; from: string; to: string }[];
   recall: RecallMetrics;
   baselines: BaselineMetrics;
   lowConfidenceDegenRugs: LowConfidenceDegenRug[];
@@ -280,6 +285,20 @@ export function computeBacktest(stateDir: string, configPath?: string): Backtest
     })
     .sort((a, b) => a.ts.localeCompare(b.ts));
 
+  // Safety scorer eras (p2-v2 rows: 'safety-v1'; p3-v1: 'safety-v1+screen-v1').
+  const eraMap = new Map<string, { safetyVersion: string; n: number; from: string; to: string }>();
+  for (const f of flags) {
+    const v = f.safetyVersion ?? 'safety-v1';
+    const e = eraMap.get(v);
+    if (!e) eraMap.set(v, { safetyVersion: v, n: 1, from: f.ts, to: f.ts });
+    else {
+      e.n += 1;
+      if (f.ts < e.from) e.from = f.ts;
+      if (f.ts > e.to) e.to = f.ts;
+    }
+  }
+  const safetyEras = [...eraMap.values()].sort((a, b) => a.from.localeCompare(b.from));
+
   // Quota projection (tiered schedule + outcome checker).
   const MONTHLY_LIMIT = 500_000;
   let monthUsed: number | null = null;
@@ -330,6 +349,8 @@ export function computeBacktest(stateDir: string, configPath?: string): Backtest
     latestCounts,
     checkerVersions,
     presets,
+    safetyCompare: compareSafetyScreen(flags, outcomesByFlagId, universe, cfg),
+    safetyEras,
     recall,
     baselines,
     lowConfidenceDegenRugs,

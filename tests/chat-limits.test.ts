@@ -10,7 +10,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { answerQuestion } from '../src/chat/engine';
-import { CHAT_DAILY_LIMIT, CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from '../src/chat/limits';
+import { CHAT_DAILY_LIMIT, CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits, chatDailyLimitFromEnv } from '../src/chat/limits';
 import type { ChatProvider } from '../src/chat/provider';
 import { defaultState, saveAgentState } from '../src/agent/state';
 
@@ -216,4 +216,14 @@ test('privacy guard: a state-demo path alone does NOT let the provider be called
   assert.equal(result.engine, 'rules');
   assert.match(result.note ?? '', /Personal portfolio data is not sent to the AI provider/);
   assert.match(result.answer, /1039\.5/);
+});
+
+test('chatDailyLimitFromEnv: whole numbers 1..500 only, else the default 20', () => {
+  assert.equal(chatDailyLimitFromEnv(undefined), 20);
+  assert.equal(chatDailyLimitFromEnv(''), 20);
+  assert.equal(chatDailyLimitFromEnv('50'), 50);
+  assert.equal(chatDailyLimitFromEnv('0'), 20);
+  assert.equal(chatDailyLimitFromEnv('501'), 20);
+  assert.equal(chatDailyLimitFromEnv('7.5'), 20);
+  assert.equal(chatDailyLimitFromEnv('lots'), 20);
 });

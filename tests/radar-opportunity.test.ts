@@ -172,7 +172,7 @@ class FakeRpc implements SafetyRpc {
   }
 }
 
-test('P2-4 wiring: a young runner gets an Opportunity score and three flags', async () => {
+test('P2-4 wiring: a young runner gets an Opportunity score, two flags and a Safe block (p3-v1 young-pool cap)', async () => {
   const client = new CoinGeckoClient(new StubTransport(stubRoutes()));
   const run = await runRadar(client, { nowMs: NOW, rpc: new FakeRpc(), configHash: 'testcfg' });
   assert.equal(run.snapshot.tokens.length, 1);
@@ -182,14 +182,18 @@ test('P2-4 wiring: a young runner gets an Opportunity score and three flags', as
   assert.ok(t.opportunity, 'opportunity attaches');
   assert.ok((t.opportunity?.score ?? 0) >= 70, `opportunity high: ${t.opportunity?.score}`);
   assert.equal(t.opportunity?.fading, false);
-  assert.equal(t.safety?.score, 100);
+  // p2 checks are all clean (100); p3-v1 caps a pool under 24h at 80.
+  assert.equal(t.safety?.raw?.score, 100);
+  assert.equal(t.safety?.score, 80);
+  assert.ok(t.safety?.caps?.some((c) => c.includes('under 24h')));
   // The universe log carries the discovered pool.
   assert.equal(run.universePools.length, 1);
   assert.equal(run.universePools[0].mint, MINT);
-  // Flags: opportunity >= 70 and safety 100 -> Safe, Balanced, Degen.
+  // Rows: opportunity >= 70 and safety 80 -> Balanced and Degen flags;
+  // Safe (min 85) is a block until the pool has lived 24h (p3-v1).
   assert.equal(run.flagRows.length, 3);
-  assert.deepEqual(run.flagRows.map((r) => r.preset), ['safe', 'balanced', 'degen']);
-  assert.ok(run.flagRows.every((r) => r.kind === 'flag'));
+  assert.deepEqual(run.flagRows.map((r) => [r.preset, r.kind]), [['safe', 'block'], ['balanced', 'flag'], ['degen', 'flag']]);
+  assert.equal(run.flagRows[0].safetyVersion, 'safety-v1+screen-v1');
   assert.equal(run.flagRows[0].configHash, 'testcfg');
   assert.equal(run.flagRows[0].opportunityVersion, 'opportunity-v1');
   // Snapshot rows carry the opportunity (no longer null).

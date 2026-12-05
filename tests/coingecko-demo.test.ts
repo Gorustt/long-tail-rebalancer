@@ -482,8 +482,8 @@ test('Demo radar: Analyst-only endpoints 401 -> token still scored, light, Safet
   assert.equal(control.snapshot.source, 'coingecko-pro');
   const controlToken = control.snapshot.tokens[0];
   assert.equal(controlToken.scoring, 'full');
-  // Top-10 61.5% (> 50%) costs -20 on the Analyst run.
-  assert.equal(controlToken.safety?.score, 80);
+  // Top-10 61.5% (> 50%) costs -20 on the Analyst run (p2 checks).
+  assert.equal(controlToken.safety?.raw?.score, 80);
   // Demo run: the holder endpoints 401 (Analyst-only). The cycle
   // still scores the token — it never exits on one rejected endpoint.
   const demo = await runRadar(new CoinGeckoClient(new DemoStubTransport(ANALYST_ONLY)), { nowMs: NOW, rpc: fakeRpc() });
@@ -492,10 +492,14 @@ test('Demo radar: Analyst-only endpoints 401 -> token still scored, light, Safet
   assert.equal(demo.snapshot.source, 'coingecko-demo');
   const demoToken = demo.snapshot.tokens[0];
   assert.equal(demoToken.scoring, 'light');
-  // Locked rule: missing data lowers CONFIDENCE, never Safety. The
-  // Demo run cannot see the holder concentration, so its Safety is
-  // HIGHER (100, no penalty applied) while its confidence is lower.
-  assert.ok((demoToken.safety?.score ?? 0) >= (controlToken.safety?.score ?? 0), `Demo Safety ${demoToken.safety?.score} must not be below Analyst Safety ${controlToken.safety?.score}`);
+  // p2-v2 rule, still true for the p2 checks: missing data lowers
+  // CONFIDENCE, never the p2 Safety. The Demo run cannot see the
+  // holder concentration, so its p2 Safety is HIGHER (no penalty)
+  // while its confidence is lower.
+  assert.ok((demoToken.safety?.raw?.score ?? 0) >= (controlToken.safety?.raw?.score ?? 0), `Demo p2 Safety ${demoToken.safety?.raw?.score} must not be below Analyst ${controlToken.safety?.raw?.score}`);
+  // p3-v1 (owner 2026-12-05): a score can only be as strong as the
+  // checks behind it — the Demo score is capped at 50 + 0.4 x confidence.
+  assert.ok((demoToken.safety?.score ?? 100) <= 50 + 0.4 * (demoToken.safety?.confidence ?? 0) + 1e-9);
   assert.ok(
     (demoToken.safety?.confidence ?? 100) < (controlToken.safety?.confidence ?? 0),
     `Demo Safety confidence ${demoToken.safety?.confidence} must be below Analyst ${controlToken.safety?.confidence}`,

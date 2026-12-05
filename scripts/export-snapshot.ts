@@ -24,6 +24,7 @@ import { computeBacktest } from '../src/intelligence/backtest';
 import {
   readDecisions,
   readPriceHistory,
+  readPages,
   readRadar,
   readRadarConfig,
   readReplayFlags,
@@ -44,6 +45,7 @@ export interface SnapshotFiles {
   'meta.json': unknown;
   'radar.json': unknown;
   'prices.json': unknown;
+  'pages.json': unknown;
   'flags.json': unknown;
   'backtest.json': unknown;
   'decisions.json': unknown;
@@ -69,6 +71,7 @@ export function buildSnapshot(stateDir: string, configPath: string, nowMs: numbe
     },
     'radar.json': radar,
     'prices.json': { prices: readPriceHistory(stateDir, nowMs) },
+    'pages.json': readPages(stateDir, nowMs),
     'flags.json': { flags },
     'backtest.json': backtest,
     'decisions.json': { decisions },

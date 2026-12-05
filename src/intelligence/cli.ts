@@ -52,6 +52,8 @@ import {
 import { envString } from '../util/env';
 import { runRadar, buildCyclePayload, MAX_TOKENS, RadarRun } from './radar';
 import { readCheckpoint, CheckpointCorruptError } from './discovery-checkpoint';
+import { refreshTokenInfo, refreshTrendingWindows } from './token-info';
+import { refreshTokenPages } from './token-page';
 import { appendSnapshotRows } from './snapshots';
 import { appendUniverseRows } from './universe';
 import { appendFlagRows, sha256Hex } from './flags';
@@ -311,6 +313,8 @@ export interface RadarCommandOptions {
   flagRows?: boolean;
   /** P2-4: when true, open flags' outcomes are checked (OHLCV + fresh reserve, 2-3 calls per open flag). */
   outcomeCheck?: boolean;
+  /** Refresh CoinGecko token info (display only) for trending + flagged tokens. */
+  tokenInfo?: boolean;
   /** P2-4: sha256 of config/radar.json, recorded on every flag row (computed by main()). */
   configHash?: string;
   /** P2-4: radar config (loaded from config/radar.json by main(); defaults when absent). */
@@ -519,6 +523,50 @@ export async function runRadarCommand(
         console.warn(`WARNING: outcome check failed: ${(err as Error).message}`);
       }
     }
+    // Token info (owner 2026-12-05, "exploit everything CoinGecko
+    // gives us"): GT score, holders, dev holding, authorities, socials
+    // for the trending tokens first, then this cycle's flags. Display
+    // only; at most MAX_CALLS_PER_CYCLE calls, cached an hour per mint.
+    // Paused above the 70% quota ceiling. Never fails the cycle.
+    if (opts.tokenInfo === true && !(run.quotaCheck && isOverSlowCeiling(run.quotaCheck))) {
+      const before = client.callCount;
+      try {
+        const trendingFirst = run.scored
+          .filter((t) => typeof t.trendingRank === 'number')
+          .sort((a, b) => (a.trendingRank as number) - (b.trendingRank as number))
+          .map((t) => t.mint);
+        const flagged = run.flagRows.map((f) => f.mint);
+        const ti = await refreshTokenInfo(client, stateDir, [...trendingFirst, ...flagged], nowMs);
+        console.log(`Token info: ${ti.updated} refreshed with ${ti.calls} call(s)`);
+        // GeckoTerminal's trending lists for 5m, 1h and 6h (3 calls),
+        // shown on the Radar as GeckoTerminal ranks them.
+        const tw = await refreshTrendingWindows(client, stateDir, nowMs);
+        console.log(`Trending 5m/1h/6h: ${tw.lists} list(s) with ${tw.calls} call(s)`);
+        // Token pages (owner 2026-12-05: details at GeckoTerminal's
+        // standard): primary-pool stats for every shown token in one
+        // pools/multi call per 30, plus capped top-holder and hourly
+        // chart refreshes. Trending first, then flagged, then the rest.
+        const poolOf = new Map(run.scored.map((t) => [t.mint, t.primaryPool] as const));
+        const rest = run.scored.map((t) => t.mint);
+        const tp = await refreshTokenPages(
+          client,
+          stateDir,
+          [...trendingFirst, ...flagged, ...rest].map((mint) => ({ mint, pool: poolOf.get(mint) ?? null })),
+          nowMs,
+        );
+        console.log(`Token pages: ${tp.pools} pool stats, ${tp.holders} holder lists, ${tp.charts} charts with ${tp.calls} call(s)`);
+      } catch (err) {
+        console.warn(`WARNING: token info refresh failed: ${(err as Error).message}`);
+      }
+      const used = client.callCount - before;
+      if (opts.quotaGuard && used > 0) {
+        try {
+          await opts.quotaGuard.recordCalls(used);
+        } catch (err) {
+          console.warn(`WARNING: token info quota accounting failed: ${(err as Error).message}`);
+        }
+      }
+    }
     if (args.json) {
       console.log(JSON.stringify(run.snapshot, null, 2));
     } else {
@@ -666,6 +714,7 @@ async function main(): Promise<number> {
     universeRows: true,
     flagRows: true,
     outcomeCheck: true,
+    tokenInfo: true,
     radarConfig,
     configHash,
   });

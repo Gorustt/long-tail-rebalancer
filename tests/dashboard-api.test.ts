@@ -616,7 +616,7 @@ test('dashboard: GET /api/config returns the locked presets and decision limits'
       presets: Record<string, { opportunityMin: number; safetyMin: number; solPerTrade: number }>;
       priceImpactLimitsPct: Record<string, number>;
     };
-    assert.equal(body.version, 'p2-v2');
+    assert.equal(body.version, 'p3-v1');
     assert.equal(body.decisionVersion, 'd1-v2');
     assert.deepEqual(body.presets.balanced, { opportunityMin: 60, safetyMin: 70, solPerTrade: 0.5, takeProfitPct: 100, stopLossPct: -30, timeoutHours: 24 });
     assert.deepEqual(body.priceImpactLimitsPct, { safe: 1, balanced: 2, degen: 5 });
@@ -710,7 +710,7 @@ test('dashboard: the decision card carries the structured fields the UI shows', 
   assert.equal(card.opportunityConfidence, 45);
   assert.deepEqual(card.notChecked, ['holder concentration', 'holder growth']);
   assert.equal(card.scoring, 'light');
-  assert.equal(card.configVersion, 'p2-v2/d1-v2');
+  assert.equal(card.configVersion, 'p3-v1/d1-v2');
   assert.equal(card.priceImpactLimitPct, 2);
   assert.ok(card.decidedAt.length > 0, 'the card carries its time');
   assert.ok(card.quote !== null, 'the quote is on the card');

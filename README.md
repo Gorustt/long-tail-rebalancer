@@ -204,12 +204,23 @@ accounts) come from Solana RPC, never from a third-party market API.
 | `GET /onchain/networks/solana/pools/{pool}/trades` | **Opportunity**: latest trades (volume, tx trend, buy/sell ratio, unique buyers) | 1 per scored token | Needs a Demo key |
 | `GET /onchain/networks/solana/pools/{pool}/trades/range` | **Safety**: early-buyer concentration (first 5 min) + early price range | 1 per scored token (pool < 10 min old) | Analyst-only |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/{day\|hour\|minute}` | Price history + **outcome checks** (15-min candles, limit 100) | 1 per scored token (day) + 2–3 per flag when an outcome checkpoint is due | Needs a Demo key |
+| `GET /onchain/networks/solana/tokens/{mint}/info` | **Context** in the token drawer: GT score and its five parts, holder count and top-10 share, developer holding, mint / freeze authority, honeypot flag, socials. Display only, not a scoring input under p2-v2 | up to 12 (trending first, then this cycle's flags; cached 1 h per token) | Needs a Demo key |
+| `GET /onchain/networks/solana/trending_pools?duration=5m` | **Context**: "Hot 5m" badge, the tokens rising fastest in the last 5 minutes | 1 | Needs a Demo key |
 | `GET /key` | Quota guard: plan, monthly credit, calls used | 1 | Analyst-only |
 | `GET /ping` | Connectivity + credential check at startup | 1 per run | OK |
 
+Token logos, the 5m / 1h / 24h price change and last hour's buyers
+vs sellers come from fields the discovery and pool answers already
+carry (`image_url`, `price_change_percentage`, `transactions`), so
+they cost no extra calls. Logos load only from CoinGecko and
+GeckoTerminal hosts. `scripts/api-probe.ts` (workflow "CoinGecko API
+probe") checks 21 endpoints with the repo key in one run and prints
+each status and field list, never the key.
+
 Measured 2026-12-05 on the Analyst key (500,000 credits/month):
-**~84 calls per 15-min cycle, ~8,064/day, ~242,000/month — about 48%
-of quota.** A quota guard slows the cycle above 70% of the monthly
+**~84 calls per 15-min cycle before the token-info context, at most
+~97 with it (usually fewer: each token is cached for an hour), about
+48–56% of quota.** A quota guard slows the cycle above 70% of the monthly
 credit and hard-stops it at 80%.
 
 **Demo vs Analyst.** The "Demo" column above is what a free Demo key
@@ -232,6 +243,27 @@ path (as a proxy for the early-buyer signal), not by the scheduled
 cycle, and is also Analyst-only. The legacy rebalancer agent
 (`npm start`) uses only free Demo endpoints (`GET /simple/price`,
 `GET /coins/markets`) and runs without any key.
+
+### Why the CoinGecko API
+
+Guardian is built on what the CoinGecko onchain (GeckoTerminal) API
+returns, and each plan unlocks concrete checks. Plan access below is
+from CoinGecko's endpoint overview (docs.coingecko.com, read
+2026-12-05); every endpoint was also called live with our Analyst
+key the same day (`scripts/api-probe.ts`, 21 of 21 answered).
+
+| Plan | What Guardian can do with it |
+|---|---|
+| **Demo (free key)** | The radar itself: trending and new Solana pools, price, liquidity, volume, launchpad progress, the last hour's buyers vs sellers, 5m / 1h / 24h change, token logos, and the CoinGecko check (GT score, mint and freeze authority, developer holding, honeypot flag, socials). Pool trades and pool candles for outcome checks. The collector runs every 6 hours to stay inside the free credits. |
+| **Analyst and up** | Who holds the token: top holders (concentration, a Safety input), the 7-day holder chart (holder growth, an Opportunity input), early trades by time range (early-buyer concentration), top traders, megafilter and onchain categories. With these, fewer tokens end at "Not enough data". |
+
+Why it matters for a safety tool: one source covers discovery,
+market data and holder data for the same pool, so a decision is
+never stitched together from mismatched feeds (the same-pool rule).
+CoinGecko states its data is aggregated across hundreds of
+exchanges, with 10+ years of history (coingecko.com/en/api). The
+Settings page shows, for today's radar, how many tokens each kind of
+check actually ran on. Data by CoinGecko API.
 
 ## How Solana is used
 

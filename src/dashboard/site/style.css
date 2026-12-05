@@ -78,7 +78,7 @@ tbody tr.row:hover td { background: #F6F3EB; }
 tr.low td { color: var(--ink3); }
 tr.low .tok b { color: var(--ink2); }
 .tok { display: flex; gap: 9px; align-items: flex-start; min-width: 150px; }
-.tok i { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 700 11px var(--sans); color: #fff; font-style: normal; flex: none; }
+.tok i { position: relative; overflow: hidden; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 700 11px var(--sans); color: #fff; font-style: normal; flex: none; }
 .tok b { display: block; font-weight: 650; }
 .tok small { display: block; color: var(--ink3); font-size: 11.5px; }
 .danger-line { color: var(--red); font-size: 11.5px; display: block; }
@@ -201,3 +201,69 @@ summary { cursor: pointer; font-weight: 600; }
   .tabbar button.on .ico { color: var(--green); }
   .foot { padding-bottom: 80px; }
 }
+.radar-note { margin: 4px 0 10px; font-size: 13px; color: var(--muted, #6b675e); line-height: 1.45; }
+.chip small { opacity: .65; margin-left: 2px; font-size: 11px; }
+.msg-ai, .msg { scroll-margin-bottom: 140px; }
+.tok i img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--panel, #FBF9F4); }
+
+/* Guardian brief (token answer in chat) */
+.brief { font: 14px/1.5 var(--sans); background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; margin: 6px 0 8px; }
+.brief h4 { font: 600 13px var(--sans); color: var(--ink2); margin: 12px 0 4px; text-transform: none; }
+.verdict-line { font: 600 16px/1.35 var(--serif); margin: 0 0 4px; padding-left: 10px; border-left: 3px solid var(--ink3); }
+.verdict-line.allow { border-color: var(--green); }
+.verdict-line.block { border-color: var(--red); }
+.verdict-line.unknown { border-color: var(--amber); }
+.bl { margin: 0; padding-left: 18px; }
+.bl li { margin: 2px 0; }
+.bl.red li::marker { color: var(--red); }
+.bl.green li::marker { color: var(--green); }
+.src { font-size: 11px; color: var(--ink3); background: var(--grey-bg); border-radius: 5px; padding: 0 5px; white-space: nowrap; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px 12px; margin: 12px 0 4px; }
+.facts small { display: block; color: var(--ink3); font-size: 11.5px; }
+.facts b { display: block; font-weight: 600; }
+.facts em { display: block; font-style: normal; font-size: 10.5px; color: var(--ink3); }
+.more-btn { margin-top: 8px; }
+.brief .nc { margin: 10px 0 0; }
+@media (max-width: 720px) { .facts { grid-template-columns: 1fr 1fr; } }
+
+/* Token page (drawer) */
+.pxrow { margin: 10px 0 6px; font-size: 14px; }
+.pxrow b { font: 600 24px var(--serif); margin-right: 6px; }
+.drawer .verdict-line { font-size: 14.5px; margin: 6px 0 10px; }
+.chart { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px 4px; margin: 10px 0; }
+.chart-hd { display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--ink3); margin-bottom: 4px; flex-wrap: wrap; }
+.chart svg { width: 100%; height: 150px; display: block; }
+.chart .cu { stroke: var(--green); fill: var(--green); }
+.chart .cd { stroke: var(--red); fill: var(--red); }
+.chart line { stroke-width: 1; }
+.srcline { font-size: 11px; color: var(--ink3); margin: 6px 0 2px; }
+.wcard { padding: 10px 12px; }
+.wtabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 8px; }
+.wtabs button { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 5px 4px; font-size: 12px; color: var(--ink2); }
+.wtabs button b { display: block; font-size: 13px; }
+.wtabs button.on { background: var(--green-bg); border-color: var(--green); color: var(--ink); }
+.wpane { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.bs small { display: block; color: var(--ink3); font-size: 11px; }
+.bs b { font-weight: 600; font-size: 13.5px; }
+.bs i, .gtp i { display: block; height: 4px; background: var(--red-bg); border-radius: 3px; margin-top: 4px; overflow: hidden; }
+.bs i em { display: block; height: 100%; background: var(--green); }
+.gt b { font: 600 28px var(--serif); margin-right: 4px; }
+.gt span { color: var(--ink3); font-size: 13px; }
+.gtp { display: grid; grid-template-columns: 92px 1fr 30px; gap: 8px; align-items: center; font-size: 12.5px; margin: 4px 0; }
+.gtp i { background: var(--grey-bg); margin: 0; }
+.gtp i em { display: block; height: 100%; background: var(--brand); }
+.gtp b { text-align: right; font-weight: 600; }
+.dist { display: flex; height: 8px; border-radius: 5px; overflow: hidden; background: var(--grey-bg); margin: 8px 0 4px; }
+.dist em, .dist-l i { display: block; }
+.dist-l { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--ink2); margin-bottom: 6px; }
+.dist-l i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; }
+.s1 { background: var(--red); } .s2 { background: var(--amber); } .s3 { background: var(--brand); } .s4 { background: var(--green); }
+table.th { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 6px 0; }
+table.th th, table.th td { padding: 4px 4px; border-bottom: 1px solid var(--line); text-align: left; }
+table.th .num { text-align: right; }
+@media (max-width: 520px) { .wpane { grid-template-columns: 1fr 1fr; } }
+.tw-seg { margin: 0 0 8px; }
+tr.gtonly { cursor: pointer; }
+/* Watch button on Radar rows and the token page */
+.tok .wbtn { margin-left: auto; flex: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 999px; font-size: 11px; padding: 3px 9px; cursor: pointer; }
+.tok .wbtn.on, .btn.on[data-watch] { border-color: var(--green); color: var(--green); }

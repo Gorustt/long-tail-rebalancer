@@ -124,6 +124,24 @@ function main(): number {
   console.log(`Random baseline (seeded, n=${r.baselines.randomN}): ${pct(r.baselines.randomPrecision, r.baselines.randomN)}`);
   console.log(`CoinGecko trending baseline (n=${r.baselines.trendingN}): ${pct(r.baselines.trendingPrecision, r.baselines.trendingN)}`);
 
+  // Safety screen comparison (p3-v1 vs p2-v2 on the same flags).
+  if (r.safetyCompare) {
+    const c = r.safetyCompare;
+    const b = (x: { n: number; resolved: number; runs: number; rugs: number }): string =>
+      `${x.n} flags · ${x.resolved} resolved · ${x.runs} RUN · ${x.rugs} RUG`;
+    console.log('');
+    console.log(`--- Safety ${c.toVersion} replayed on the ${c.fromVersion} flags ---`);
+    for (const e of r.safetyEras) console.log(`Era ${e.safetyVersion}: ${e.n} rows, ${wib(e.from)} to ${wib(e.to)} WIB`);
+    for (const preset of ['safe', 'balanced', 'degen'] as const) {
+      const p = c.presets[preset];
+      console.log(`${preset}: ${c.fromVersion} ${b(p.p2)}`);
+      console.log(`  kept by ${c.toVersion}:    ${b(p.kept)}`);
+      console.log(`  dropped by ${c.toVersion}: ${b(p.dropped)}`);
+      for (const d of p.dropReasons.slice(0, 3)) console.log(`    ${d.n} × ${d.reason}`);
+    }
+    console.log(`Not replayed (not stored on past flags): ${c.notReplayed.join('; ')}`);
+  }
+
   // 4. Low-confidence flags that passed Degen then RUG.
   console.log('');
   console.log('--- Low-confidence Degen flags that later RUGged ---');
