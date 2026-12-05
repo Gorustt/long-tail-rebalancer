@@ -23,6 +23,7 @@ Safety is a screening signal, not a guarantee. Simulation only, not financial ad
 - Jupiter quotes at decision time, and the exit check (`xc1`): sell quotes back to SOL at $100, $1,000 and $10,000. Quote only, nothing is ever swapped. The exit check runs in test mode and does not change any verdict yet.
 - Guardian Watch exit alerts in the browser, and on Telegram when a bot token is set. A "Get out" alert links to Guardian's exit page: Jupiter's own swap box with the token preset to sell for SOL, where you connect your wallet and sign yourself.
 - Devnet memo receipts for every decision.
+- AI investigator (`inv1`): after a flag or a Watch exit alert, the AI picks up to 3 extra checks (sell quote, top traders, real volume, creator wallet), Guardian runs them, and the AI writes a short report. The locked rules keep the verdict. Every step is in a hash-chained log anchored on devnet and shown in the 24-hour Agent log on the Strategy tab. Without an AI key the same checks run and the report is a labelled template.
 
 **Simulated (real prices, no real money):**
 - Scoreboard: $100 paper buys of every flag, sold after 6 hours, with 3% costs.
@@ -31,7 +32,6 @@ Safety is a screening signal, not a guarantee. Simulation only, not financial ad
 
 **Not built:**
 - Real trades or a connected wallet. Guardian never signs or holds keys, by design.
-- An AI investigator that picks extra checks after a flag, and a 24-hour agent log page. These are in progress and will move up this list only when they run live.
 - A win rate. None is claimed until 30 of Guardian's own picks have finished.
 
 ## How it works
