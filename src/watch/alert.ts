@@ -20,6 +20,20 @@ export function safeText(s: string | null, max = 24): string {
   return (cleaned === '' ? 'token' : cleaned).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+/** The public Guardian site; the exit page carries only the token address. */
+export const DEFAULT_SITE_URL = 'https://gorustt.github.io/long-tail-rebalancer/';
+
+/**
+ * Link to Guardian's exit page: Jupiter's own swap box with the token
+ * preset to sell for SOL. The user connects their wallet and signs there;
+ * Guardian never builds, signs or sends the swap. null for a bad address.
+ */
+export function exitLink(mint: string, siteUrl: string | null = null): string | null {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return null;
+  const base = siteUrl && /^https:\/\//.test(siteUrl) ? siteUrl : DEFAULT_SITE_URL;
+  return `${base.endsWith('/') ? base : base + '/'}exit.html?mint=${mint}`;
+}
+
 function fmtUsd(x: number): string {
   if (x >= 1000) return `$${x.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
   return `$${x.toFixed(2)}`;
@@ -72,6 +86,8 @@ export function formatAlert(a: AlertInput): string {
     lines.push('Exit quote: not available right now (no route or Jupiter unreachable).');
   }
   if (a.liquidityUsd !== null) lines.push(`Pool liquidity now: ${fmtUsd(a.liquidityUsd)}.`);
+  const exit = a.level === 'EXIT' ? exitLink(a.mint, a.dashboardUrl) : null;
+  if (exit) lines.push(`<a href="${exit}">Sell it on Jupiter</a>: you connect your wallet and sign, Guardian never trades for you.`);
   lines.push('');
   lines.push(`Token: <code>${a.mint}</code>`);
   if (a.dashboardUrl) lines.push(`Details: ${a.dashboardUrl}`);

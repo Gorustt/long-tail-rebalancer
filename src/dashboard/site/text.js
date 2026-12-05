@@ -240,7 +240,7 @@
     parts.forEach(function (p) {
       var pts = w ? p.score * UPSIDE_WEIGHTS[p.key] / w : 0;
       sum += pts;
-      out.upside.push({ label: UPSIDE_LABELS[p.key] || p.key, pts: Math.round(pts * 10) / 10, why: p.reason || '' });
+      out.upside.push({ label: UPSIDE_LABELS[p.key] || p.key, pts: Math.round(pts * 10) / 10, why: String(p.reason || '').replace(/^in trending_pools$/, 'on CoinGecko trending').replace(/^tx count/, 'trades') });
     });
     out.upside.sort(function (a, b) { return b.pts - a.pts; });
     if (out.upsideTotal !== null && parts.length) {

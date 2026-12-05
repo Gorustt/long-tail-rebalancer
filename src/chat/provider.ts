@@ -99,6 +99,25 @@ export class ChatProviderError extends Error {
     this.kind = kind;
     this.status = status;
   }
+  /** A short, key-free reason from the provider's error body (e.g. "API key not valid"). */
+  reason?: string;
+}
+
+/**
+ * The provider's own error message, cut short and with anything that looks
+ * like a key removed, so it can go in a public note.
+ */
+export function providerReason(body: unknown): string | undefined {
+  const first = Array.isArray(body) ? body[0] : body;
+  const err = first && typeof first === 'object' ? (first as { error?: unknown }).error : undefined;
+  const msg = err && typeof err === 'object' ? (err as { message?: unknown }).message : typeof err === 'string' ? err : undefined;
+  if (typeof msg !== 'string') return undefined;
+  const clean = msg
+    .replace(/AIza[0-9A-Za-z_-]{6,}|sk-[0-9A-Za-z_-]{6,}|[0-9A-Za-z_-]{32,}/g, '[hidden]')
+    .replace(/[^\x20-\x7e]/g, '')
+    .trim()
+    .slice(0, 120);
+  return clean || undefined;
 }
 
 export interface ChatProviderConfig {
@@ -118,7 +137,8 @@ export function getChatProviderConfig(): ChatProviderConfig | null {
   if (!apiKey || apiKey.trim().length === 0) return null;
   const timeoutMs = envInt('CHAT_TIMEOUT_MS', DEFAULT_CHAT_TIMEOUT_MS);
   return {
-    apiKey,
+    // A pasted secret can carry a newline or quotes; either breaks the header.
+    apiKey: apiKey.trim().replace(/^["']|["']$/g, ''),
     // envOr/envInt (not ??): an empty CHAT_API_BASE_URL="" or
     // CHAT_MODEL="" in .env must mean "unset" (the default), not
     // the empty string — "" would make the provider call a bare
@@ -183,7 +203,13 @@ export class OpenAICompatibleProvider implements ChatProvider {
       if (res.status === 429) {
         throw new ChatProviderError('rate_limited', `chat provider quota exhausted (HTTP 429)`, 429);
       }
-      throw new ChatProviderError('http', `chat provider returned HTTP ${res.status}`, res.status);
+      const err = new ChatProviderError('http', `chat provider returned HTTP ${res.status}`, res.status);
+      try {
+        err.reason = providerReason(await res.json());
+      } catch {
+        /* no JSON body */
+      }
+      throw err;
     }
     let parsed: unknown;
     try {

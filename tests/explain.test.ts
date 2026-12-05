@@ -76,3 +76,15 @@ test('explain: answers the rules reject are counted in the note', async () => {
   assert.deepEqual(out.tokens, {});
   assert.equal(out.note, 'rejected x1');
 });
+
+test('provider: the error reason is short and never carries a key', async () => {
+  const { providerReason, getChatProviderConfig } = await import('../src/chat/provider');
+  assert.equal(providerReason([{ error: { code: 400, message: 'API key not valid. Please pass a valid API key.', status: 'INVALID_ARGUMENT' } }]), 'API key not valid. Please pass a valid API key.');
+  assert.equal(providerReason({ error: { message: 'bad key AIzaSyA1234567890abcdefghij used' } }), 'bad key [hidden] used');
+  assert.equal(providerReason({ nothing: 1 }), undefined);
+  const prev = process.env.CHAT_API_KEY;
+  process.env.CHAT_API_KEY = '"abc123"\n';
+  assert.equal(getChatProviderConfig()?.apiKey, 'abc123');
+  if (prev === undefined) delete process.env.CHAT_API_KEY;
+  else process.env.CHAT_API_KEY = prev;
+});

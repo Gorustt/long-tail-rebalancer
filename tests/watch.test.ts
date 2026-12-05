@@ -12,7 +12,7 @@ import {
   WatchObservation,
 } from '../src/watch/rules';
 import { appendWatchLog, readWatchLog, readWatchState, verifyWatchLog, WatchLogRow } from '../src/watch/store';
-import { exitCostPct, formatAlert, safeText, sendTelegramAlert } from '../src/watch/alert';
+import { exitCostPct, exitLink, formatAlert, safeText, sendTelegramAlert } from '../src/watch/alert';
 import { applyHandoffCommand, parseHandoffCommand, pollHandoff, readHandoff, MAX_HANDOFF_TOKENS } from '../src/watch/handoff';
 import { MinuteCandle, netUsd, replayOne, sideCost, summarize, wilson } from '../src/watch/replay';
 import { runWatch, RunDeps } from '../src/watch/run';
@@ -202,6 +202,16 @@ test('alert: text is sanitized and states that nothing was traded', () => {
   assert.match(html, /A token you bought/);
   assert.match(html, /nothing was traded/);
   assert.match(html, /Data by CoinGecko API/);
+  assert.ok(html.includes(`<a href="https://gorustt.github.io/long-tail-rebalancer/exit.html?mint=${MINT}">Sell it on Jupiter</a>`));
+  assert.match(html, /you connect your wallet and sign/);
+});
+
+test('alert: the exit link is Guardian\'s own page with only the token address; WARN has none', () => {
+  assert.equal(exitLink(MINT, 'https://x.github.io/g'), `https://x.github.io/g/exit.html?mint=${MINT}`);
+  assert.equal(exitLink(MINT, 'javascript:alert(1)'), `https://gorustt.github.io/long-tail-rebalancer/exit.html?mint=${MINT}`);
+  assert.equal(exitLink('not a mint"><b>'), null);
+  const warn = formatAlert({ level: 'WARN', symbol: 'A', mint: MINT, source: 'bought', signals: [], exitQuote: null, liquidityUsd: null, rulesVersion: 'w1', dashboardUrl: null } as unknown as Parameters<typeof formatAlert>[0]);
+  assert.ok(!warn.includes('exit.html'));
 });
 
 test('alert: Telegram is skipped (null) when not configured, and never throws', async () => {
