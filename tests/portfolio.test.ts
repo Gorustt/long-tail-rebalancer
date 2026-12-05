@@ -1,0 +1,116 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import {
+  appendTradeLog,
+  chainRows,
+  loadPortfolioConfig,
+  planRun,
+  readTradeLog,
+  replayBooks,
+  verifyTradeLog,
+  viewBooks,
+  type RadarLike,
+  type RunInputs,
+  type TradeRow,
+} from '../src/portfolio/paper';
+
+const { cfg, sha256 } = loadPortfolioConfig(path.join(process.cwd(), 'config', 'portfolio.json'));
+const RULES = { version: cfg.version, hash: sha256 };
+const T0 = Date.parse('2026-12-05T20:00:00Z');
+
+const tok = (mint: string, over: Partial<RadarLike> = {}): RadarLike => ({
+  mint, symbol: mint, priceUsd: 1, liquidityUsd: 50_000, trendingRank: null, safetyConfidence: 80, opportunityConfidence: 80,
+  presets: { balanced: { verdict: 'fail' } }, ...over,
+});
+const inputs = (radar: RadarLike[], over: Partial<RunInputs> = {}): RunInputs => ({
+  nowMs: T0, radar, quotes: {}, watchExits: {}, exitStatus: {}, lastPriceAt: {}, ...over,
+});
+const run = (rows: TradeRow[], inp: RunInputs) => [...rows, ...chainRows(rows, planRun(rows, inp, cfg), RULES)];
+
+test('portfolio: config is pf1 with $1,000, $100 stakes and a hash', () => {
+  assert.equal(cfg.version, 'pf1');
+  assert.equal(cfg.startUsd, 1000);
+  assert.equal(cfg.stakeUsd, 100);
+  assert.match(sha256, /^[0-9a-f]{64}$/);
+});
+
+test('portfolio: Guardian buys only a Balanced pass with enough data and a sell route; trending buys trending', () => {
+  const radar = [
+    tok('pass', { presets: { balanced: { verdict: 'pass' } } }),
+    tok('lowconf', { presets: { balanced: { verdict: 'pass' } }, safetyConfidence: 40 }),
+    tok('honeypot', { presets: { balanced: { verdict: 'pass' } } }),
+    tok('trend', { trendingRank: 1 }),
+  ];
+  const rows = run([], inputs(radar, { exitStatus: { honeypot: 'NO_ROUTE' } }));
+  const buys = (b: string) => rows.filter((r) => r.book === b && r.kind === 'buy').map((r) => r.mint);
+  assert.deepEqual(buys('guardian'), ['pass']);
+  assert.deepEqual(buys('trending'), ['trend']);
+  const g = replayBooks(rows, cfg).guardian;
+  assert.equal(g.cash, 900);
+  assert.ok(Math.abs(g.open[0].qty - 98.5) < 1e-9); // $100 less 1.5% cost at $1
+});
+
+test('portfolio: one buy per token per book, at most maxOpen, never below the stake in cash', () => {
+  const radar = Array.from({ length: 12 }, (_, i) => tok('t' + i, { trendingRank: i + 1 }));
+  let rows = run([], inputs(radar));
+  assert.equal(rows.filter((r) => r.book === 'trending').length, cfg.maxOpen);
+  rows = run(rows, inputs(radar, { nowMs: T0 + 15 * 60_000 }));
+  assert.equal(rows.filter((r) => r.book === 'trending').length, cfg.maxOpen);
+});
+
+test('portfolio: exits — stop loss, take profit, pool drop, Watch alert, time limit', () => {
+  const radar = ['a', 'b', 'c', 'd', 'e'].map((m, i) => tok(m, { trendingRank: i + 1 }));
+  let rows = run([], inputs(radar));
+  const later = T0 + 60 * 60_000;
+  rows = run(rows, inputs([], {
+    nowMs: later,
+    quotes: {
+      a: { mint: 'a', symbol: 'a', priceUsd: 0.5, poolUsd: 50_000 },
+      b: { mint: 'b', symbol: 'b', priceUsd: 2.5, poolUsd: 50_000 },
+      c: { mint: 'c', symbol: 'c', priceUsd: 1.1, poolUsd: 10_000 },
+      d: { mint: 'd', symbol: 'd', priceUsd: 1.0, poolUsd: 50_000 },
+      e: { mint: 'e', symbol: 'e', priceUsd: 1.0, poolUsd: 50_000 },
+    },
+    watchExits: { d: [new Date(T0 + 30 * 60_000).toISOString()] },
+  }));
+  const sells = Object.fromEntries(rows.filter((r) => r.kind === 'sell').map((r) => [r.mint, r.reason]));
+  assert.match(sells.a, /Stop loss/);
+  assert.match(sells.b, /Take profit/);
+  assert.match(sells.c, /Pool money fell/);
+  assert.match(sells.d, /Guardian Watch/);
+  assert.equal(sells.e, undefined);
+  rows = run(rows, inputs([], { nowMs: T0 + 25 * 3_600_000, quotes: { e: { mint: 'e', symbol: 'e', priceUsd: 1.0, poolUsd: 50_000 } } }));
+  assert.match(rows[rows.length - 1].reason, /Time limit/);
+  const b = rows.find((r) => r.mint === 'b' && r.kind === 'sell');
+  assert.ok(b && Math.abs((b.pnlUsd ?? 0) - (98.5 * 2.5 * 0.985 - 100)) < 1e-9);
+});
+
+test('portfolio: no price for too long sells at the last known price, marked stale', () => {
+  let rows = run([], inputs([tok('x', { trendingRank: 1 })]));
+  rows = run(rows, inputs([], { nowMs: T0 + 3 * 3_600_000 }));
+  const s = rows.find((r) => r.kind === 'sell');
+  assert.ok(s && s.stale && /No price/.test(s.reason));
+});
+
+test('portfolio: the log is hash-chained, verifies, and refuses to append to a broken chain', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pf-'));
+  const plan = planRun([], inputs([tok('t', { trendingRank: 1 })]), cfg);
+  appendTradeLog(dir, [], plan, RULES);
+  const rows = readTradeLog(dir);
+  assert.equal(rows.length, 1);
+  assert.ok(verifyTradeLog(rows));
+  const bad = [{ ...rows[0], usd: 1 }];
+  assert.equal(verifyTradeLog(bad), false);
+  assert.throws(() => appendTradeLog(dir, bad, plan, RULES), /broken/);
+});
+
+test('portfolio: the view values open positions after the selling cost', () => {
+  const rows = run([], inputs([tok('t', { trendingRank: 1 })]));
+  const v = viewBooks(rows, cfg, () => 2);
+  assert.ok(Math.abs(v.trending.equityUsd - (900 + 98.5 * 2 * 0.985)) < 1e-9);
+  assert.equal(v.guardian.equityUsd, 1000);
+  assert.equal(v.trending.closedCount, 0);
+});

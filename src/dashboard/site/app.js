@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json', exitcheck: RAW + 'exitcheck.json' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json', exitcheck: RAW + 'exitcheck.json', portfolio: RAW + 'portfolio.json' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -1453,6 +1453,43 @@
       $('st-detail').innerHTML = ''; $('st-test').innerHTML = '';
     });
     loadPresetBlock();
+    get('portfolio').then(renderPortfolio, function () { $('pf-card').innerHTML = ''; });
+  }
+
+  /* Practice portfolio pf1 (scripts/portfolio.ts): paper trades by locked rules. */
+  function renderPortfolio(p) {
+    var el = $('pf-card');
+    if (!p || !p.version) { el.innerHTML = ''; return; }
+    var head = '<h3 style="margin-top:0">Guardian\'s practice portfolio</h3><p class="small">$' + p.startUsd.toLocaleString('en-US') + ' of play money. Guardian buys and sells on its own by locked rules, $' + p.stakeUsd + ' a trade, next to a book that buys every CoinGecko trending token. Paper trades only: nothing is signed or sent.</p>';
+    if (!p.books) {
+      el.innerHTML = '<div class="card pf">' + head + '<p class="small muted">Guardian is locking the portfolio rules on Solana devnet first. The first trade comes after that, so no rule can be tuned to the results.</p></div>';
+      return;
+    }
+    var names = { guardian: 'Guardian', trending: 'Buy every trending token' };
+    var col = function (k) {
+      var b = p.books[k];
+      var cls = b.changePct > 0.05 ? 'good' : b.changePct < -0.05 ? 'bad' : '';
+      return '<div class="pfb"><small>' + esc(names[k]) + '</small><b>$' + Math.round(b.equityUsd).toLocaleString('en-US') + '</b>' +
+        '<em class="' + cls + '">' + (b.changePct >= 0 ? '+' : '−') + Math.abs(b.changePct).toFixed(1) + '%</em>' +
+        '<span>' + b.open.length + ' open · ' + b.closedCount + ' closed · $' + Math.round(b.cashUsd).toLocaleString('en-US') + ' cash</span></div>';
+    };
+    var g = p.books.guardian, tr = p.books.trending;
+    var minClosed = Math.min(g.closedCount, tr.closedCount);
+    var early = minClosed < 30 ? '<p class="small muted">' + g.closedCount + ' and ' + tr.closedCount + ' of 30 closed trades, too early to call. Counts and balances only, no win rate yet.</p>' : '';
+    var posLine = function (o) {
+      var ch = isNum(o.pnlPct) ? ' <span class="' + (o.pnlPct >= 0 ? 'good' : 'bad') + '">' + (o.pnlPct >= 0 ? '+' : '−') + Math.abs(o.pnlPct).toFixed(0) + '%</span>' : ' <span class="muted">no price</span>';
+      return '<li>' + esc(o.symbol || o.mint.slice(0, 4)) + ': bought ' + esc(ago(o.entryAt)) + ', worth $' + Math.round(o.valueUsd) + ch + '</li>';
+    };
+    var recent = (p.recent || []).slice(0, 6).map(function (r) {
+      var what = r.kind === 'buy' ? 'Bought' : 'Sold';
+      var pnl = r.kind === 'sell' && isNum(r.pnlUsd) ? ' (' + money(r.pnlUsd) + ')' : '';
+      return '<li><b>' + esc(names[r.book] === 'Guardian' ? 'Guardian' : 'Trending book') + '</b> ' + what + ' ' + esc(r.symbol || r.mint.slice(0, 4)) + ' ' + esc(ago(r.ts)) + pnl + ': ' + esc(r.reason) + '</li>';
+    }).join('');
+    el.innerHTML = '<div class="card pf">' + head +
+      '<div class="pfcols">' + col('guardian') + col('trending') + '</div>' + early +
+      (g.open.length ? '<h4>Guardian holds</h4><ul class="bl">' + g.open.map(posLine).join('') + '</ul>' : '<p class="small">Guardian holds nothing right now: no token passed the Balanced preset with enough data and a working sell route.</p>') +
+      (recent ? '<details><summary>Last trades</summary><ul class="bl">' + recent + '</ul></details>' : '') +
+      '<p class="srcline">Every trade is a row in a hash-chained log (' + p.rows + ' rows)' + (p.lastAnchor && p.lastAnchor.tx ? '; tip anchored on devnet ' + esc(fmtTime(p.lastAnchor.at)) + ' · ' + devnetTx(p.lastAnchor.tx, 'devnet memo ↗') : '') + '. Rules ' + esc(p.version) + ' locked on devnet ' + esc(fmtTime(p.lockedAt)) + ' before the first trade. Prices from the CoinGecko API, 1.5% cost per side.</p></div>';
   }
 
   /* Strategy s1-v2: Buy now, wait, or skip (scripts/strategy.ts). */
