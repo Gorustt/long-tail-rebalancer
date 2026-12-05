@@ -32,9 +32,14 @@ and shows the export time at the top. Things to try:
    price, liquidity and links to GeckoTerminal and Solscan.
 2. **Ask Guardian** from the drawer: the chat answers from the same
    data, with a preset table.
-3. **Strategy**: pick a preset, then press **Play** on the 24h Replay
-   to watch every flag and block of the day, with the outcome the
-   checker found afterwards and the hourly devnet anchor.
+3. **Strategy**: "Buy now, wait, or skip?". Every flagged token starts
+   as **Wait**; 30 minutes later Guardian checks price, liquidity and
+   buys vs sells once more and answers **Buy now** or **Skip**, with a
+   5-minute candle chart, the top traders who bought cheaper, and a
+   "Does waiting help?" box that tests the rule on its own log (rules
+   `config/strategy.json` s1-v2, locked on devnet first; under 30
+   resolved tokens it says "too early to call"). Below it: presets, the
+   24h Replay and the hourly devnet anchor.
 
 Rows whose confidence is below 50 are hidden by default on the Passes
 and Danger lists, and marked "Not enough data" everywhere else:
@@ -215,6 +220,9 @@ accounts) come from Solana RPC, never from a third-party market API.
 | `GET /onchain/networks/solana/pools/{pool}/trades` | **Opportunity**: latest trades (volume, tx trend, buy/sell ratio, unique buyers) | 1 per scored token | Needs a Demo key |
 | `GET /onchain/networks/solana/pools/{pool}/trades/range` | **Safety**: early-buyer concentration (first 5 min) + early price range | 1 per scored token (pool < 10 min old) | Analyst-only |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/{day\|hour\|minute}` | Price history + **outcome checks** (15-min candles, limit 100) | 1 per scored token (day) + 2–3 per flag when an outcome checkpoint is due | Needs a Demo key |
+| `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5` | **Backtest data**: 5-min candles for every flagged pool, 1 h before the first flag to 24 h after the last (`state/flag-candles`), and the Strategy chart | up to 30 (hourly while a flag is under 6 h old, then every 3 h, one final read) | Needs a Demo key |
+| `GET /onchain/networks/solana/pools/{pool}` | **Strategy**: the 30-minute re-check (price, `reserve_in_usd`, `transactions.m30` buys vs sells) | 1–2 per flagged token | Needs a Demo key |
+| `GET /onchain/networks/solana/tokens/{mint}/top_traders` | **Strategy context**: how many top traders still hold and how much cheaper they bought (bots over 1,500 trades left out; no "smart money" label) | up to 8, hourly per waiting token | Analyst-only |
 | `GET /onchain/networks/solana/tokens/{mint}/info` | **Context** in the token drawer: GT score and its five parts, holder count and top-10 share, developer holding and developer wallet (launches per wallet are counted over Guardian's own last 48 h of reads), mint / freeze authority, honeypot flag, socials. Display only, not a scoring input under p2-v2 | up to 12 (trending first, then this cycle's flags; cached 1 h per token) | Needs a Demo key |
 | `GET /onchain/networks/solana/trending_pools?duration=5m` | **Context**: "Hot 5m" badge, the tokens rising fastest in the last 5 minutes | 1 | Needs a Demo key |
 | `GET /key` | Quota guard: plan, monthly credit, calls used | 1 | Analyst-only |
@@ -249,9 +257,8 @@ all of them succeeded. The radar never exits on one rejected
 endpoint; it only fails when `/ping` fails on both bases. On Demo
 the transport paces at 1 call per 6s (10/min, under the Demo
 30/min limit) and the quota guard counts against the Demo plan's
-10,000 credits/month. `top_traders` is used only by the analysis
-path (as a proxy for the early-buyer signal), not by the scheduled
-cycle, and is also Analyst-only. The legacy rebalancer agent
+10,000 credits/month. `top_traders` is Analyst-only; in the scheduled cycle it feeds only the
+Strategy context line, never a score or a verdict. The legacy rebalancer agent
 (`npm start`) uses only free Demo endpoints (`GET /simple/price`,
 `GET /coins/markets`) and runs without any key.
 

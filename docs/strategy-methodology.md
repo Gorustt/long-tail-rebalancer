@@ -1,5 +1,20 @@
 # Find, Enter, Exit: methodology (draft s1-v1, written before any testing)
 
+> **Shipped as s1-v2 (2026-12-05), `config/strategy.json`.** Strategy
+> answers "Buy now, wait, or skip?" with rule **E2** below, unchanged
+> (wait 30 min; price at or above the flag price, liquidity not down
+> more than 10%, buys at least sells over the last 30 min; any fail is
+> Skip, missing data is Not enough data), and **E0** (buy at the flag)
+> as the paired baseline. E1 (entry zone) and E3 are dropped before any
+> entry result was computed: an entry zone cannot be shown to work
+> before the 13 Dec lock. E2 has no tunable parameter, so no time split
+> is needed: every resolved token counts. Costs and exits for the test
+> follow Scoreboard sb2 (3% round trip) and checker v3 (rug line −80%
+> within 6 h), sold at 24 h otherwise. The config hash is anchored on
+> devnet before any verdict is recorded; verdicts are hash-chained in
+> `state/strategy/verdicts.jsonl` and the chain head is anchored hourly.
+> Candles: `state/flag-candles` (5-min, every flagged pool).
+
 Guardian helps with three steps: **Find** a token (Radar), **Enter** it
 (Strategy) and **Exit** it (Wallet, Guardian Watch). This page fixes the
 rules and the test for Find and Enter **before** any result is looked at,
@@ -123,6 +138,10 @@ Wilson 95% intervals, and "too early to call" below 30.
   have acted.
 
 ## Changelog
+
+- **s1-v2** (2026-12-05): ships E2 as the verdict and E0 as the
+  baseline; drops E1 and E3; costs and exits as in the note at the
+  top. Written before any entry result was computed.
 
 - **s1-v1** (2026-12-05, draft): first version, written before any
   Find or Enter result was computed. Same day, still before any test:

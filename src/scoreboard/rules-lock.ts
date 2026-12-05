@@ -21,6 +21,7 @@ import { loadRealVolumeConfig } from '../intelligence/real-volume';
 import { loadScoreboardConfig, SCOREBOARD_CONFIG_PATH } from './scoreboard';
 import { loadDiscoveryConfig } from '../intelligence/discovery-v2';
 import { loadP4Config, P4_CONFIG_PATH } from '../intelligence/radar-p4';
+import { loadStrategyConfig, STRATEGY_CONFIG_PATH } from '../strategy/wait-rule';
 
 export interface LockEntry {
   version: string;
@@ -44,7 +45,7 @@ export function readRulesLock(stateDir: string): RulesLock {
   }
 }
 
-export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar', version: string, hash: string): string {
+export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy', version: string, hash: string): string {
   return `guardian-${kind}-rules|${version}:${hash}`;
 }
 
@@ -69,11 +70,15 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // recorded here. A new version gets its own memo; old memos stay.
   const dsc = loadDiscoveryConfig(path.join(process.cwd(), 'config', 'discovery.json'));
   const p4 = loadP4Config(path.join(process.cwd(), P4_CONFIG_PATH));
+  // Strategy s1-v2 (2026-12-05): no verdict is recorded and no result is
+  // computed until its exact config hash is recorded here.
+  const st = loadStrategyConfig(path.join(process.cwd(), STRATEGY_CONFIG_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
     { version: dsc.cfg.version, hash: dsc.sha256, memo: memoFor('discovery', dsc.cfg.version, dsc.sha256) },
     { version: p4.cfg.version, hash: p4.sha256, memo: memoFor('radar', p4.cfg.version, p4.sha256) },
+    { version: st.cfg.version, hash: st.sha256, memo: memoFor('strategy', st.cfg.version, st.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   const changed = wanted.filter((w) => lock[w.version] && lock[w.version].hash !== w.hash);

@@ -1,0 +1,42 @@
+{
+  "version": "s1-v2",
+  "comment": "Guardian Strategy rules s1-v2: 'Buy now, wait, or skip?'. Locked: the sha256 of this file is anchored on Solana devnet before any verdict is recorded or any result is computed; a change ships as a NEW version with a changelog line. Simulation only, not advice: no trade is ever sent.",
+  "changelog": [
+    "s1-v1 (2026-12-05, draft in docs/strategy-methodology.md, never locked): entry rules E0 buy-at-flag, E1 pullback zone, E2 30-min confirmation, E3 15-min wait.",
+    "s1-v2 (2026-12-05): written before any entry result was computed. Ships E2 as the verdict and E0 as the baseline, unchanged from the s1-v1 wording. E1 (entry zone) and E3 are dropped: an entry zone cannot be shown to work before the 13 Dec lock and would read as a signal. The pattern behind E2 (most rugs in the log fell within minutes of the flag, the two 2x runs took about 3 hours) was seen before this lock and is the reason for the test, not a result of it. Costs and the rug and run lines follow the locked Scoreboard sb2 and checker v3."
+  ],
+  "verdict": {
+    "comment": "A token Guardian flagged (any preset) with Safety and Opportunity confidence both at least minConfidence (d1-v2; a missing confidence never passes, and older flag rows under 50 read Not enough data, never Wait) is WAIT until waitMin after its first flag. At the first collector cycle at or after that time (cycles run every 15 min) Guardian reads the pool once and decides. BUY NOW only if every check passes; any failed check is SKIP with that reason; a check whose data is missing is NOT ENOUGH DATA. A token Guardian blocked in that time is SKIP. If no cycle ran within recheckGraceMin the verdict is MISSED and never counted.",
+    "minConfidence": 50,
+    "waitMin": 30,
+    "recheckGraceMin": 60,
+    "checks": {
+      "priceAtLeastFlagPct": 0,
+      "liquidityDropMaxPct": 10,
+      "buysAtLeastSells": true,
+      "buysSellsWindow": "m30"
+    },
+    "buyValidMin": 120,
+    "episodeHours": 24
+  },
+  "backtest": {
+    "comment": "Paired per unique pool. E0 buys $100 at the flag price; E2 buys at the re-check price only if the verdict was BUY NOW, otherwise it holds cash (0%). Both sell at the earlier of the rug line (price at or below rugPriceDropPct under the entry within rugHours, sold at that 5-min candle's close) or holdHours after the flag (close of the last candle at or before it). Candles: the stored 5-min CoinGecko OHLCV of that pool (state/flag-candles). Round-trip cost costPct on every trade, as in Scoreboard sb2. Continuity guard: the candle at the flag must trade within entryBandMultiple of the flag price, or the pool is counted apart as a price mismatch. Below minResolved resolved pools the box reads 'k of N resolved, too early to call'. The rule has no tunable parameter, so every resolved pool counts; nothing is split off for tuning.",
+    "positionUsd": 100,
+    "costPct": 3,
+    "holdHours": 24,
+    "rugPriceDropPct": 80,
+    "rugHours": 6,
+    "runMultiple": 2,
+    "entryBandMultiple": 2,
+    "minResolved": 30,
+    "bootstrap": { "draws": 2000, "seed": 20261205 },
+    "replay": "Pools flagged before the lock are replayed on stored candles with the price check only (liquidity and buys/sells were not recorded at the time); shown apart and labelled, never mixed with live verdicts."
+  },
+  "topTraders": {
+    "comment": "Context under the verdict, not a signal and not tested. GET /onchain/networks/solana/tokens/{mint}/top_traders (CoinGecko API). Wallets with more than botTradeCount trades are left out as bots. No 'smart money' label is ever shown.",
+    "max": 10,
+    "botTradeCount": 1500,
+    "refreshMin": 60,
+    "maxCallsPerRun": 8
+  }
+}

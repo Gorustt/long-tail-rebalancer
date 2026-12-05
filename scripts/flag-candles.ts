@@ -146,7 +146,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     poolsStored: pools.filter((p) => files.has(p.pool)).length,
     poolsFinal: pools.filter((p) => files.get(p.pool)?.final).length,
     rowsCovered: covered,
-    rule: `5-min candles from 1 h before a pool's first flag to 24 h after its last flag; refreshed at most every ${FLAG_CANDLES.refreshSec / 3600} h, final fetch after the window closes`,
+    rule: `5-min candles from 1 h before a pool's first flag to 24 h after its last flag; refreshed hourly for 6 h after the last flag, then every ${FLAG_CANDLES.refreshSec / 3600} h, final fetch after the window closes`,
   };
   if (fs.existsSync(outDir) || pools.length > 0) {
     fs.mkdirSync(outDir, { recursive: true });
