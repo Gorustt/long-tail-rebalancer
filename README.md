@@ -90,6 +90,9 @@ npm run radar
 First radar cycle takes ~8-10 min on a Demo key (the Demo transport
 paces at 1 call per 6s) and ~4 min on an Analyst key.
 
+With a Demo key every decision shows Not enough data (holder data
+missing). The full allow/block flow needs an Analyst key.
+
 You should see a table of scored tokens, then:
 
 ```
@@ -299,42 +302,59 @@ limits) and are not changed after seeing data.
   confidence is below 50%, the decision is **Not enough data** —
   never an allow — and the card lists what was not checked. A
   measured danger still blocks.
+- **Demo key**: with a Demo key every decision shows Not enough data
+  (holder data missing). The full allow/block flow needs an Analyst key.
 - **Small samples**: when N < 30 the UI shows **"Collecting data ·
   N=…"** and no percentage. No number is typed by hand.
 
 ### Backtest results
 
-Measured 2026-12-05 10:25 WIB with `npm run backtest` (reproducible:
+Measured 2026-12-05 ~11:35 WIB with `npm run backtest` (reproducible:
 it reads `state/flags`, `state/outcomes`, `state/universe` and
-verifies the flag hash chain first — chain PASS, 73 flag rows).
-Window 01:25–10:25 WIB, 4,579 universe rows, 165 outcome rows.
-Latest outcomes: RUN 5 · RUG 12 · PENDING 52 · EXPIRED 0.
+verifies the flag hash chain first — chain PASS, 75 flag rows).
+Window 01:25–11:25 WIB, 4,816 universe rows, 248 outcome rows.
+Latest outcomes: RUN 5 · RUG 8 · PENDING 60 · EXPIRED 0.
+Outcome checker **v2** on all 73 rows used (the v1 rows are
+archived in `state/outcomes-archive-v1/`).
 N < 30 shows "Collecting data" and no percentage, per the locked
 rule. Light scoring: 0 flags in the live log (Analyst = full).
 
 | Preset | N flags | N resolved | Precision (RUN rate) | Median lead | Late | RUGs avoided | False blocks |
 |---|---|---|---|---|---|---|---|
 | Safe | 7 | 2 | Collecting data · N=7 | 95 min (1 RUN) | 0 | 0 | 0 |
-| Balanced | 19 | 5 | Collecting data · N=19 | 50 min (2 RUNs) | 0 | 0 | 0 |
-| Degen | 46 | 10 | 20.0% | 50 min (2 RUNs) | 0 | 0 | 0 |
+| Balanced | 19 | 3 | Collecting data · N=19 | 50 min (2 RUNs) | 0 | 0 | 0 |
+| Degen | 48 | 8 | 25.0% | 50 min (2 RUNs) | 0 | 0 | 0 |
 
-Recall: 22 universe RUNs (2x in 24h), 1 flagged before the
-crossing — Collecting data · N=22. Random baseline 4.1% (n=73,
+Recall: 24 universe RUNs (2x in 24h), 1 flagged before the
+crossing — Collecting data · N=24. Random baseline 2.7% (n=75,
 seeded); CoinGecko trending baseline Collecting data · N=29.
 
-Low-confidence Degen flags that later RUGged: 8 — every one RUGged
-within 5–6 minutes of the flag (Jesus, wind, FLOBSTR, QEPE,
-Organic, GTAVI, P=NIS ×2). All 8 had Safety or Opportunity
-confidence below 50: under d1-v2 the chat refuses these as
-"Not enough data" instead of allowing them.
+**RUG audit (2026-12-05, checker v1 → v2):** the v1 backtest
+reported 12 RUGs and 20.0% Degen precision. Auditing each RUG
+against re-fetched pool data showed 5 were artifacts — the checker
+had followed a migration to a different pool and compared prices
+across the switch (Jesus, Organic ×2), or followed to a $0.68
+dust pool while the flag pool still held $16k at the flag price
+(P=NIS ×2) — and QEPE's RUG was real but mis-timestamped (+5 min
+instead of +125 min, when the price actually fell; its liquidity
+had already been confirmed low at the +3h check). After the fix
+and re-computation (`npm run recompute-outcomes`, v1 rows archived):
+8 RUGs, Degen precision 25.0%.
+
+Low-confidence Degen flags that later RUGged: 6 — wind, FLOBSTR,
+QEPE (+125 min), GTAVI, P=NIS (+5 min), ROSES (+5 min). All 6 had
+Safety or Opportunity confidence below 50: under d1-v2 the chat
+refuses these as "Not enough data" instead of allowing them. The
+claim holds on the verified real RUGs; the 3 removed cases were
+artifacts of the same thin-data problem the guard addresses.
 
 BB84: flagged 01:25 WIB (Balanced + Degen; Safe blocked), Safety
 80 (conf 50), Opportunity 70.8 (conf 75), outcome PENDING, peak
 1.1x, late=false. "Caught early" not established — the +24h
 window closes ~01:25 WIB 6 Dec.
 
-Quota: 3,720 / 500,000 credits used this month (0.7%). Projected
-monthly 48.0% at the measured flag rate (194.7/day, first hours
+Quota: 3,961 / 500,000 credits used this month (0.8%). Projected
+monthly 46.9% at the measured flag rate (180.0/day, first hours
 include the initial backlog) and 45.4% at the 160/day design
 figure — both under the 70% cap.
 

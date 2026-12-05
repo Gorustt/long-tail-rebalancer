@@ -5,6 +5,7 @@ import { DEFAULT_RADAR_CONFIG } from '../src/intelligence/radar-scores';
 import { FlagRow } from '../src/intelligence/flags';
 import {
   evaluateOutcome,
+  shouldFollowMigration,
   computePresetMetrics,
   computeRecall,
   computeBaselines,
@@ -408,4 +409,85 @@ test('metrics: light flags are excluded from the main (full) metrics and reporte
   const lowLight = light.byConfidence.find((b) => b.bucket === 'low');
   assert.equal(lowLight?.n, 2);
   assert.equal(lowLight?.precision, 0);
+});
+
+// --- Outcome checker v2 (RUG audit, 2026-12-05) ---
+
+test('v2 RC1a: do not follow a migration when the flag pool is still the deeper market', () => {
+  // P=NIS: the DBC flag pool still held $16,306 at the flag price while
+  // the migrated DAMM pool was $0.68 of dust — the checker judged the
+  // dust pool and called a RUG. Stay on the flag pool.
+  assert.equal(shouldFollowMigration(16_306.8255, 0.6842), false);
+  // Jesus / wind / Organic: the flag pool is drained ($0) and the
+  // migrated pool is the only market left — follow it.
+  assert.equal(shouldFollowMigration(0, 2.3891), true);
+  assert.equal(shouldFollowMigration(null, 7.7322), true, 'flag pool gone — follow');
+  assert.equal(shouldFollowMigration(50_000, null), false, 'migrated reserve unknown — never follow on unknown data');
+  assert.equal(shouldFollowMigration(100, 100), false, 'equal reserves — stay (no evidence the destination is deeper)');
+});
+
+test('v2 RC1b: a pool switch to a price that never traded near the flag is not a RUG', () => {
+  // Jesus: the migrated pool's first candle opened at 2.7e-9 against a
+  // flag price of 1.2e-4 — 99.99% below, before any price could "drop".
+  // The series is broken (a pool change, not a crash) -> PENDING.
+  // (No flag-time candle: the new pool did not exist at the flag, so
+  // its first observation is the +15 min bucket.)
+  const switched = [
+    candle(15, 0.000002, 0.0000027, 0.0000019, 0.0000024), // first candle after the flag, already ~0
+    candle(30, 0.0000024, 0.0000024, 0.0000019, 0.0000019),
+  ];
+  const r = evaluateOutcome(flag(), switched, null, CFG, FLAG_MS + 60 * 60_000, { poolSwitched: true });
+  assert.equal(r.status, 'PENDING');
+  assert.equal(r.rugAtMin, null);
+  assert.match(r.reason, /pool changed/);
+  // Control: the SAME candles on the SAME pool (no switch) ARE a RUG —
+  // the guard is about the pool change, not the size of the drop.
+  const same = evaluateOutcome(flag(), switched, null, CFG, FLAG_MS + 60 * 60_000, { poolSwitched: false });
+  assert.equal(same.status, 'RUG');
+  assert.equal(same.rugAtMin, 15);
+  // Control: a switch whose first candle DID trade near the flag price
+  // (wind / P=NIS AN426GeV: open at the flag, then a real intra-candle
+  // crash) still counts — the drop happened inside the new pool.
+  const continuous = [
+    candle(15, 0.001, 0.0014, 0.000001, 0.000005), // high 1.4x flag, close 0.5%
+    candle(30, 0.000005, 0.000005, 0.000002, 0.000002),
+  ];
+  const c = evaluateOutcome(flag(), continuous, null, CFG, FLAG_MS + 60 * 60_000, { poolSwitched: true });
+  assert.equal(c.status, 'RUG');
+  assert.equal(c.rugAtMin, 15);
+});
+
+test('v2 RC2: a liquidity RUG is stamped at the checkpoint that confirmed it, never at +5 min', () => {
+  // QEPE: price flat, reserve 58,198 at +1h, 2,334 at +3h. The drop was
+  // confirmed at the +3h check — the RUG is stamped +180, not +5.
+  const flat = [candle(0, 0.001, 0.0011, 0.0009, 0.001), candle(120, 0.001, 0.0011, 0.0009, 0.001)];
+  const r = evaluateOutcome(flag(), flat, 14_000, CFG, FLAG_MS + 3 * 3_600_000, { liquidityObservedAtMin: 180 });
+  assert.equal(r.status, 'RUG');
+  assert.equal(r.rugAtMin, 180);
+  assert.match(r.reason, /liquidity/);
+  // A drop first seen AFTER the 6h window is not a within-6h RUG.
+  const late = evaluateOutcome(flag(), flat, 14_000, CFG, FLAG_MS + 7 * 3_600_000, { liquidityObservedAtMin: 400 });
+  assert.equal(late.status, 'PENDING');
+  assert.equal(late.rugAtMin, null);
+});
+
+test('v2: a missing price (zero candle) never counts as a -80% drop', () => {
+  // A candle with close/high 0 is missing data, not a price of zero.
+  // It must not trigger a RUG, and must not drag the peak to 0.
+  const withZero = [
+    candle(0, 0.001, 0.0011, 0.0009, 0.001),
+    { ts: FLAG_MS / 1000 + 15 * 60, open: 0, high: 0, low: 0, close: 0, volume: 0 },
+    candle(30, 0.001, 0.0011, 0.0009, 0.001),
+  ];
+  const r = evaluateOutcome(flag(), withZero, 50_000, CFG, FLAG_MS + 60 * 60_000);
+  assert.equal(r.status, 'PENDING');
+  assert.equal(r.rugAtMin, null);
+  assert.equal(r.peakMultiple, 1.1, 'the peak comes from valid candles only');
+  // Only a zero candle after the flag: no valid price at all -> PENDING, never RUG.
+  const onlyZero = [
+    { ts: FLAG_MS / 1000 + 15 * 60, open: 0, high: 0, low: 0, close: 0, volume: 0 },
+  ];
+  const z = evaluateOutcome(flag(), onlyZero, 50_000, CFG, FLAG_MS + 60 * 60_000);
+  assert.equal(z.status, 'PENDING');
+  assert.equal(z.peakMultiple, null);
 });

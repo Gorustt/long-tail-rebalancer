@@ -140,6 +140,18 @@ function main(): number {
   console.log(
     `Latest outcome per flag: RUN ${latestCounts.RUN} · RUG ${latestCounts.RUG} · PENDING ${latestCounts.PENDING} · EXPIRED ${latestCounts.EXPIRED}`,
   );
+  // Checker version of the rows actually used (latest per flag).
+  // v1 rows carry no checkerVersion; v2 rows carry 'v2' (RUG audit).
+  const usedVersions = new Map<string, number>();
+  const latestByFlag = new Map<string, OutcomeRow>();
+  for (const r of sortedOutcomes) latestByFlag.set(r.flagId, r);
+  for (const r of latestByFlag.values()) {
+    const v = (r as { checkerVersion?: string }).checkerVersion ?? 'v1 (unversioned)';
+    usedVersions.set(v, (usedVersions.get(v) ?? 0) + 1);
+  }
+  console.log(
+    `Outcome checker version(s) in the rows used: ${[...usedVersions.entries()].map(([v, n]) => `${v} x${n}`).join(', ')}`,
+  );
 
   // 2. Per-preset metrics, full (main) and light (separate).
   const fullFlags = flags.filter((f) => (f.scoring ?? 'full') === 'full');

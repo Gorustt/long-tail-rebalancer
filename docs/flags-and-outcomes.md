@@ -108,7 +108,18 @@ cover 24h in one call — the API's limit is below 1500 (probed live
 price fell and stayed down). When a pump-then-rug happens, the first
 event wins: a 2x before the rug is a RUN (the trader could exit at
 take-profit). For a bonding-curve token the checker follows the
-migrated pool after graduation.
+migrated pool after graduation — but only when the destination pool
+is the deeper market now (outcome-checker **v2**, 2026-12-05); if
+the flag pool is still deeper it is still the live market and the
+checker stays on it. When the pool does switch, the new pool's
+price must be continuous with the flag price: if its first candle
+never traded near the flag price, the series is broken (a pool
+change, not a crash) and no price verdict is drawn. A liquidity
+RUG is stamped at the checkpoint that first confirmed the low
+reserve, never backdated to the first candle. Candles with a
+non-positive price are missing data, never a -80% drop. Each
+outcome row carries `checkerVersion` (`v2`); v1 rows (no version)
+are archived in `state/outcomes-archive-v1/`.
 
 ## Check schedule (owner 2026-12-05)
 

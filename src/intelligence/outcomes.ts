@@ -26,13 +26,53 @@
  * outcome, and candles BEFORE it only for the "late" check. Features
  * are never computed from post-flag data.
  */
-import { OhlcvCandle, fetchToken, fetchTokenPools, fetchPoolOhlcv } from './fetch';
+import { OhlcvCandle, fetchToken, fetchTokenPools, fetchPoolOhlcv, PoolData } from './fetch';
 import { FlagRow, readFlagRows } from './flags';
 import { RadarConfig } from './radar-scores';
 import { UniverseRow } from './universe';
 import * as fs from 'fs';
 import * as path from 'path';
 import { CoinGeckoClient } from './coingecko';
+
+/**
+ * Outcome checker version, written into every outcome row
+ * (`checkerVersion`). v2 (owner 2026-12-05, RUG audit) fixes three
+ * v1 bugs that made 5 of the first 12 RUGs artifacts:
+ *  - v1 followed a migration even when the flag pool was still the
+ *    live market (P=NIS: the DBC pool still held $16k at the flag
+ *    price while the checker judged a $0.68 dust pool).
+ *  - v1 compared prices across a pool switch without checking the
+ *    series is continuous (Jesus, Organic: the migrated pool never
+ *    traded near the flag price — its first candle was already
+ *    99.99% below it, so the "drop" was a pool change, not a crash).
+ *  - v1 evaluated the liquidity RUG inside the candle loop, using
+ *    the running min-liquidity for every candle, so a drop observed
+ *    at the +3h check was backdated to the first candle (+5 min)
+ *    (QEPE: reserve 58,198 at +1h, 2,334 at +3h, stamped +5 min).
+ * v2 also skips non-positive-price candles (a missing price must
+ * never count as a -80% drop) and stamps a liquidity RUG at the
+ * checkpoint that first confirmed it. The RUG definition itself
+ * (config p2-v2) is unchanged.
+ */
+export const OUTCOME_CHECKER_VERSION = 'v2';
+
+/**
+ * Whether the checker should follow a migration to the destination
+ * pool (v2). Follow only when the destination pool is the deeper
+ * market now. If the flag pool is still deeper, it is still the
+ * live market — stay on it. A null reserve means "unknown": the
+ * flag pool is followed only when its reserve is unknown (it may
+ * be gone), and the destination is never followed on an unknown
+ * reserve (it may be dust).
+ */
+export function shouldFollowMigration(
+  flagPoolReserveUsd: number | null,
+  migratedPoolReserveUsd: number | null,
+): boolean {
+  if (migratedPoolReserveUsd === null) return false;
+  if (flagPoolReserveUsd === null) return true;
+  return migratedPoolReserveUsd > flagPoolReserveUsd;
+}
 
 export type OutcomeStatus = 'RUN' | 'RUG' | 'PENDING' | 'EXPIRED';
 
@@ -55,6 +95,24 @@ function round1(x: number): number {
   return Math.round(x * 10) / 10;
 }
 
+export interface OutcomeEvalOpts {
+  /**
+   * True when the candles come from a different pool than the flag's
+   * (the checker followed a migration). A price RUG is then only
+   * valid when the new pool's price is continuous with the flag
+   * price — otherwise the "drop" is a pool change, not a crash.
+   */
+  poolSwitched?: boolean;
+  /**
+   * Age in minutes at which the running min-liquidity was first
+   * observed below the RUG threshold (the checkpoint that confirmed
+   * it). A liquidity RUG is stamped at this observation, never
+   * backdated to the first candle (v1 bug). Null when the liquidity
+   * never went below the threshold.
+   */
+  liquidityObservedAtMin?: number | null;
+}
+
 /**
  * Pure outcome evaluation. `candles` must be 15-min candles sorted by
  * ts ascending and may cover before AND after the flag; the function
@@ -67,6 +125,7 @@ export function evaluateOutcome(
   liquidityMinUsd: number | null,
   cfg: RadarConfig,
   nowMs: number,
+  opts: OutcomeEvalOpts = {},
 ): OutcomeResult {
   const o = cfg.outcomes;
   const flagPrice = flag.priceUsd;
@@ -74,48 +133,90 @@ export function evaluateOutcome(
   if (flagPrice === null || flagPrice <= 0 || !Number.isFinite(flagTs)) {
     return { status: 'PENDING', leadTimeMin: null, peakMultiple: null, late: false, runAtMin: null, rugAtMin: null, reason: 'flag price missing' };
   }
-  const after = candles.filter((c) => c.ts * 1000 >= flagTs).sort((a, b) => a.ts - b.ts);
-  const before = candles.filter((c) => c.ts * 1000 < flagTs).sort((a, b) => a.ts - b.ts);
+  // A candle with a non-positive price is missing data, not a price:
+  // it must never count as a -80% drop (or as a peak / a run).
+  const usable = (c: OhlcvCandle): boolean => c.high > 0 && c.close > 0;
+  const after = candles.filter((c) => c.ts * 1000 >= flagTs && usable(c)).sort((a, b) => a.ts - b.ts);
+  const before = candles.filter((c) => c.ts * 1000 < flagTs && usable(c)).sort((a, b) => a.ts - b.ts);
   // "late": the price 1h before the flag vs the flag price.
   let late = false;
   const oneHourBefore = flagTs - o.latePreRiseHours * 3_600_000;
   const ref = [...before].reverse().find((c) => c.ts * 1000 <= oneHourBefore + 900_000);
   if (ref && ref.close > 0 && flagPrice / ref.close >= 1 + o.latePreRisePct / 100) late = true;
 
+  // Continuity guard (v2): when the pool switched, the new pool must
+  // have traded at/near the flag price in its first observed bucket.
+  // If even its best price is already below the RUG threshold, the
+  // price series is broken — the token did not "drop" 80%, the
+  // checker changed pools. No price verdict can be drawn from it.
+  let seriesBroken = false;
+  if (opts.poolSwitched === true && after.length > 0) {
+    const first = after[0];
+    if (first.high < flagPrice * (1 - o.rugPriceDropPct / 100)) seriesBroken = true;
+  }
+  if (seriesBroken) late = false;
+
   const runWindowMs = o.runWindowHours * 3_600_000;
-  const rugWindowMs = o.rugWindowHours * 3_600_000;
   let peakMultiple: number | null = null;
   let leadTimeMin: number | null = null;
   let runAtMin: number | null = null;
-  let rugAtMin: number | null = null;
-  for (const c of after) {
-    const tMin = (c.ts * 1000 - flagTs) / 60000;
-    if (tMin > o.runWindowHours * 60) break;
-    const mult = c.high / flagPrice;
-    if (peakMultiple === null || mult > peakMultiple) peakMultiple = round1(mult);
-    if (leadTimeMin === null && c.high >= flagPrice * o.leadMultiple) leadTimeMin = Math.round(tMin);
-    if (runAtMin === null && c.high >= flagPrice * o.runMultiple) {
-      const liqOk =
-        liquidityMinUsd === null || liquidityMinUsd >= o.minLiquidityUsd;
-      if (liqOk) runAtMin = Math.round(tMin);
-    }
-    if (rugAtMin === null && tMin <= o.rugWindowHours * 60) {
-      const priceRug = c.close <= flagPrice * (1 - o.rugPriceDropPct / 100);
-      const liqRug =
-        flag.liquidityUsd !== null &&
-        liquidityMinUsd !== null &&
-        liquidityMinUsd <= flag.liquidityUsd * (1 - o.rugLiquidityDropPct / 100);
-      if (priceRug || liqRug) rugAtMin = Math.round(tMin);
+  let priceRugAtMin: number | null = null;
+  if (!seriesBroken) {
+    for (const c of after) {
+      const tMin = (c.ts * 1000 - flagTs) / 60000;
+      if (tMin > o.runWindowHours * 60) break;
+      const mult = c.high / flagPrice;
+      if (peakMultiple === null || mult > peakMultiple) peakMultiple = round1(mult);
+      if (leadTimeMin === null && c.high >= flagPrice * o.leadMultiple) leadTimeMin = Math.round(tMin);
+      if (runAtMin === null && c.high >= flagPrice * o.runMultiple) {
+        const liqOk =
+          liquidityMinUsd === null || liquidityMinUsd >= o.minLiquidityUsd;
+        if (liqOk) runAtMin = Math.round(tMin);
+      }
+      if (priceRugAtMin === null && tMin <= o.rugWindowHours * 60) {
+        if (c.close <= flagPrice * (1 - o.rugPriceDropPct / 100)) priceRugAtMin = Math.round(tMin);
+      }
     }
   }
-  void runWindowMs;
-  void rugWindowMs;
+  // Liquidity RUG (v2): judged at the checkpoint that first confirmed
+  // the low min-liquidity, NOT inside the candle loop — v1 applied
+  // the running minimum to every candle, so a drop observed at +3h
+  // was stamped +5 min. The observation must fall inside the RUG
+  // window; a drop first seen after 6h is not a within-6h RUG.
+  let liqRugAtMin: number | null = null;
+  const liqThreshold =
+    flag.liquidityUsd !== null ? flag.liquidityUsd * (1 - o.rugLiquidityDropPct / 100) : null;
+  if (liqThreshold !== null && liquidityMinUsd !== null && liquidityMinUsd <= liqThreshold) {
+    const observedAt = opts.liquidityObservedAtMin ?? Math.round((nowMs - flagTs) / 60000);
+    if (observedAt <= o.rugWindowHours * 60) liqRugAtMin = observedAt;
+  }
+  const rugAtMin =
+    priceRugAtMin !== null && liqRugAtMin !== null
+      ? Math.min(priceRugAtMin, liqRugAtMin)
+      : priceRugAtMin ?? liqRugAtMin;
   // The first event wins (a pump-then-rug is a RUN — the trader could exit at take-profit).
   if (runAtMin !== null && (rugAtMin === null || runAtMin <= rugAtMin)) {
     return { status: 'RUN', leadTimeMin, peakMultiple, late, runAtMin, rugAtMin, reason: `price reached ${o.runMultiple}x at +${runAtMin} min` };
   }
   if (rugAtMin !== null) {
-    return { status: 'RUG', leadTimeMin, peakMultiple, late, runAtMin, rugAtMin, reason: `rug within ${o.rugWindowHours}h at +${rugAtMin} min` };
+    const why =
+      priceRugAtMin !== null && liqRugAtMin !== null
+        ? 'price and liquidity'
+        : priceRugAtMin !== null
+          ? 'price'
+          : 'liquidity';
+    return { status: 'RUG', leadTimeMin, peakMultiple, late, runAtMin, rugAtMin, reason: `rug (${why}) within ${o.rugWindowHours}h at +${rugAtMin} min` };
+  }
+  if (seriesBroken) {
+    return {
+      status: 'PENDING',
+      leadTimeMin: null,
+      peakMultiple: null,
+      late: false,
+      runAtMin: null,
+      rugAtMin: null,
+      reason: 'pool changed; price series not continuous — cannot judge price drop',
+    };
   }
   const windowOver = nowMs - flagTs > runWindowMs;
   return {
@@ -150,6 +251,8 @@ export interface OutcomeRow {
   runAtMin: number | null;
   rugAtMin: number | null;
   reason: string;
+  /** Which checker version wrote this row (OUTCOME_CHECKER_VERSION). Absent on v1 rows. */
+  checkerVersion?: string;
   pool: string | null;
   liquidityMinUsd: number | null;
   candlesChecked: number;
@@ -240,18 +343,27 @@ export function readOutcomesForFlagIds(stateDir: string, flagIds: Set<string>): 
  *
  * Due rule: a flag is checked at checkpoint C when its age is >= C
  * and no prior outcome row carries checkpoint C. RUG and EXPIRED are
- * terminal (no further checks); a RUN keeps being checked until the
- * +24h checkpoint so the peak is final. A flag older than 25h is
- * skipped — the 100-candle OHLCV window (25h) no longer covers the
- * flag time. At the +24h checkpoint a PENDING is finalised to
- * EXPIRED (the window is done; the evaluator's PENDING at exactly
- * 24h is a boundary artifact).
+ * terminal (no further checks) — judged on the LATEST row for the
+ * flag, so a re-computation that supersedes a RUG with a PENDING
+ * re-opens it; a RUN keeps being checked until the +24h checkpoint
+ * so the peak is final. A flag older than 25h is skipped — the
+ * 100-candle OHLCV window (25h) no longer covers the flag time. At
+ * the +24h checkpoint a PENDING is finalised to EXPIRED (the window
+ * is done; the evaluator's PENDING at exactly 24h is a boundary
+ * artifact).
+ *
+ * `opts.force` (re-computation only, scripts/recompute-outcomes.ts):
+ * re-evaluate every flag in the window even when its latest row is
+ * terminal — the fixed checker supersedes the old verdict. The age
+ * guards and the +24h completion still apply; only the terminal
+ * skip is bypassed.
  */
 export async function checkOpenOutcomes(
   client: CoinGeckoClient,
   stateDir: string,
   cfg: RadarConfig,
   nowMs: number,
+  opts: { force?: boolean } = {},
 ): Promise<{ checked: number; outcomes: OutcomeRow[] }> {
   const nowIso = new Date(nowMs).toISOString();
   const windowMs = cfg.outcomes.runWindowHours * 3_600_000;
@@ -268,7 +380,7 @@ export async function checkOpenOutcomes(
     list.push(r);
     priorByFlag.set(r.flagId, list);
   }
-  const due: { flag: FlagRow; checkpoint: number }[] = [];
+  const due: { flag: FlagRow; checkpoint: number | null }[] = [];
   for (const flag of flags) {
     const flagTs = Date.parse(flag.ts);
     if (!Number.isFinite(flagTs)) continue;
@@ -276,11 +388,20 @@ export async function checkOpenOutcomes(
     if (ageMs < firstCheckpointMs) continue; // too young — first check at +1h
     if (ageMs > maxAgeMs) continue; // OHLCV window no longer covers the flag
     const prior = priorByFlag.get(flag.flagId) ?? [];
-    if (prior.some((r) => r.status === 'RUG' || r.status === 'EXPIRED')) continue; // terminal
+    if (!opts.force) {
+      // Terminal is judged on the LATEST row: a superseding PENDING
+      // (from a re-computation) re-opens a flag a v1 RUG had closed.
+      const latest = [...prior].sort((a, b) => a.ts.localeCompare(b.ts))[prior.length - 1];
+      if (latest && (latest.status === 'RUG' || latest.status === 'EXPIRED')) continue;
+    }
     if (prior.some((r) => r.checkpoint === checkpointLabel(checkpoints[checkpoints.length - 1]))) continue; // checked through +24h
     const checkedLabels = new Set(prior.map((r) => r.checkpoint).filter((c): c is string => c !== null));
     const checkpoint = nextCheckpointDue(ageMs, checkpoints, checkedLabels);
-    if (checkpoint === null) continue;
+    // A forced re-computation evaluates every flag in the window even
+    // when no checkpoint is due yet (the row is then labelled null —
+    // "evaluated early" — and consumes no checkpoint, so the cron
+    // still checks the next due one on schedule).
+    if (checkpoint === null && !opts.force) continue;
     due.push({ flag, checkpoint });
   }
   const outcomes: OutcomeRow[] = [];
@@ -306,20 +427,34 @@ async function checkOneOutcome(
   flag: FlagRow,
   cfg: RadarConfig,
   nowMs: number,
-  checkpoint: number,
+  checkpoint: number | null,
 ): Promise<OutcomeRow | null> {
   const nowIso = new Date(nowMs).toISOString();
-  // Follow the migrated pool: a bonding-curve token that graduated
-  // has its price on the destination pool, not the curve pool.
+  const flagTs = Date.parse(flag.ts);
+  // Fetch the token (migration info) and its pools (reserves) first:
+  // the migration is only followed when the destination pool is the
+  // deeper market now (v2, RC1a). If the flag pool is still deeper,
+  // it is still the live market — stay on it.
   let pool = flag.pool;
-  if (flag.phase === 'bonding-curve') {
-    try {
-      const token = await fetchToken(client, flag.mint);
-      const migrated = token.data.launchpad?.migratedPoolAddress ?? null;
-      if (token.data.launchpad?.completed === true && migrated) pool = migrated;
-    } catch {
-      // Keep the flag's pool on a fetch failure.
+  let migrated: string | null = null;
+  try {
+    const token = await fetchToken(client, flag.mint);
+    if (flag.phase === 'bonding-curve' && token.data.launchpad?.completed === true) {
+      migrated = token.data.launchpad.migratedPoolAddress ?? null;
     }
+  } catch {
+    // Keep the flag's pool on a fetch failure.
+  }
+  let pools: PoolData[] = [];
+  try {
+    pools = (await fetchTokenPools(client, flag.mint)).data;
+  } catch {
+    pools = [];
+  }
+  if (migrated && migrated !== pool) {
+    const flagPool = pools.find((x) => x.address === pool);
+    const migPool = pools.find((x) => x.address === migrated);
+    if (shouldFollowMigration(flagPool?.reserveUsd ?? null, migPool?.reserveUsd ?? null)) pool = migrated;
   }
   if (!pool) return null;
   const ohlcv = await fetchPoolOhlcv(client, pool, {
@@ -327,32 +462,42 @@ async function checkOneOutcome(
     aggregate: cfg.outcomes.ohlcvAggregateMinutes,
     limit: cfg.outcomes.ohlcvLimit,
   });
-  // Fresh reserve for the RUG liquidity check (minimum observed is
-  // tracked across checks by the evaluator reading the outcome rows).
-  let liquidityMinUsd: number | null = null;
-  try {
-    const pools = await fetchTokenPools(client, flag.mint);
-    const p = pools.data.find((x) => x.address === pool) ?? pools.data[0];
-    liquidityMinUsd = p?.reserveUsd ?? null;
-  } catch {
-    liquidityMinUsd = null;
-  }
+  // Fresh reserve for the check pool (no fallback to another pool's
+  // reserve — that would attribute the wrong pool's liquidity here).
+  const currentReserve = pools.find((x) => x.address === pool)?.reserveUsd ?? null;
   // The minimum liquidity across all checks so far (for the RUN
   // liquidity rule): the previous outcome rows carry it.
-  const previous = readOutcomeRows(stateDir, Date.parse(flag.ts), nowMs);
-  const prevMin = previous
-    .filter((r) => r.flagId === flag.flagId && r.liquidityMinUsd !== null)
+  const previous = readOutcomeRows(stateDir, flagTs, nowMs);
+  const prevRows = previous.filter((r) => r.flagId === flag.flagId);
+  const prevMin = prevRows
+    .filter((r) => r.liquidityMinUsd !== null)
     .map((r) => r.liquidityMinUsd as number);
-  if (liquidityMinUsd !== null) prevMin.push(liquidityMinUsd);
+  if (currentReserve !== null) prevMin.push(currentReserve);
   const minLiquidity = prevMin.length > 0 ? Math.min(...prevMin) : null;
-  const result = evaluateOutcome(flag, ohlcv.data.candles, minLiquidity, cfg, nowMs);
+  // Earliest checkpoint that first confirmed a below-threshold
+  // min-liquidity (v2, RC2): the liquidity RUG is stamped at this
+  // observation, not backdated to the first candle.
+  const liqThreshold =
+    flag.liquidityUsd !== null ? flag.liquidityUsd * (1 - cfg.outcomes.rugLiquidityDropPct / 100) : null;
+  let liqObservedAtMin: number | null = null;
+  if (liqThreshold !== null) {
+    const below = prevRows
+      .filter((r) => r.liquidityMinUsd !== null && (r.liquidityMinUsd as number) <= liqThreshold)
+      .sort((a, b) => a.ts.localeCompare(b.ts));
+    if (below.length > 0) liqObservedAtMin = Math.round((Date.parse(below[0].ts) - flagTs) / 60000);
+    else if (minLiquidity !== null && minLiquidity <= liqThreshold) liqObservedAtMin = Math.round((nowMs - flagTs) / 60000);
+  }
+  const result = evaluateOutcome(flag, ohlcv.data.candles, minLiquidity, cfg, nowMs, {
+    poolSwitched: pool !== flag.pool,
+    liquidityObservedAtMin: liqObservedAtMin,
+  });
   // Finalisation at the last checkpoint: the +24h check is the end of
   // the window, so a PENDING there means "never ran" — EXPIRED, not
   // an open question (otherwise the flag would sit PENDING forever
   // with no further checkpoint to resolve it).
   const lastCheckpoint = cfg.outcomes.checkpointsHours[cfg.outcomes.checkpointsHours.length - 1];
   const status =
-    checkpoint === lastCheckpoint && result.status === 'PENDING' ? 'EXPIRED' : result.status;
+    checkpoint !== null && checkpoint === lastCheckpoint && result.status === 'PENDING' ? 'EXPIRED' : result.status;
   const reason =
     status === 'EXPIRED' && result.status === 'PENDING'
       ? '24h window passed without a 2x'
@@ -360,7 +505,7 @@ async function checkOneOutcome(
   return {
     flagId: flag.flagId,
     ts: nowIso,
-    checkpoint: checkpointLabel(checkpoint),
+    checkpoint: checkpoint === null ? null : checkpointLabel(checkpoint),
     status,
     leadTimeMin: result.leadTimeMin,
     peakMultiple: result.peakMultiple,
@@ -368,6 +513,7 @@ async function checkOneOutcome(
     runAtMin: result.runAtMin,
     rugAtMin: result.rugAtMin,
     reason,
+    checkerVersion: OUTCOME_CHECKER_VERSION,
     pool,
     liquidityMinUsd: minLiquidity,
     candlesChecked: ohlcv.data.candles.length,
