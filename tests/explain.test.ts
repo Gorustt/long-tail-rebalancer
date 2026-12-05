@@ -55,3 +55,24 @@ test('explain: reuses a fresh one, caps new calls, stops on a rate limit and kee
   assert.equal(calls, 2);
   assert.match(out.note ?? '', /rate_limited/);
 });
+
+test('explain: a 404 (model not served) stops the cycle with a plain note', async () => {
+  let calls = 0;
+  const p: ChatProvider = {
+    model: 'm',
+    complete: async () => {
+      calls += 1;
+      throw new ChatProviderError('http', 'chat provider returned HTTP 404', 404);
+    },
+  } as unknown as ChatProvider;
+  const out = await refreshExplanations(p, [tok('a'), tok('b'), tok('c')], null, { nowMs: Date.parse('2026-12-05T20:00:00Z'), sleep: async () => {} });
+  assert.equal(calls, 1);
+  assert.equal(out.note, 'stopped early: http 404');
+});
+
+test('explain: answers the rules reject are counted in the note', async () => {
+  const p = { model: 'm', complete: async () => 'You should buy now, it is safe.' } as unknown as ChatProvider;
+  const out = await refreshExplanations(p, [tok('a')], null, { nowMs: Date.parse('2026-12-05T20:00:00Z'), sleep: async () => {} });
+  assert.deepEqual(out.tokens, {});
+  assert.equal(out.note, 'rejected x1');
+});

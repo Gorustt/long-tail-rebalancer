@@ -300,6 +300,12 @@ jobs:
           node dist/src/activity/summary.js --stateDir state --watch snapshot/watch.json --out snapshot/activity.json || echo "activity count failed"
           node dist/src/server/mask-names.js --dir snapshot
 
+      - name: Exit check xc1 (Jupiter quote-only sells into SOL, after the rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: timeout 3m node dist/scripts/exit-check.js --radar snapshot/radar.json --stateDir state --out snapshot/exitcheck.json || echo "exit check failed (retried next run)"
+
       - name: Strategy (Buy now, wait or skip; verdicts only after the devnet rules lock)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -353,7 +359,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"

@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json', exitcheck: RAW + 'exitcheck.json' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -342,7 +342,7 @@
       '<div class="rbar"><button type="button" class="btn" id="run-replay">Replay</button><button type="button" class="btn" id="run-skip">Skip to verdict</button></div>' +
       '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps"></div></div></details>' +
       '<p class="rhonest">Real CoinGecko answers, saved at the time shown. Tap any number to see where it came from. Scores and answers are Guardian\'s own, not CoinGecko\'s. Simulation only, not advice. Data by CoinGecko API.</p>';
-    fillEntry(el); fillAi(el);
+    fillEntry(el); fillExit(el); fillAi(el);
     var box = $('run-steps');
     var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     RUN.i = 0;
@@ -469,7 +469,7 @@
     a.innerHTML = AI_HEAD + sk(2);
     th.appendChild(a);
     a.scrollIntoView({ block: 'end', behavior: 'smooth' });
-    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); fillEntry(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
+    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); fillEntry(a); fillExit(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
     if (S.mode !== 'live') { snapshotAnswer(q).then(done, function () { done('<p>The snapshot could not be read. Try again in a moment.</p>'); }); return; }
     fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ }) })
       .then(function (r) { return r.json().then(function (b) { return { status: r.status, body: b }; }); })
@@ -612,7 +612,37 @@
   /* Entry timing (Strategy s1-v2) next to the preset line, so a token's
      "Buy now" there and its preset verdict here are never two bare words
      that seem to disagree: timing and preset are different checks. */
-  function entrySlot(mint) { return '<div class="entry-slot" data-entry="' + esc(mint) + '"></div>'; }
+  function entrySlot(mint) { return '<div class="entry-slot" data-entry="' + esc(mint) + '"></div><div class="exit-slot" data-exit="' + esc(mint) + '"></div>'; }
+  var EXIT_CLS = { NO_ROUTE: 'bad', THIN: 'warn', OK: 'good' };
+  function exitHtml(r) {
+    var sizes = (r.sizes || []).map(function (q) {
+      var usd = '$' + Number(q.usd).toLocaleString('en-US');
+      if (q.route === false) return usd + ': no route';
+      if (q.route && isNum(q.receiveUsd)) return usd + ' → $' + Math.round(q.receiveUsd).toLocaleString('en-US') + (isNum(q.lossPct) && q.lossPct >= 1 ? ' (−' + Math.round(q.lossPct) + '%)' : '');
+      return usd + ': not checked';
+    }).join(' · ');
+    return '<div class="exitck ' + (EXIT_CLS[r.status] || '') + '"><p><b>Can you get out?</b> ' + esc(r.text) + '</p>' +
+      (sizes ? '<p class="small">' + esc(sizes) + '</p>' : '') +
+      '<p class="srcline">Sell quotes into SOL read ' + esc(ago(r.at)) + ': Jupiter quote only, nothing signed or sent. Test mode: shown beside the verdict, not part of it yet.</p></div>';
+  }
+  function fillExit(root) {
+    var slots = root ? root.querySelectorAll('[data-exit]') : [];
+    if (!slots.length) return;
+    get('exitcheck').then(function (d) {
+      slots.forEach(function (el) {
+        var r = d && d.tokens ? d.tokens[el.getAttribute('data-exit')] : null;
+        if (!r || r.status === 'NOT_CHECKED') { el.innerHTML = ''; return; }
+        el.innerHTML = exitHtml(r);
+        var box = el.closest('.brief') || el.parentNode;
+        var nc = box && box.querySelector('.nc');
+        if (nc) {
+          var k = nc.textContent.indexOf(': ');
+          var left = nc.textContent.slice(k + 2).split(', ').filter(function (x) { return x !== 'honeypot flag'; });
+          if (left.length) nc.textContent = nc.textContent.slice(0, k + 2) + left.join(', '); else nc.remove();
+        }
+      });
+    }, function () {});
+  }
   function entryFor(st, mint) {
     var eps = (st && st.tokens || []).filter(function (e) { return e.mint === mint && !e.replay && ST_WORD[e.state]; });
     eps.sort(function (a, b) { return String(b.flagAt).localeCompare(String(a.flagAt)); });
@@ -1395,7 +1425,7 @@
     $('drawer-root').innerHTML = html;
     var dr = $('drawer-root').querySelector('.drawer');
     if (dr) dr.scrollTop = top;
-    fillRv($('drawer-root')); fillAi($('drawer-root')); fillEntry($('drawer-root'));
+    fillRv($('drawer-root')); fillAi($('drawer-root')); fillEntry($('drawer-root')); fillExit($('drawer-root'));
     $('close').addEventListener('click', closeDrawer);
     $('scrim').addEventListener('click', closeDrawer);
     document.querySelectorAll('.wtabs button').forEach(function (b) {
