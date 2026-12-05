@@ -1,15 +1,17 @@
 {
-  "version": "sb1",
-  "comment": "Guardian Scoreboard rules sb1: what would have happened to $100 in each token. Locked: a change ships as a NEW version (sb2) with a changelog line. The sha256 of this file is anchored on Solana devnet before the first result is read. It only measures the decisions already locked (radar p2-v2, decision d1-v2); it changes none of them.",
+  "version": "sb2",
+  "comment": "Guardian Scoreboard rules sb2: what would have happened to $100 in each token. Locked: a change ships as a NEW version with a changelog line. The sha256 of this file is anchored on Solana devnet before the first sb2 result is read. sb1 stays in config/scoreboard-sb1.json, byte for byte as anchored. It only measures the decisions already locked (radar p2-v2/p3-v1, decision d1-v2); it changes none of them.",
   "changelog": [
-    "sb1 (2026-12-05): first rules, written before any scoreboard number was computed. Horizon, costs and baselines follow the published memecoin studies (Arrow Algo Oct 2026: 6h horizon, most launches dead by 6h; Bitquery Oct 2026: 74% of buyers lose)."
+    "sb1 (2026-12-05): first rules, written before any scoreboard number was computed. Horizon, costs and baselines follow the published memecoin studies (Arrow Algo Oct 2026: 6h horizon, most launches dead by 6h; Bitquery Oct 2026: 74% of buyers lose).",
+    "sb2 (2026-12-05): the judge review found that sb1's ALLOWED counted every first radar flag, including flags whose Safety or Opportunity confidence was under 50, which d1-v2 answers 'Not enough data', not Allow. sb2 splits them: ALLOWED = the first flag with both confidences at 50 or more (a missing confidence never passes); NOT ENOUGH DATA = tokens only ever flagged under 50. The sb1 view (both together) is still computed on the same trades, so the change is shown side by side. Adds up to 8 'at flag -> now' cards per preset (scores at the flag, the 6h result, the latest close we hold). Trade, cost, rug, baseline and report rules are unchanged from sb1."
   ],
   "universe": {
     "comment": "Every token Guardian scored with the full signal set (state/snapshots), entered once at its FIRST scored row (time, price, pool). Light-scored tokens are reported apart. Tokens less than `horizonHours` old at evaluation are 'still open' and left out.",
     "scoring": "full"
   },
   "groups": {
-    "comment": "Per preset (Safe, Balanced, Degen): ALLOWED = Guardian wrote a 'flag' row for that preset; entry at the FIRST flag row (time and price). REFUSED = scored but never flagged by that preset within 24h of first sighting; entry at the first scored row."
+    "comment": "Per preset (Safe, Balanced, Degen), from the radar's flag rows (full scoring only). ALLOWED = the mint's FIRST flag row whose Safety and Opportunity confidence are both at least minConfidence; entry at that row (time and price). NOT ENOUGH DATA = a mint whose every flag row had a confidence under minConfidence or missing; entry at its first flag row. ANY FLAG (the sb1 group) = the first flag row of any confidence, kept for comparison. REFUSED = scored but never flagged by that preset within 24h of first sighting; entry at the first scored row.",
+    "minConfidence": 50
   },
   "baselines": {
     "comment": "BUY ALL = every token in the universe. RANDOM = 1000 seeded draws (seed 20261205) from the universe, each the size of ALLOWED, reported as median and 2.5-97.5% range. TRENDING = every token seen in CoinGecko trending_pools (universe log), entered at its first appearance, capped at maxTrending per run, newest first.",
@@ -31,8 +33,9 @@
     "windowHours": 6
   },
   "report": {
-    "comment": "Shown per preset: N, total $ back from N x $100, mean return with bootstrap 95% interval, rug rate with Wilson 95% interval. 'Loss avoided' = the $ result of REFUSED (what Guardian kept you out of). Fewer than minResolved tokens in ALLOWED = 'Too early to call'. A claim that Guardian beats a baseline only when the intervals do not overlap. Earlier half vs later half and before-lock vs live are always shown.",
-    "minResolved": 30
+    "comment": "Shown per preset: N, total $ back from N x $100, mean return with bootstrap 95% interval, rug rate with Wilson 95% interval. 'Loss avoided' = the $ result of REFUSED (what Guardian kept you out of). Fewer than minResolved tokens in ALLOWED = 'Too early to call'. A claim that Guardian beats a baseline only when the intervals do not overlap. Earlier half vs later half and before-lock vs live are always shown. sb2: ALLOWED, NOT ENOUGH DATA and the sb1 ANY FLAG group are shown next to each other; up to `cards` newest finished flags per preset get an 'at flag -> now' card.",
+    "minResolved": 30,
+    "cards": 8
   },
   "budget": {
     "comment": "One 15-min OHLCV call per token (limit 100 = 25h), cached once the token's 24h window is closed. Hard cap per run.",

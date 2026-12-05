@@ -5,7 +5,9 @@ import {
   Candle,
   compareMeans,
   computeScoreboard,
+  confident,
   Entry,
+  flagCards,
   evaluateTrade,
   groupStats,
   loadScoreboardConfig,
@@ -20,6 +22,8 @@ import { UniverseRow } from '../src/intelligence/universe';
 
 const loaded = loadScoreboardConfig(path.join(process.cwd(), 'config', 'scoreboard.json'));
 const cfg = loaded.config;
+const loadedSb1 = loadScoreboardConfig(path.join(process.cwd(), 'config', 'scoreboard-sb1.json'));
+const sb1 = loadedSb1.config;
 const T0 = Date.UTC(2026, 11, 1, 0, 0, 0);
 const NOW = T0 + 72 * 3_600_000;
 
@@ -38,13 +42,35 @@ function flat(t0Ms: number, hours: number, price: number, opts: { closeAt?: numb
 const e = (mint: string, price = 1, ts = new Date(T0).toISOString()): Entry => ({ mint, symbol: mint.toUpperCase(), pool: `P${mint}`, ts, priceUsd: price });
 
 test('sb1 config: $100, 6h, 3% cost, 2x entry band, 30 to call', () => {
-  assert.equal(cfg.version, 'sb1');
-  assert.equal(cfg.trade.positionUsd, 100);
-  assert.equal(cfg.trade.horizonHours, 6);
-  assert.equal(cfg.trade.costPct, 3);
-  assert.equal(cfg.trade.entryBandMultiple, 2);
-  assert.equal(cfg.report.minResolved, 30);
-  assert.match(loaded.hash, /^[0-9a-f]{64}$/);
+  assert.equal(sb1.version, 'sb1');
+  assert.equal(sb1.trade.positionUsd, 100);
+  assert.equal(sb1.trade.horizonHours, 6);
+  assert.equal(sb1.trade.costPct, 3);
+  assert.equal(sb1.trade.entryBandMultiple, 2);
+  assert.equal(sb1.report.minResolved, 30);
+  assert.equal(sb1.groups?.minConfidence, undefined);
+  assert.match(loadedSb1.hash, /^[0-9a-f]{64}$/);
+});
+
+test('sb2 config: only the group split and the cards change; trade, rug, baselines and budget are sb1', () => {
+  assert.equal(cfg.version, 'sb2');
+  assert.equal(cfg.groups?.minConfidence, 50);
+  assert.equal(cfg.report.cards, 8);
+  assert.equal(cfg.report.minResolved, sb1.report.minResolved);
+  assert.deepEqual(cfg.trade, sb1.trade);
+  assert.deepEqual(cfg.rug, sb1.rug);
+  assert.deepEqual(cfg.baselines, sb1.baselines);
+  assert.deepEqual(cfg.budget, sb1.budget);
+  assert.notEqual(loaded.hash, loadedSb1.hash);
+  const log = (cfg as unknown as { changelog: string[] }).changelog;
+  assert.ok(Array.isArray(log) && log.some((l) => /sb2/.test(l)), 'sb2 needs a changelog line');
+});
+
+test('confident: both confidences at the bar; a missing one never passes', () => {
+  assert.equal(confident({ safetyConfidence: 50, opportunityConfidence: 70 }, 50), true);
+  assert.equal(confident({ safetyConfidence: 49.9, opportunityConfidence: 100 }, 50), false);
+  assert.equal(confident({ safetyConfidence: 80, opportunityConfidence: null }, 50), false);
+  assert.equal(confident({} as unknown as { safetyConfidence: null; opportunityConfidence: null }, 50), false);
 });
 
 test('a token that doubles returns +94% after the 3% cost', () => {
@@ -139,16 +165,17 @@ test('buildEntries: first full sighting, first flag per preset, refused only aft
     [flag('a', 5, 'safe'), flag('a', 9, 'safe')],
     [uni('b', 0), uni('b', 3), uni('z', 70)],
     [],
-    cfg,
+    sb1,
     NOW,
   );
+  assert.equal(entries.notEnoughByPreset, undefined);
   assert.deepEqual(entries.universe.map((x) => [x.mint, x.ts]).sort(), [['a', new Date(T0 + 3_600_000).toISOString()], ['b', new Date(T0).toISOString()], ['c', new Date(T0 + 60 * 3_600_000).toISOString()]]);
   assert.deepEqual(entries.allowedByPreset.safe.map((x) => [x.mint, x.priceUsd]), [['a', 2]]);
   assert.deepEqual(entries.refusedByPreset.safe.map((x) => x.mint), ['b']); // c is under 24h old
   assert.deepEqual(entries.refusedByPreset.degen.map((x) => x.mint).sort(), ['a', 'b']);
   assert.deepEqual(entries.trending.map((x) => x.mint), ['b']); // z's 6h is not over
   assert.equal(entries.lightSkipped, 1);
-  const needs = poolNeeds(entries.universe, cfg);
+  const needs = poolNeeds(entries.universe, sb1);
   assert.equal(needs.get('Pa')?.toSec, Math.floor((T0 + 3_600_000) / 1000) + 24 * 3600 + 900);
 });
 
@@ -159,4 +186,82 @@ test('rules memo text and lock time only for the current hash', () => {
   assert.equal(lockedAt(lock, 'sb1', 'h1'), '2026-12-05T12:00:00Z');
   assert.equal(lockedAt(lock, 'sb1', 'h2'), null);
   assert.equal(lockedAt(lock, 'rv1', 'h1'), null);
+});
+
+test('buildEntries sb2: allowed = first confident flag, not enough data = never confident, any flag = sb1 group', () => {
+  const flag = (mint: string, h: number, sc: number | null, oc: number | null, price = 2): FlagRow =>
+    ({ kind: 'flag', ts: new Date(T0 + h * 3_600_000).toISOString(), preset: 'safe', mint, symbol: mint, pool: `P${mint}`, priceUsd: price,
+      safety: 80, safetyConfidence: sc, opportunity: 60, opportunityConfidence: oc } as unknown as FlagRow);
+  const entries = buildEntries(
+    [],
+    [
+      flag('a', 1, 40, 90, 1), // a: first flag under the bar ...
+      flag('a', 3, 70, 90, 3), // ... then confident: allowed enters here, sb1 entered at h1
+      flag('n', 2, 30, 30), // n: never confident
+      flag('n', 4, null, 80),
+      flag('k', 5, 50, 50), // k: confident at once
+    ],
+    [],
+    [],
+    cfg,
+    NOW,
+  );
+  assert.deepEqual(entries.allowedByPreset.safe.map((x) => [x.mint, x.priceUsd]).sort(), [['a', 3], ['k', 2]]);
+  assert.deepEqual(entries.notEnoughByPreset?.safe.map((x) => x.mint), ['n']);
+  assert.deepEqual(entries.anyFlagByPreset?.safe.map((x) => [x.mint, x.priceUsd]).sort(), [['a', 1], ['k', 2], ['n', 2]]);
+  const a = entries.allowedByPreset.safe.find((x) => x.mint === 'a');
+  assert.deepEqual(a?.scores, { safety: 80, safetyConfidence: 70, opportunity: 60, opportunityConfidence: 90 });
+  assert.equal(entries.notEnoughByPreset?.safe[0].scores?.safetyConfidence, 30);
+});
+
+test('computeScoreboard sb2: not-enough-data group, sb1 any-flag group and at-flag-to-now cards', () => {
+  const candles = new Map<string, Candle[]>([
+    ['Pwin', flat(T0, 30, 1, { closeAt: 1.5 })],
+    ['Plose', flat(T0, 30, 1, { closeAt: 0.1, low: 0.05, lowAtH: 2 })],
+  ]);
+  const later = new Date(T0 + 3_600_000).toISOString();
+  const win = { ...e('win'), scores: { safety: 90, safetyConfidence: 80, opportunity: 70, opportunityConfidence: 60 } };
+  const lose = { ...e('lose', 1, later), scores: { safety: 100, safetyConfidence: 30, opportunity: 50, opportunityConfidence: 40 } };
+  const sb = computeScoreboard(
+    {
+      nowMs: NOW,
+      lockedAt: null,
+      universe: [e('win'), e('lose')],
+      allowedByPreset: { safe: [win] },
+      refusedByPreset: { safe: [] },
+      notEnoughByPreset: { safe: [lose] },
+      anyFlagByPreset: { safe: [win, lose] },
+      trending: [],
+      candlesByKey: candles,
+    },
+    cfg,
+    6,
+  );
+  const safe = sb.presets[0];
+  assert.equal(safe.allowed.netUsd, 46);
+  assert.equal(safe.notEnough?.netUsd, -90);
+  assert.equal(safe.notEnough?.rugs.k, 1);
+  assert.equal(safe.anyFlag?.done, 2);
+  assert.ok(Math.abs((safe.anyFlag?.netUsd ?? 0) - (46 - 90)) <= 1); // the two groups together, rounding aside
+  assert.deepEqual(safe.cards?.map((c) => [c.mint, c.group]), [['lose', 'not-enough-data'], ['win', 'allowed']]); // newest first
+  const w = safe.cards?.find((c) => c.mint === 'win');
+  assert.equal(w?.returnPct, 45.5);
+  assert.equal(w?.latestPct, 50); // last close 1.5 vs entry 1
+  assert.equal(w?.scores?.safety, 90);
+  // An sb1 input (no notEnough group) keeps the sb1 shape.
+  const old = computeScoreboard({ nowMs: NOW, lockedAt: null, universe: [], allowedByPreset: { safe: [win] }, refusedByPreset: { safe: [] }, trending: [], candlesByKey: candles }, cfg, 6);
+  assert.equal(old.presets[0].notEnough, undefined);
+  assert.equal(old.presets[0].cards, undefined);
+});
+
+test('flagCards: finished trades only, capped, latest close at or after the entry', () => {
+  const candles = new Map<string, Candle[]>([['Pa', flat(T0, 30, 2, { closeAt: 1 })]]);
+  const a = e('a', 2);
+  const open = e('o', 1, new Date(NOW - 3_600_000).toISOString());
+  const rs = [evaluateTrade(a, candles.get('Pa') ?? null, cfg, 6, NOW)];
+  const cards = flagCards([a, open], [...rs, evaluateTrade(open, null, cfg, 6, NOW)], [], [], candles, 8);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].latestPct, -50);
+  assert.equal(cards[0].scores, null);
+  assert.equal(flagCards([a], rs, [], [], candles, 0).length, 0);
 });

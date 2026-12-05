@@ -149,8 +149,41 @@
     return parts.length ? 'Net buys ' + parts.join(' · ') : null;
   }
 
+  /** "+12.3%" / "−4%" with a real minus, or null. */
+  function signedPct(p) {
+    if (!num(p)) return null;
+    var r = Math.round(p * 10) / 10;
+    return (r > 0 ? '+' : r < 0 ? '−' : '') + Math.abs(r) + '%';
+  }
+
+  /**
+   * Words for one Scoreboard "at flag → now" card (rules sb2). Every
+   * field comes from the card itself; nothing is re-scored here.
+   */
+  function flagCardText(c) {
+    var s = c && c.scores;
+    var conf = function (x) { return num(x) ? Math.round(x) : '?'; };
+    var atFlag = s && num(s.safety) && num(s.opportunity)
+      ? 'Safety ' + Math.round(s.safety) + ' (conf ' + conf(s.safetyConfidence) + ') · Opportunity ' + Math.round(s.opportunity) + ' (conf ' + conf(s.opportunityConfidence) + ')'
+      : 'Scores not recorded';
+    var sixH;
+    if (c.status !== 'done') sixH = 'Not finished';
+    else if (c.rug) sixH = 'Rugged within 6h' + (num(c.returnPct) ? ', ' + signedPct(c.returnPct) + ' after costs' : '');
+    else sixH = num(c.returnPct) ? signedPct(c.returnPct) + ' after costs' : 'No price';
+    return {
+      group: c.group === 'allowed' ? 'Allowed' : 'Not enough data',
+      cls: c.group === 'allowed' ? 'allow' : 'unknown',
+      atFlag: atFlag,
+      sixH: sixH,
+      sixHCls: c.rug || (num(c.returnPct) && c.returnPct < 0) ? 'down' : num(c.returnPct) && c.returnPct > 0 ? 'up' : '',
+      now: num(c.latestPct) ? signedPct(c.latestPct) + ' vs the flag price' : 'No later price',
+      nowCls: num(c.latestPct) ? (c.latestPct < 0 ? 'down' : c.latestPct > 0 ? 'up' : '') : '',
+    };
+  }
+
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
-    rowVerdict: rowVerdict, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt };
+    rowVerdict: rowVerdict, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
+    signedPct: signedPct, flagCardText: flagCardText };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;
 })(typeof window !== 'undefined' ? window : this);

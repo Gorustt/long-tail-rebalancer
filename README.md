@@ -391,6 +391,41 @@ written under.
   ordering regression in the locked flag step, recorded in the
   changelog. Method: [docs/radar-p4.md](docs/radar-p4.md).
 
+### Scoreboard (rules `sb2`)
+
+The landing page answers one question: if you had put **$100** in each
+token at the price Guardian saw, and sold **6 hours** later on the same
+pool with **3%** trading cost, what would you have now? Rules live in
+`config/scoreboard.json` and are anchored on devnet before their
+numbers are shown (memo `guardian-scoreboard-rules|<version>:<sha256>`).
+
+| Group | Who is in it | Entry |
+|---|---|---|
+| Guardian allowed | first radar flag with Safety **and** Opportunity confidence both ≥ 50 (a missing confidence never passes) | that flag |
+| Not enough data | flagged, but every flag was under 50% confidence, so Guardian answered Not enough data | first flag |
+| Guardian refused | scored, never flagged by that preset within 24h | first scored row |
+| Buy everything | every token Guardian scored | first full sighting |
+| Random picks | 1,000 seeded draws of the same size as "allowed" | first full sighting |
+| CoinGecko trending | every GeckoTerminal trending token | first sighting |
+
+- **RUG** on the Scoreboard: the pool's low reaches 20% of the entry
+  within 6h. Rug rates carry a Wilson 95% interval, returns a bootstrap
+  95% interval.
+- Under **30** finished trades the verdict reads **"Too early to call: k
+  of 30"**. Guardian claims to beat a baseline only when the intervals
+  do not overlap.
+- **Each call, at the flag and after**: up to 8 cards per preset show the
+  scores Guardian saw at the flag, the 6h result after costs and the
+  latest 15-min close we hold, for allowed and Not enough data flags
+  alike, so a judge can check calls one by one.
+- **Changelog**: `sb1` (5 Dec) counted every first flag as allowed,
+  including flags under 50% confidence that d1-v2 answers Not enough
+  data. `sb2` splits them; trade, cost, rug and baseline rules are
+  unchanged. The sb1 group is still computed on the same trades and
+  shown under the table, and `config/scoreboard-sb1.json` keeps the
+  sb1 rules byte for byte so its devnet memo still verifies.
+  Side-by-side on the same trades: [docs/scoreboard-sb2.md](docs/scoreboard-sb2.md).
+
 ### Backtest results
 
 Measured 2026-12-05 ~14:35 WIB with `npm run backtest` (reproducible:
