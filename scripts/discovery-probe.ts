@@ -27,6 +27,10 @@ interface LatestToken {
   pool: string;
   sources: { tag: string; rank: number }[];
   parts: Record<string, number | null>;
+  traders1h: number | null;
+  buyers1h: number | null;
+  chg1h: number | null;
+  volume1hUsd: number | null;
 }
 
 async function main(): Promise<void> {
@@ -47,15 +51,32 @@ async function main(): Promise<void> {
   console.log(`universe ${r.universe}, pass ${r.passed}, picks ${r.picks}`);
 
   const latest = JSON.parse(fs.readFileSync(path.join(shadowDir(dir), 'latest.json'), 'utf8')) as { tokens: LatestToken[] };
-  console.log('\n## Ranked (top 15)');
-  for (const t of latest.tokens.slice(0, 15)) {
+  console.log('\n## Ranked (top 25)');
+  for (const t of latest.tokens.slice(0, 25)) {
     const parts = Object.entries(t.parts)
       .map(([k, v]) => `${k.slice(0, 3)}=${v === null ? '-' : v.toFixed(2)}`)
       .join(' ');
     const src = t.sources.map((s) => `${s.tag}#${s.rank}`).join(' ');
     const why = t.gateFails.length ? ' | ' + t.gateFails.join('; ') : '';
-    console.log(`${(t.symbol ?? '?').padEnd(12)} ${t.pass ? 'PASS' : 'fail'} score=${t.score ?? '-'} compl=${t.completeness} res=$${Math.round(t.reserveUsd ?? 0)} [${src}] ${parts}${why}`);
+    console.log(`${(t.symbol ?? '?').padEnd(12)} ${t.pass ? 'PASS' : 'fail'} score=${t.score ?? '-'} res=$${Math.round(t.reserveUsd ?? 0)} tr=${t.traders1h ?? '-'} buy=${t.traders1h ? Math.round(((t.buyers1h ?? 0) / t.traders1h) * 100) + '%' : '-'} chg1h=${t.chg1h ?? '-'} [${src}] ${parts}${why}`);
   }
+  // Spread of the raw inputs over the whole universe (for calibrating ranges, never outcomes).
+  const q = (xs: number[]): string => {
+    const s = xs.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+    if (!s.length) return 'n/a';
+    const at = (f: number): number => s[Math.min(s.length - 1, Math.floor(f * s.length))];
+    return `n=${s.length} p10=${at(0.1).toFixed(2)} p25=${at(0.25).toFixed(2)} p50=${at(0.5).toFixed(2)} p75=${at(0.75).toFixed(2)} p90=${at(0.9).toFixed(2)}`;
+  };
+  const T = latest.tokens;
+  console.log('\n## input spread');
+  console.log(`traders1h ${q(T.map((t) => t.traders1h ?? NaN))}`);
+  console.log(`buyShare1h ${q(T.map((t) => (t.traders1h ? (t.buyers1h ?? NaN) / t.traders1h : NaN)))}`);
+  console.log(`chg1h ${q(T.map((t) => t.chg1h ?? NaN))}`);
+  console.log(`reserveUsd ${q(T.map((t) => t.reserveUsd ?? NaN))}`);
+  console.log(`volume1h/reserve ${q(T.map((t) => (t.reserveUsd ? (t.volume1hUsd ?? NaN) / t.reserveUsd : NaN)))}`);
+  const sym = new Map<string, number>();
+  for (const t of T) if (t.symbol) sym.set(t.symbol.toUpperCase(), (sym.get(t.symbol.toUpperCase()) ?? 0) + 1);
+  console.log(`symbols shared by 2+ tokens: ${[...sym.entries()].filter(([, n]) => n > 1).map(([k, n]) => `${k} x${n}`).join(', ') || 'none'}`);
   const fails = new Map<string, number>();
   for (const t of latest.tokens) for (const g of t.gateFails) fails.set(g, (fails.get(g) ?? 0) + 1);
   console.log(`\ngate failures (shown tokens): ${[...fails.entries()].map(([g, n]) => `${g} x${n}`).join('; ') || 'none'}`);
