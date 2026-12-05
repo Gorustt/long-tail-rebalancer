@@ -57,6 +57,7 @@ function readJson<T>(file: string): T | null {
 }
 
 interface RadarToken extends RadarTokenLike {
+  pool?: string | null;
   devLaunchesSeen?: number | null;
   info?: { devHoldingPct?: number | null; devAddress?: string | null } | null;
 }
@@ -77,7 +78,7 @@ export interface ToolContext {
   radarBy: Map<string, RadarToken>;
   traders: (mint: string) => Promise<unknown>;
   /** inv2 bundle_check: merged top 10 for a mint, null when it could not be read. */
-  bundles?: (mint: string) => Promise<BundleResult | null>;
+  bundles?: (mint: string, pool?: string | null) => Promise<BundleResult | null>;
   cfg: InvestigatorConfig;
 }
 
@@ -113,7 +114,7 @@ async function runTool(tool: ToolName, t: Target, ctx: ToolContext): Promise<Too
   }
   if (tool === 'bundle_check') {
     try {
-      const r = ctx.bundles && ctx.cfg.bundle ? await ctx.bundles(t.mint) : null;
+      const r = ctx.bundles && ctx.cfg.bundle ? await ctx.bundles(t.mint, ctx.radarBy.get(t.mint)?.pool ?? null) : null;
       return r ? { tool, ok: true, summary: bundleSummary(r, ctx.cfg.bundle!), source: BUNDLE_SOURCE } : { tool, ok: false, summary: 'Holder funding could not be read this run', source: BUNDLE_SOURCE };
     } catch {
       return { tool, ok: false, summary: 'Holder funding could not be read this run', source: BUNDLE_SOURCE };
@@ -181,7 +182,7 @@ export function makeBundleRunner(
   holdersOf: (mint: string) => Promise<unknown>,
   cache: Record<string, Funding & { checkedAt?: string }>,
   cfg: BundleConfig,
-): (mint: string) => Promise<BundleResult | null> {
+): (mint: string, pool?: string | null) => Promise<BundleResult | null> {
   const funder = async (wallet: string): Promise<Funding> => {
     if (cache[wallet]) return cache[wallet];
     let before: string | undefined;
@@ -210,8 +211,9 @@ export function makeBundleRunner(
     cache[wallet] = { ...f, checkedAt: new Date().toISOString() };
     return f;
   };
-  return async (mint) => {
-    const holders = parseTopHolders(await holdersOf(mint), POOL_PROGRAM_HOLDER_EXCLUSIONS, cfg.holders);
+  return async (mint, pool) => {
+    const exclude = new Set<string>([...POOL_PROGRAM_HOLDER_EXCLUSIONS, ...(pool ? [pool] : [])]);
+    const holders = parseTopHolders(await holdersOf(mint), exclude, cfg.holders);
     if (holders.length < 2) return null;
     const funding: Record<string, Funding> = {};
     for (const h of holders) {
@@ -279,8 +281,8 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
       funders,
       cfg.bundle,
     );
-    ctx.bundles = async (mint) => {
-      const r = await run(mint);
+    ctx.bundles = async (mint, pool) => {
+      const r = await run(mint, pool);
       if (r) bundles[mint] = { at: new Date().toISOString(), result: r };
       return r;
     };

@@ -95,14 +95,15 @@ test('bundles: runner pages signatures, reads the oldest tx and caches each wall
   const holders = { data: { attributes: { holders: [
     { address: 'So11111111111111111111111111111111111111112', percentage: '9' },
     { address: 'Vote111111111111111111111111111111111111111', percentage: '8' },
+    { address: 'PoolAddr', percentage: '30' },
   ] } } };
   const cache: Record<string, Funding> = {};
   const run = makeBundleRunner(conn as never, async () => holders, cache, { ...b, rpcSpacingMs: 0 });
-  const r = await run('mint');
+  const r = await run('mint', 'PoolAddr');
   assert.equal(r?.holdersRead, 2);
   assert.equal(cache['So11111111111111111111111111111111111111112'].funder, 'FUNDER');
   const calls = sigCalls;
-  await run('mint');
+  await run('mint', 'PoolAddr');
   assert.equal(sigCalls, calls, 'cached wallets are not asked again');
   assert.equal(txCalls, 2);
 });
