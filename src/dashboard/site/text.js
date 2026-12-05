@@ -82,6 +82,21 @@
    * never re-scores. Order: a measured danger, then missing data, then
    * the preset's pass or fail.
    */
+  /**
+   * Colour = meaning (display only, never a score). A number that is a
+   * warning sign gets 'risk' (red) or 'warn' (amber), never green:
+   * a 24h move of +300% or more, or -50% or worse (risk); pool money
+   * under $100k (warn); one outside wallet over 10% of supply (warn).
+   */
+  function riskCue(kind, value) {
+    var v = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+    if (typeof v !== 'number' || !isFinite(v)) return '';
+    if (kind === 'chg24h') return v >= 300 || v <= -50 ? 'risk' : '';
+    if (kind === 'liquidity') return v < 100000 ? 'warn' : '';
+    if (kind === 'largest') return v > 10 ? 'warn' : '';
+    return '';
+  }
+
   function rowVerdict(t, preset) {
     t = t || {};
     var P = PRESET_NAMES[preset] || 'Balanced';
@@ -274,7 +289,7 @@
   }
 
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
-    rowVerdict: rowVerdict, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
+    rowVerdict: rowVerdict, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;

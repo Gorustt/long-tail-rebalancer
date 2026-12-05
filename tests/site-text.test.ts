@@ -196,3 +196,14 @@ test('lookAgain: a minutes-old token is "too new to check" until its last look, 
   assert.equal(T.lookAgain({ ...t, ageHours: 30 }, now), null);
   assert.equal(T.rowVerdict({ ...t, firstSeenAt: new Date().toISOString() }, 'balanced').word, 'Too new to check');
 });
+
+test('riskCue: warning numbers are amber or red, never green', () => {
+  const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js')) as { riskCue: (k: string, v: unknown) => string };
+  assert.equal(T.riskCue('chg24h', '3715.685'), 'risk');
+  assert.equal(T.riskCue('chg24h', -60), 'risk');
+  assert.equal(T.riskCue('chg24h', 40), '');
+  assert.equal(T.riskCue('liquidity', 77778), 'warn');
+  assert.equal(T.riskCue('liquidity', 250000), '');
+  assert.equal(T.riskCue('largest', 1.81), '');
+  assert.equal(T.riskCue('liquidity', null), '');
+});

@@ -411,3 +411,52 @@ ul.facts li { margin: 4px 0; }
   .rtable td.hide-m { display: none; }
   .rtable td.show-c { display: block; }
 }
+
+/* Data-first pass (5 Dec): two font families (sans for text, mono with
+   even-width digits for numbers and endpoints), darker text, colour =
+   meaning (green safe, amber careful, red danger), verdict first. */
+:root { --ink: #1A1A1A; --ink2: #444; --ink3: #555; --serif: var(--sans); }
+.num, .stat b, .mbox b, .xray .num b, .cl-path, .cl-ms, .bsbar-t, .rv-num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+h2 { font-size: 24px; }
+.msg-ai { font: 15.5px/1.55 var(--sans); }
+.think { font-style: normal; color: var(--ink2); font-size: 13.5px; }
+.cite { color: var(--ink); background: none; border-bottom: 1px dotted var(--ink3); border-radius: 0; padding: 0 1px; font-variant-numeric: tabular-nums; }
+.cite.own { background: none; }
+.cite.warn { color: var(--amber); border-bottom-color: var(--amber); }
+.cite.risk { color: var(--red); border-bottom-color: var(--red); }
+.rsum { align-items: flex-start; }
+.rsum b { font-size: 18px; }
+.vside { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; text-align: right; }
+.vside small { font-size: 11px; color: var(--ink3); }
+.vpill.big { font-size: 15px; padding: 5px 14px; }
+.vpill.mid { background: var(--amber-bg); color: #7A5410; }
+.vreason { font-size: 16px; font-weight: 600; margin: 12px 0 10px; line-height: 1.4; }
+.mboxes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 10px; }
+.mbox { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 0; }
+.mbox small { display: block; font-size: 12px; color: var(--ink3); }
+.mbox b { display: block; font-size: 20px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mbox.warn { border-color: #E3C98F; background: var(--amber-bg); } .mbox.warn b { color: #7A5410; }
+.mbox.risk { border-color: #E5B5A8; background: var(--red-bg); } .mbox.risk b { color: var(--red); }
+.bsbar { margin: 0 0 10px; }
+.bsbar-t { display: flex; justify-content: space-between; font-size: 12px; color: var(--ink2); margin: 0 0 3px; }
+.bsbar-b { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--grey-bg); }
+.bsbar-b i { background: var(--green); } .bsbar-b em { background: var(--red); }
+.ncalls { margin: 0; }
+.rhow { margin: 10px 0 0; border-top: 1px solid var(--line); padding-top: 8px; }
+.rhow > summary { cursor: pointer; font-weight: 600; font-size: 14px; color: var(--ink2); }
+.rcall summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 10px; align-items: baseline; }
+.rcall .cl-path { font-size: 12px; background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rcall .cl-ms { font-size: 12px; color: var(--ink3); }
+.rcall .cl-sum { grid-column: 1 / -1; font-size: 12.5px; color: var(--ink2); }
+.composer { background: var(--bg); box-shadow: 0 -12px 12px var(--bg); }
+@media (max-width: 560px) { .mboxes { grid-template-columns: 1fr 1fr; } .mbox b { font-size: 22px; } }
+.dhead h2 { margin: 0; }
+.dhead h2 small { font: 500 14px var(--mono); }
+.st-sim { display: block; font: 500 11px var(--sans); color: var(--ink3); }
+.liqbar { margin: 0 0 10px; display: grid; gap: 4px; }
+.liqbar > div { display: grid; grid-template-columns: 130px 1fr auto; gap: 8px; align-items: center; font-size: 12px; }
+.liqbar small { color: var(--ink3); font-size: 12px; }
+.liqbar span { height: 8px; background: var(--grey-bg); border-radius: 99px; overflow: hidden; }
+.liqbar i { display: block; height: 100%; background: var(--green); }
+.liqbar i.dn { background: var(--red); }
+.liqbar b { font: 600 12px var(--mono); font-variant-numeric: tabular-nums; }
