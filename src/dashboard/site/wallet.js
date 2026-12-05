@@ -1,0 +1,774 @@
+/*
+ * Guardian Watch — the Wallet screen (Exit step of Find -> Enter -> Exit).
+ *
+ * Self-contained. The dashboard calls:
+ *   window.GuardianWallet.mount(rootEl, get)
+ * where get('watch') resolves to snapshot/watch.json (live or bundled).
+ * Without get, it reads snapshot/watch.json itself.
+ *
+ * Shows only the PUBLIC demo bag, its alerts, the replay with its real
+ * N and 95% intervals, and the devnet proof. Private lists (tokens you
+ * bought, your wallet) live in your Telegram bot and never reach this page.
+ * Every string from the data is escaped: token names are untrusted.
+ */
+(function (root) {
+  'use strict';
+
+  var MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  var BOT_RE = /^[A-Za-z0-9_]{5,32}$/;
+
+  function esc(s) {
+    return String(s === null || s === undefined ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function usd(n) {
+    if (typeof n !== 'number' || !isFinite(n)) return '—';
+    var a = Math.abs(n);
+    if (a >= 1e6) return '$' + (n / 1e6).toFixed(2) + 'M';
+    if (a >= 1e3) return '$' + (n / 1e3).toFixed(1) + 'k';
+    if (a >= 1) return '$' + n.toFixed(2);
+    if (a === 0) return '$0';
+    return '$' + n.toPrecision(3);
+  }
+
+  function pct(n, digits) {
+    if (typeof n !== 'number' || !isFinite(n)) return '—';
+    return (n > 0 ? '+' : '') + n.toFixed(digits === undefined ? 1 : digits) + '%';
+  }
+
+  function when(iso) {
+    if (!iso) return '—';
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return '—';
+    try {
+      return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }).format(d);
+    } catch (e) {
+      return String(iso).slice(0, 16).replace('T', ' ');
+    }
+  }
+
+  function short(s, n) {
+    s = String(s || '');
+    n = n || 6;
+    return s.length > n * 2 + 1 ? s.slice(0, n) + '…' + s.slice(-n) : s;
+  }
+
+  /** Telegram deep link that hands a bought token to the owner's bot, or null. */
+  function handoffLink(bot, mint, sizeUsd) {
+    if (!BOT_RE.test(String(bot || '')) || !MINT_RE.test(String(mint || ''))) return null;
+    var p = 'watch_' + mint;
+    var n = Number(sizeUsd);
+    if (sizeUsd !== undefined && sizeUsd !== null && sizeUsd !== '' && isFinite(n) && n > 0 && n < 1e7) {
+      p += '_' + (Math.round(n * 100) / 100);
+    }
+    return 'https://t.me/' + bot + '?start=' + p;
+  }
+
+  function rate(r) {
+    if (!r || !r.n) return '0 of 0';
+    return r.k + ' of ' + r.n + ' (' + r.pct + '%, 95% CI ' + r.lo + '–' + r.hi + '%)';
+  }
+
+  var LEVEL = {
+    EXIT: { cls: 'gw-exit', label: 'Exit' },
+    WARN: { cls: 'gw-warn', label: 'Warn' },
+    HOLD: { cls: 'gw-hold', label: 'Hold' },
+    NO_DATA: { cls: 'gw-none', label: 'No data' }
+  };
+  function badge(level) {
+    var l = LEVEL[level] || LEVEL.NO_DATA;
+    return '<span class="gw-badge ' + l.cls + '">' + l.label + '</span>';
+  }
+
+  function css() {
+    if (typeof document === 'undefined' || document.getElementById('gw-style')) return;
+    var s = document.createElement('style');
+    s.id = 'gw-style';
+    s.textContent = [
+      '#watch-root{--gw-muted:var(--muted,var(--ink3,#8A877D));--gw-red:var(--red,#B4452F);--gw-amber:var(--amber,#A8741A);font-family:var(--sans,system-ui,sans-serif);color:var(--ink,#2A2925)}',
+      '#watch-root .gw-card{background:var(--panel,#FBF9F4);border:1px solid var(--line,#E2DDD0);border-radius:12px;padding:16px;margin:0 0 14px}',
+      '#watch-root h2{font-family:var(--serif,Georgia,serif);font-weight:500;font-size:22px;margin:0 0 4px}',
+      '#watch-root h3{font-size:15px;margin:0 0 10px}',
+      '#watch-root .gw-sub{color:var(--gw-muted);font-size:13px;margin:0}',
+      '#watch-root .gw-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line,#E2DDD0)}',
+      '#watch-root .gw-row:first-of-type{border-top:0}',
+      '#watch-root .gw-main{flex:1;min-width:0}',
+      '#watch-root .gw-sym{font-weight:600;overflow-wrap:anywhere}',
+      '#watch-root .gw-meta{color:var(--gw-muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}',
+      '#watch-root .gw-sig{font-size:13px;margin:4px 0 0;padding-left:16px}',
+      '#watch-root .gw-badge{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;white-space:nowrap}',
+      '#watch-root .gw-exit{background:var(--red-bg,#F6E2DC);color:var(--gw-red)}',
+      '#watch-root .gw-warn{background:var(--amber-bg,#F5EBD6);color:var(--gw-amber)}',
+      '#watch-root .gw-hold{background:var(--green-bg,#E6F0DC);color:var(--green,#4E9A2E)}',
+      '#watch-root .gw-none{background:var(--grey-bg,#ECE8DF);color:var(--gw-muted)}',
+      '#watch-root .gw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}',
+      '#watch-root .gw-num{background:var(--bg,#F5F2EA);border-radius:10px;padding:10px}',
+      '#watch-root .gw-num b{display:block;font-size:18px}',
+      '#watch-root .gw-num span{color:var(--gw-muted);font-size:12px}',
+      '#watch-root .gw-note{font-size:13px;line-height:1.45;margin:8px 0 0}',
+      '#watch-root .gw-tag{display:inline-block;font-size:12px;border:1px solid var(--line,#E2DDD0);border-radius:999px;padding:1px 8px;color:var(--gw-muted)}',
+      '#watch-root form{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}',
+      '#watch-root input{flex:1 1 220px;min-width:0;font:inherit;font-size:14px;padding:9px 10px;border:1px solid var(--line,#E2DDD0);border-radius:10px;background:var(--bg,#F5F2EA);color:inherit}',
+      '#watch-root input.gw-usd{flex:0 1 110px}',
+      '#watch-root .gw-btn{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:9px 14px;background:var(--green,#4E9A2E);color:#fff;text-decoration:none;cursor:pointer}',
+      '#watch-root a{color:var(--green,#4E9A2E)}',
+      '#watch-root .gw-foot{color:var(--gw-muted);font-size:12px;text-align:center;margin:8px 0 20px}',
+      '@media (max-width:560px){#watch-root .gw-grid{grid-template-columns:1fr 1fr}}',
+      '#gw-toasts{position:fixed;right:16px;bottom:16px;z-index:9999;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 32px));pointer-events:none;font-family:var(--sans,system-ui,sans-serif)}',
+      '#gw-toasts .gw-toast{pointer-events:auto;background:var(--panel,#FBF9F4);color:var(--ink,#2A2925);border:1px solid var(--line,#E2DDD0);border-left:4px solid var(--amber,#A8741A);border-radius:12px;box-shadow:0 8px 24px rgba(42,41,37,.14);padding:12px 12px 10px;animation:gw-in .22s ease-out}',
+      '#gw-toasts .gw-toast.gw-t-exit{border-left-color:var(--red,#B4452F)}',
+      '#gw-toasts .gw-t-top{display:flex;align-items:center;gap:8px}',
+      '#gw-toasts .gw-t-sym{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#gw-toasts .gw-t-x{border:0;background:none;color:var(--muted,var(--ink3,#8A877D));font-size:18px;line-height:1;cursor:pointer;padding:0 2px}',
+      '#gw-toasts .gw-t-why{font-size:13px;margin:6px 0 0;line-height:1.4;overflow-wrap:anywhere}',
+      '#gw-toasts .gw-t-lab{font-size:11px;color:var(--muted,var(--ink3,#8A877D));margin-top:4px}',
+      '#gw-toasts .gw-t-q{font-size:13px;margin:6px 0 0;padding:8px;border-radius:8px;background:var(--bg,#F5F2EA)}',
+      '#gw-toasts .gw-t-act{display:flex;gap:8px;margin-top:8px}',
+      '#gw-toasts .gw-t-act button{font:inherit;font-size:13px;font-weight:600;border-radius:8px;padding:6px 10px;cursor:pointer;border:1px solid var(--line,#E2DDD0);background:var(--panel,#FBF9F4);color:var(--ink,#2A2925)}',
+      '#gw-toasts .gw-t-act button.gw-t-main{background:var(--green,#4E9A2E);border-color:var(--green,#4E9A2E);color:#fff}',
+      '#gw-toasts .gw-badge{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:2px 8px}',
+      '#gw-toasts .gw-exit{background:var(--red-bg,#F6E2DC);color:var(--red,#B4452F)}',
+      '#gw-toasts .gw-warn{background:var(--amber-bg,#F5EBD6);color:var(--amber,#A8741A)}',
+      '@keyframes gw-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
+      '@media (max-width:760px){#gw-toasts{left:16px;right:16px;width:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px))}}',
+      '@media (prefers-reduced-motion:reduce){#gw-toasts .gw-toast{animation:none}}'
+    ].join('\n');
+    document.head.appendChild(s);
+  }
+
+  function headerHtml(w) {
+    var last = w.updatedAt || w.exportedAt;
+    return '<div class="gw-card"><h2>Guardian Watch</h2>' +
+      '<p class="gw-sub">Guards the tokens you hold and tells you to get out before the rug. Checked every 15 minutes; alerts go to your own Telegram bot.</p>' +
+      '<p class="gw-meta">Rules ' + esc(w.rulesVersion || '—') + ' · last check ' + esc(when(last)) +
+      ' · log ' + (w.chainOk ? 'intact' : '<b>chain broken</b>') + '</p></div>';
+  }
+
+  function handoffHtml(w) {
+    var bot = BOT_RE.test(String(w.botUsername || '')) ? w.botUsername : null;
+    var body = '<div class="gw-card"><h3>Watch a token you bought</h3>';
+    if (!bot) {
+      body += '<p class="gw-note">Connect your own Telegram bot (free, about 2 minutes: see docs/guardian-watch.md), then send it <code>/watch &lt;token&gt; [usd]</code>. Your list stays private: it never shows on this page.</p></div>';
+      return body;
+    }
+    body += '<p class="gw-note">Paste the token you bought. The link opens your bot, which adds it to your private watch list. Only the bot owner\'s chat is obeyed.</p>' +
+      '<form data-gw="handoff" autocomplete="off"><input name="mint" placeholder="Token address" spellcheck="false">' +
+      '<input class="gw-usd" name="usd" inputmode="decimal" placeholder="Size $ (100)">' +
+      '<button class="gw-btn" type="submit">Open in Telegram</button></form>' +
+      '<p class="gw-meta" data-gw="handoff-msg"></p></div>';
+    return body;
+  }
+
+  function targetHtml(t) {
+    var sig = (t.signals || []).map(function (s) {
+      return '<li>' + esc(s.detail || s.code) + '</li>';
+    }).join('');
+    var meta = [];
+    meta.push('since flag ' + pct(t.changeSinceFlagPct));
+    meta.push('liquidity ' + usd(t.liquidityUsd));
+    if (t.exitQuote && typeof t.exitQuote.receiveUsd === 'number') {
+      meta.push('exit now: ' + usd(t.exitQuote.receiveUsd) + ' for ' + usd(t.exitQuote.amountUsd) +
+        (typeof t.exitQuote.priceImpactPct === 'number' ? ' (impact ' + t.exitQuote.priceImpactPct.toFixed(1) + '%)' : '') + ', Jupiter quote only');
+    }
+    meta.push('checked ' + when(t.lastCheckAt));
+    var not = (t.notChecked || []).length ? '<div class="gw-meta">Not checked: ' + esc(t.notChecked.join(', ')) + '</div>' : '';
+    return '<div class="gw-row">' + badge(t.level) + '<div class="gw-main">' +
+      '<div class="gw-sym">' + esc(t.symbol || short(t.mint, 4)) + ' <span class="gw-tag">' + esc(t.flag && t.flag.preset ? t.flag.preset : 'radar') + '</span></div>' +
+      '<div class="gw-meta">' + esc(meta.join(' · ')) + '</div>' + not +
+      (sig ? '<ul class="gw-sig">' + sig + '</ul>' : '') + '</div></div>';
+  }
+
+  function bagHtml(w) {
+    var ts = w.targets || [];
+    var body = '<div class="gw-card"><h3>Demo bag</h3><p class="gw-sub">The newest tokens the radar flagged, watched as if you held them. When one turns risky, an alert pops up in the corner of any Guardian screen. <a href="#" data-gw="preview">Show an alert</a></p>';
+    if (!ts.length) return body + '<p class="gw-note">Nothing in the bag yet. The radar adds flagged tokens as they come.</p></div>';
+    return body + ts.map(targetHtml).join('') + '</div>';
+  }
+
+  function alertsHtml(w) {
+    var as = (w.alerts || []).slice(0, 8);
+    if (!as.length) return '';
+    return '<div class="gw-card"><h3>Recent alerts</h3>' + as.map(function (a) {
+      var why = (a.signals || []).map(function (s) { return s.detail || s.code; }).join('; ');
+      return '<div class="gw-row">' + badge(a.level) + '<div class="gw-main"><div class="gw-sym">' + esc(a.symbol || short(a.mint, 4)) + '</div>' +
+        '<div class="gw-meta">' + esc(when(a.ts) + (why ? ' · ' + why : '')) + '</div></div></div>';
+    }).join('') + '</div>';
+  }
+
+  function replayHtml(w) {
+    var r = w.replay;
+    if (!r || !r.cadences) {
+      return '<div class="gw-card"><h3>Does it work?</h3><p class="gw-note">The replay on past radar flags has not run yet.</p></div>';
+    }
+    var c15 = r.cadences['15'];
+    var c1 = r.cadences['1'];
+    if (!c15) return '';
+    var t = c15.rugTiming || {};
+    var fast = (t.within5 || 0) + (t.within15 || 0);
+    var out = '<div class="gw-card"><h3>Does it work? <span class="gw-tag">' + esc(c15.status === 'reportable' ? 'enough data' : 'too early to call') + '</span></h3>' +
+      '<p class="gw-sub">Replay of the locked ' + esc(r.rulesVersion) + ' price rules on ' + esc(c15.judged) + ' tokens the radar flagged, $100 each, fees and price impact included.</p>' +
+      '<div class="gw-grid">' +
+      '<div class="gw-num"><b>' + esc(c15.priceRugs) + '</b><span>rugs (price fell 80%)</span></div>' +
+      '<div class="gw-num"><b>' + esc(fast) + '</b><span>of them within 15 min of the flag</span></div>' +
+      '<div class="gw-num"><b>' + esc(t.within5 || 0) + '</b><span>within 5 min</span></div></div>';
+    out += '<p class="gw-note"><b>Every 15 min:</b> caught ' + esc(rate(c15.caught)) + ' of the rugs it could reach; false alarms ' + esc(rate(c15.falseAlarm)) + '.</p>';
+    if (c1) out += '<p class="gw-note"><b>Every 1 min:</b> caught ' + esc(rate(c1.caught)) + '; false alarms ' + esc(rate(c1.falseAlarm)) + '.</p>';
+    var best = c1 || c15;
+    var ret = best.returns || {};
+    if (ret.watch && ret.hold) {
+      var size = (ret.hold.n || 0) * 100;
+      out += '<div class="gw-grid">' +
+        '<div class="gw-num"><b>' + usd(ret.watch.totalUsd) + '</b><span>sell on Watch EXIT (' + esc(best.cadenceMin) + ' min)</span></div>' +
+        '<div class="gw-num"><b>' + usd(ret.hold.totalUsd) + '</b><span>hold 24 h</span></div>' +
+        '<div class="gw-num"><b>' + usd(ret.stopLoss ? ret.stopLoss.totalUsd : null) + '</b><span>plain −30% stop</span></div></div>' +
+        '<p class="gw-meta">Back from ' + usd(size) + ' put in across ' + esc(ret.hold.n) + ' tokens.</p>';
+    }
+    out += '<p class="gw-note">What this means: most rugs on flagged tokens happen minutes after the flag, before any watcher can react, so the first defence is the entry rule. Watch covers the slower ones, and its live liquidity, developer and whale signals are not in this price-only replay.</p>' +
+      '<p class="gw-meta">Rules locked before testing: sha256 ' + esc(short(r.rulesHash, 8)) + ' (memo on Solana devnet). Source: ' + esc(r.source || 'CoinGecko onchain OHLCV') + '.</p></div>';
+    return out;
+  }
+
+  function proofHtml(w) {
+    var a = (w.anchors || [])[0];
+    var tx = a && /^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(String(a.memoTx || '')) ? a.memoTx : null;
+    return '<div class="gw-card"><h3>Proof</h3><p class="gw-note">Every check is a row in a hash-chained log (' + esc(w.logRows || 0) + ' rows, tip ' + esc(short(w.tip, 6) || '—') + '). ' +
+      (tx ? 'The tip is anchored on Solana devnet: <a href="https://explorer.solana.com/tx/' + esc(tx) + '?cluster=devnet" target="_blank" rel="noopener">latest anchor, ' + esc(when(a.anchoredAt)) + '</a>.' : 'The tip is anchored on Solana devnet every hour once the log has rows.') +
+      '</p></div>';
+  }
+
+  /* ---------- Pop-up alerts (in-app toast, works in Snapshot mode) ---------- */
+
+  var LAST_KEY = 'gw-last-alert-ts';
+  var DEMO_KEY = 'gw-demo-shown';
+  // Browser storage, with an in-memory stand-in when it is blocked (private mode, tests).
+  var memStore = {};
+  function store(kind, key, val) {
+    var k = kind + ':' + key;
+    try {
+      var st = kind === 'session' ? root.sessionStorage : root.localStorage;
+      if (val === undefined) { var got = st.getItem(key); return got === null && k in memStore ? memStore[k] : got; }
+      st.setItem(key, val);
+      return null;
+    } catch (e) {
+      if (val === undefined) return k in memStore ? memStore[k] : null;
+      memStore[k] = val;
+    }
+    return null;
+  }
+
+  function quoteLine(q) {
+    if (!q || typeof q.receiveUsd !== 'number') return null;
+    return 'Sell ' + usd(q.amountUsd) + ' now: about ' + usd(q.receiveUsd) + ' in USDC' +
+      (typeof q.priceImpactPct === 'number' ? ', price impact ' + q.priceImpactPct.toFixed(1) + '%' : '') +
+      '. Jupiter quote at ' + when(q.quotedAt) + '; nothing is traded.';
+  }
+
+  /** A logged alert row as a toast. */
+  function toastFromAlert(a, nowMs) {
+    var sig = (a.signals || []);
+    var exits = sig.filter(function (x) { return x.level === 'exit'; });
+    var main = (exits[0] || sig[0] || {});
+    var age = nowMs - new Date(a.ts).getTime();
+    return {
+      key: 'a:' + a.ts + ':' + a.mint,
+      level: a.level === 'EXIT' ? 'EXIT' : 'WARN',
+      symbol: a.symbol || short(a.mint, 4),
+      why: main.detail || main.code || 'Risk went up',
+      more: sig.length > 1 ? '+' + (sig.length - 1) + ' more reason' + (sig.length > 2 ? 's' : '') : '',
+      quote: quoteLine(a.exitQuote),
+      label: isFinite(age) && age >= 0 && age < 30 * 60000 ? 'Live alert · ' + when(a.ts) : 'Logged alert · ' + when(a.ts)
+    };
+  }
+
+  /** A real caught rug from the replay, for when no live alert exists yet. */
+  function toastFromReplay(w) {
+    var r = w && w.replay && w.replay.cadences;
+    if (!r) return null;
+    var cads = [r['15'], r['1']];
+    for (var c = 0; c < cads.length; c++) {
+      var rows = (cads[c] && cads[c].rows) || [];
+      for (var i = 0; i < rows.length; i++) {
+        var x = rows[i];
+        if (x.priceRug && x.exitBeforeRug && typeof x.exitAtMin === 'number' && typeof x.rugAtMin === 'number') {
+          return {
+            key: 'r:' + x.mint + ':' + x.flagTs,
+            level: 'EXIT',
+            symbol: x.symbol || short(x.mint, 4),
+            why: 'Price rules said EXIT ' + x.exitAtMin + ' min after the radar flag, ' + (x.rugAtMin - x.exitAtMin) + ' min before the price fell 80%.',
+            more: '',
+            quote: null,
+            label: 'From the replay (past data, checks every ' + cads[c].cadenceMin + ' min)'
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** New EXIT/WARN alerts since `lastSeen` (ISO), newest first, at most 3. */
+  function newAlerts(w, lastSeen) {
+    var as = (w && w.alerts) || [];
+    return as.filter(function (a) {
+      return (a.level === 'EXIT' || a.level === 'WARN') && (!lastSeen || String(a.ts) > String(lastSeen));
+    }).slice(0, 3);
+  }
+
+  /** What to pop up for one load of watch.json. Pure, for tests. */
+  function planToasts(w, lastSeen, demoShown, nowMs) {
+    var fresh = newAlerts(w, lastSeen).map(function (a) { return toastFromAlert(a, nowMs); });
+    if (fresh.length || demoShown) return fresh;
+    var any = ((w && w.alerts) || []).filter(function (a) { return a.level === 'EXIT' || a.level === 'WARN'; })[0];
+    var demo = any ? toastFromAlert(any, nowMs) : toastFromReplay(w);
+    return demo ? [demo] : [];
+  }
+
+  function toastHtml(t) {
+    var lvl = LEVEL[t.level] || LEVEL.WARN;
+    return '<div class="gw-t-top"><span class="gw-badge ' + lvl.cls + '">' + lvl.label + '</span>' +
+      '<span class="gw-t-sym">' + esc(t.symbol) + '</span>' +
+      '<button class="gw-t-x" type="button" aria-label="Dismiss" data-t="x">×</button></div>' +
+      '<p class="gw-t-why">' + esc(t.why) + (t.more ? ' <span class="gw-t-lab">' + esc(t.more) + '</span>' : '') + '</p>' +
+      '<div class="gw-t-lab">' + esc(t.label) + '</div>' +
+      '<div class="gw-t-q" data-t="q" hidden>' + esc(t.quote || '') + '</div>' +
+      '<div class="gw-t-act">' + (t.quote ? '<button type="button" class="gw-t-main" data-t="quote">Exit quote</button>' : '') +
+      '<button type="button" data-t="open"' + (t.quote ? '' : ' class="gw-t-main"') + '>Open Wallet</button></div>';
+  }
+
+  var shownKeys = {};
+  function showToast(t) {
+    if (typeof document === 'undefined' || !t || shownKeys[t.key]) return;
+    shownKeys[t.key] = true;
+    css();
+    var box = document.getElementById('gw-toasts');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'gw-toasts';
+      box.setAttribute('role', 'status');
+      box.setAttribute('aria-live', 'polite');
+      document.body.appendChild(box);
+    }
+    var el = document.createElement('div');
+    el.className = 'gw-toast' + (t.level === 'EXIT' ? ' gw-t-exit' : '');
+    el.innerHTML = toastHtml(t);
+    var timer = null;
+    function close() { if (timer) clearTimeout(timer); if (el.parentNode) el.parentNode.removeChild(el); }
+    el.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-t]') : null;
+      if (!b) return;
+      var k = b.getAttribute('data-t');
+      if (k === 'x') close();
+      if (k === 'quote') {
+        var q = el.querySelector('[data-t="q"]');
+        if (q) q.hidden = !q.hidden;
+        if (timer) { clearTimeout(timer); timer = null; }
+      }
+      if (k === 'open') { root.location.hash = '#wallet'; close(); }
+    });
+    box.insertBefore(el, box.firstChild);
+    while (box.children.length > 3) box.removeChild(box.lastChild);
+    if (t.level !== 'EXIT') timer = setTimeout(close, 12000);
+  }
+
+  var poller = { get: null, timer: null, started: false, last: null };
+  /* ---------- Your list: tokens added from Radar's Watch button ---------- */
+  // Kept in this browser only (never sent anywhere). Checked from
+  // Guardian's own radar data (refreshed every 15 min by the collector):
+  // the w1 price and liquidity rules, nothing else. All seven signals,
+  // around the clock, need the hand-over to your Telegram bot.
+
+  // The list itself is shared with the Radar's Watch button:
+  // localStorage 'guardian.watch.v1' = [{ mint, pool, symbol, preset,
+  // entryPrice, sizeUsd, addedAt }], max 20. Price history and the last
+  // level per token are this file's own ('gw-watch-hist').
+  var LIST_KEY = 'guardian.watch.v1';
+  var HIST_KEY = 'gw-watch-hist';
+  var MAX_MINE = 20;
+  var HIST_MS = 6 * 3600000;
+  var DEFAULT_RULES = {
+    priceCrash: { warn15mPct: -15, exit5mPct: -25, exit1hPct: -45 },
+    liquidityPulled: { warnRatio: 0.85, exitRatio: 0.7, lookbackHours: 6 }
+  };
+
+  function readList() {
+    var a = null;
+    try { a = JSON.parse(store('local', LIST_KEY) || '[]'); } catch (e) { a = []; }
+    if (!Array.isArray(a)) a = [];
+    var seen = {};
+    return a.filter(function (x) {
+      if (!x || !MINT_RE.test(String(x.mint || '')) || seen[x.mint]) return false;
+      seen[x.mint] = true;
+      return true;
+    }).slice(0, MAX_MINE);
+  }
+  function writeList(a) { store('local', LIST_KEY, JSON.stringify(a.slice(0, MAX_MINE))); }
+
+  function mineLoad() {
+    var h = null;
+    try { h = JSON.parse(store('local', HIST_KEY) || 'null'); } catch (e) { h = null; }
+    if (!h || typeof h !== 'object') h = {};
+    var m = { hist: h.hist || {}, level: h.level || {}, first: h.first || {}, win: h.win || {} };
+    m.tokens = readList().map(function (x) {
+      var size = Number(x.sizeUsd);
+      var entry = typeof x.entryPrice === 'number' && isFinite(x.entryPrice) && x.entryPrice > 0 ? x.entryPrice : null;
+      return {
+        mint: x.mint,
+        symbol: x.symbol ? String(x.symbol).slice(0, 32) : null,
+        preset: x.preset ? String(x.preset).slice(0, 16) : null,
+        addedAt: x.addedAt || null,
+        addedPrice: entry !== null ? entry : (m.first[x.mint] || null),
+        sizeUsd: isFinite(size) && size > 0 && size < 1e7 ? size : 100
+      };
+    });
+    return m;
+  }
+  function mineSave(m) {
+    var keep = {};
+    m.tokens.forEach(function (t) { keep[t.mint] = true; });
+    ['hist', 'level', 'first', 'win'].forEach(function (k) { for (var x in m[k]) if (!keep[x]) delete m[k][x]; });
+    store('local', HIST_KEY, JSON.stringify({ hist: m.hist, level: m.level, first: m.first, win: m.win }));
+  }
+
+  /** Radar's Watch button: item = { mint, pool, symbol, preset, entryPrice, sizeUsd, addedAt }. */
+  function add(item) {
+    item = item || {};
+    var mint = String(item.mint || '').trim();
+    if (!MINT_RE.test(mint)) return { ok: false, reason: 'not a Solana token address' };
+    var list = readList();
+    if (!list.some(function (x) { return x.mint === mint; })) {
+      if (list.length >= MAX_MINE) return { ok: false, reason: 'Your list is full (' + MAX_MINE + ' tokens). Remove one first.' };
+      var entry = typeof item.entryPrice === 'number' && isFinite(item.entryPrice) && item.entryPrice > 0 ? item.entryPrice : null;
+      list.unshift({
+        mint: mint,
+        pool: item.pool ? String(item.pool).slice(0, 64) : null,
+        symbol: item.symbol ? String(item.symbol).slice(0, 32) : null,
+        preset: item.preset ? String(item.preset).slice(0, 16) : null,
+        entryPrice: entry,
+        sizeUsd: typeof item.sizeUsd === 'number' && item.sizeUsd > 0 ? item.sizeUsd : null,
+        addedAt: item.addedAt || new Date().toISOString()
+      });
+      writeList(list);
+      if (poller.started) setTimeout(checkAlerts, 0);
+    }
+    var tok = mineLoad().tokens.filter(function (t) { return t.mint === mint; })[0];
+    return { ok: true, count: readList().length, telegramLink: handoffLink(poller.last && poller.last.botUsername, mint, tok ? tok.sizeUsd : null) };
+  }
+  function remove(mint) {
+    var list = readList().filter(function (x) { return x.mint !== mint; });
+    writeList(list);
+    mineSave(mineLoad());
+    return list.length;
+  }
+  function watchToken(mint, meta) {
+    meta = meta || {};
+    return add({ mint: mint, symbol: meta.symbol, entryPrice: meta.priceUsd, sizeUsd: meta.sizeUsd, pool: meta.pool, preset: meta.preset });
+  }
+  function isWatched(mint) { return readList().some(function (x) { return x.mint === mint; }); }
+  function myTokens() { return readList(); }
+
+  function num(x) { return typeof x === 'number' && isFinite(x) ? x : (typeof x === 'string' && x !== '' && isFinite(Number(x)) ? Number(x) : null); }
+  /** The radar's own 5-min and 1-hour price change for a token, in %, when it has them. */
+  function radarWindows(r) {
+    if (!r) return null;
+    var mk = r.market || {};
+    var pc = r.priceChange || r.priceChangePct || r.price_change_percentage || r.changes || {};
+    var m5 = num(mk.chg5m); if (m5 === null) m5 = num(pc.m5); if (m5 === null) m5 = num(r.change5mPct); if (m5 === null) m5 = num(r.priceChange5m); if (m5 === null) m5 = num(r.change5m);
+    var h1 = num(mk.chg1h); if (h1 === null) h1 = num(pc.h1); if (h1 === null) h1 = num(r.change1hPct); if (h1 === null) h1 = num(r.priceChange1h); if (h1 === null) h1 = num(r.change1h);
+    return m5 === null && h1 === null ? null : { m5: m5, h1: h1 };
+  }
+
+  /** Closest point at least `minAgo` and at most `maxAgo` ms before `now`. */
+  function pointAgo(hist, now, minAgo, maxAgo) {
+    var best = null;
+    for (var i = hist.length - 1; i >= 0; i--) {
+      var age = now - hist[i][0];
+      if (age >= minAgo && age <= maxAgo) { best = hist[i]; break; }
+    }
+    return best;
+  }
+
+  /**
+   * The w1 price and liquidity rules on a token's price history
+   * ([[ms, priceUsd, liquidityUsd]] oldest first). Pure, for tests.
+   * The 5-minute crash rule needs minute data, which the 15-min radar
+   * snapshot does not have, so it is listed as not checked.
+   */
+  function evalMine(hist, rules, win) {
+    rules = rules || DEFAULT_RULES;
+    var pc = rules.priceCrash || DEFAULT_RULES.priceCrash;
+    var lp = rules.liquidityPulled || DEFAULT_RULES.liquidityPulled;
+    var out = { level: 'NO_DATA', signals: [], notChecked: ['5-min crash', 'developer', 'top holders', 'sell pressure', 'safety flip', 'holders'] };
+    if (!hist || !hist.length) return out;
+    var now = hist[hist.length - 1];
+    if (!(now[1] > 0)) return out;
+    var t = now[0];
+    // One price signal at most, as in the collector's rules: the 1-hour EXIT first, else the 15-min WARN.
+    var p15 = pointAgo(hist, t, 12 * 60000, 30 * 60000);
+    var p1h = pointAgo(hist, t, 45 * 60000, 90 * 60000);
+    var c1h = p1h && p1h[1] > 0 ? (now[1] / p1h[1] - 1) * 100 : null;
+    var c15 = p15 && p15[1] > 0 ? (now[1] / p15[1] - 1) * 100 : null;
+    // The radar's own 5-min and 1-hour windows, when the snapshot carries them, are exact; prefer them.
+    var c5 = win && typeof win.m5 === 'number' ? win.m5 : null;
+    if (win && typeof win.h1 === 'number') c1h = win.h1;
+    if (c5 !== null) out.notChecked = out.notChecked.filter(function (x) { return x !== '5-min crash'; });
+    if (c5 !== null && c5 <= pc.exit5mPct) out.signals.push({ code: 'PRICE_CRASH', level: 'exit', detail: 'Price ' + pct(c5, 0) + ' in 5 min' });
+    else if (c1h !== null && c1h <= pc.exit1hPct) out.signals.push({ code: 'PRICE_CRASH', level: 'exit', detail: 'Price ' + pct(c1h, 0) + ' in about 1 hour' });
+    else if (c15 !== null && c15 <= pc.warn15mPct) out.signals.push({ code: 'PRICE_CRASH', level: 'warn', detail: 'Price ' + pct(c15, 0) + ' in about 15 min' });
+    if (typeof now[2] === 'number' && now[2] > 0) {
+      var peak = null;
+      for (var i = 0; i < hist.length; i++) {
+        var h = hist[i];
+        if (t - h[0] <= (lp.lookbackHours || 6) * 3600000 && typeof h[2] === 'number' && h[1] > 0 && (!peak || h[2] > peak[2])) peak = h;
+      }
+      if (peak && peak !== now) {
+        var ratio = (now[2] / peak[2]) / Math.sqrt(now[1] / peak[1]);
+        var det = 'Liquidity ' + ratio.toFixed(2) + 'x of its recent peak, after allowing for the price move';
+        if (ratio < lp.exitRatio) out.signals.push({ code: 'LIQUIDITY_PULLED', level: 'exit', detail: det });
+        else if (ratio < lp.warnRatio) out.signals.push({ code: 'LIQUIDITY_PULLED', level: 'warn', detail: det });
+      }
+    } else {
+      out.notChecked.unshift('liquidity');
+    }
+    var exits = out.signals.filter(function (x) { return x.level === 'exit'; }).length;
+    var warns = out.signals.length - exits;
+    out.level = exits || warns >= 2 ? 'EXIT' : warns ? 'WARN' : 'HOLD';
+    return out;
+  }
+
+  function ms(iso) { var t = iso ? new Date(iso).getTime() : NaN; return isFinite(t) ? t : null; }
+
+  /**
+   * Freshest numbers for one token, in this order: the token page's pool
+   * (pages[mint].pool, refreshed about every 10 min), the radar row and
+   * its market windows, then the trending lists. Null = not checked.
+   */
+  function sourceFor(mint, radar, pages) {
+    var pg = pages && pages.pages && pages.pages[mint] && pages.pages[mint].pool;
+    if (pg && num(pg.priceUsd) > 0 && ms(pg.fetchedAt)) {
+      var w = pg.windows || {};
+      return {
+        at: ms(pg.fetchedAt), price: num(pg.priceUsd), liq: num(pg.reserveUsd),
+        win: { m5: w.m5 ? num(w.m5.priceChangePct) : null, h1: w.h1 ? num(w.h1.priceChangePct) : null },
+        from: 'token page pool data'
+      };
+    }
+    var at = ms(radar && (radar.generatedAt || radar.exportedAt));
+    var list = (radar && (radar.tokens || radar.rows || radar.items)) || [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (r && r.mint === mint && num(r.priceUsd) > 0 && at) {
+        return { at: at, price: num(r.priceUsd), liq: num(r.liquidityUsd), win: radarWindows(r), from: 'radar snapshot', symbol: r.symbol };
+      }
+    }
+    var tr = (radar && radar.trending) || {};
+    var keys = ['m5', 'h1', 'h6'];
+    for (var k = 0; k < keys.length; k++) {
+      var t = tr[keys[k]];
+      var items = (t && t.items) || [];
+      for (var j = 0; j < items.length; j++) {
+        if (items[j] && items[j].mint === mint && num(items[j].priceUsd) > 0) {
+          var tat = ms(t.fetchedAt) || at;
+          if (tat) return { at: tat, price: num(items[j].priceUsd), liq: num(items[j].reserveUsd), win: { m5: null, h1: num(items[j].chg1h) }, from: 'trending list' };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Add the newest price to each token's history; return the toasts to show. */
+  function updateMine(radar, rules, pages) {
+    var m = mineLoad();
+    if (!m.tokens.length) return [];
+    var rank = { NO_DATA: 0, HOLD: 1, WARN: 2, EXIT: 3 };
+    var toasts = [];
+    var nowAt = ms(radar && radar.generatedAt) || Date.now();
+    m.tokens.forEach(function (tok) {
+      var src = sourceFor(tok.mint, radar, pages);
+      var h = m.hist[tok.mint] || [];
+      var R = { at: src ? src.at : nowAt };
+      if (src) {
+        if (!h.length || src.at > h[h.length - 1][0]) h.push([src.at, src.price, src.liq]);
+        if (!tok.symbol && src.symbol) tok.symbol = String(src.symbol).slice(0, 32);
+        if (!m.first[tok.mint]) m.first[tok.mint] = src.price;
+        if (src.win && (src.win.m5 !== null || src.win.h1 !== null)) m.win[tok.mint] = src.win; else delete m.win[tok.mint];
+        if (tok.addedPrice === null) tok.addedPrice = src.price;
+      }
+      h = h.filter(function (x) { return R.at - x[0] <= HIST_MS; }).slice(-40);
+      m.hist[tok.mint] = h;
+      var ev = evalMine(h, rules, m.win[tok.mint]);
+      var before = m.level[tok.mint] || 'HOLD';
+      if ((ev.level === 'WARN' || ev.level === 'EXIT') && rank[ev.level] > rank[before]) {
+        var main = ev.signals.filter(function (x) { return x.level === 'exit'; })[0] || ev.signals[0];
+        toasts.push({
+          key: 'm:' + tok.mint + ':' + ev.level + ':' + h[h.length - 1][0],
+          level: ev.level,
+          symbol: tok.symbol || short(tok.mint, 4),
+          why: main.detail,
+          more: ev.signals.length > 1 ? '+' + (ev.signals.length - 1) + ' more reason' : '',
+          quote: null,
+          label: 'Your list · checked from Guardian\'s latest data (every 10 to 15 min), ' + when(new Date(h[h.length - 1][0]).toISOString())
+        });
+      }
+      if (ev.level !== 'NO_DATA') m.level[tok.mint] = ev.level;
+    });
+    mineSave(m);
+    return toasts;
+  }
+
+  function mineHtml(w, rules) {
+    var m = mineLoad();
+    var bot = w && BOT_RE.test(String(w.botUsername || '')) ? w.botUsername : null;
+    var body = '<div class="gw-card"><h3>Your list</h3>';
+    if (!m.tokens.length) {
+      return body + '<p class="gw-note">Tap <b>Watch</b> on any Radar token to add it here. It stays in this browser only.</p></div>';
+    }
+    body += '<p class="gw-sub">Checked from Guardian\'s latest data (token pages every 10 min, radar every 15 min) while Guardian is open: price and liquidity rules only. ' +
+      (bot ? 'For all seven signals around the clock, send a token to your Telegram bot.' : 'All seven signals around the clock need your own Telegram bot (see docs).') + '</p>';
+    body += m.tokens.map(function (tok) {
+      var h = m.hist[tok.mint] || [];
+      var ev = evalMine(h, rules, m.win[tok.mint]);
+      var last = h[h.length - 1];
+      var meta = [];
+      if (last && tok.addedPrice) meta.push('since you added ' + pct((last[1] / tok.addedPrice - 1) * 100));
+      meta.push(last ? 'checked ' + when(new Date(last[0]).toISOString()) : 'not in the latest radar data, so no price yet');
+      var sig = ev.signals.map(function (x) { return '<li>' + esc(x.detail) + '</li>'; }).join('');
+      var tg = bot ? handoffLink(bot, tok.mint, tok.sizeUsd) : null;
+      return '<div class="gw-row">' + badge(ev.level) + '<div class="gw-main">' +
+        '<div class="gw-sym">' + esc(tok.symbol || short(tok.mint, 4)) + '</div>' +
+        '<div class="gw-meta">' + esc(meta.join(' · ')) + '</div>' +
+        '<div class="gw-meta">Not checked here: ' + esc(ev.notChecked.join(', ')) + '</div>' +
+        (sig ? '<ul class="gw-sig">' + sig + '</ul>' : '') +
+        '<div class="gw-meta">' + (tg ? '<a href="' + esc(tg) + '" target="_blank" rel="noopener">Send to my bot</a> · ' : '') +
+        '<a href="#" data-gw-remove="' + esc(tok.mint) + '">Remove</a></div></div></div>';
+    }).join('');
+    return body + '</div>';
+  }
+
+  function loadMineData(g) {
+    function one(name) { return Promise.resolve().then(function () { return g(name); }).then(function (x) { return x || null; }, function () { return null; }); }
+    return Promise.all([one('radar'), one('pages')]).then(function (a) { return { radar: a[0], pages: a[1] }; });
+  }
+  function defaultGet(name) {
+    var f = name === 'radar' || name === 'pages' ? name : 'watch';
+    return fetch('snapshot/' + f + '.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
+  }
+  function checkAlerts() {
+    var g = poller.get || defaultGet;
+    return Promise.resolve().then(function () { return g('watch'); }).then(function (w) {
+      if (!w) return;
+      poller.last = w;
+      var lastSeen = store('local', LAST_KEY);
+      var demoShown = !!store('session', DEMO_KEY);
+      var plan = planToasts(w, lastSeen, demoShown, Date.now());
+      plan.forEach(showToast);
+      if (plan.length) store('session', DEMO_KEY, '1');
+      var newest = (w.alerts || [])[0];
+      if (newest && newest.ts && (!lastSeen || String(newest.ts) > String(lastSeen))) store('local', LAST_KEY, String(newest.ts));
+      if (!mineLoad().tokens.length) return;
+      return loadMineData(g).then(function (d) {
+        if (d.radar || d.pages) updateMine(d.radar, w.rules, d.pages).forEach(showToast);
+      });
+    }, function () { /* offline: try again on the next tick */ });
+  }
+
+  /** Start pop-up alerts on every Guardian screen. Safe to call more than once. */
+  function startAlerts(get, opts) {
+    if (typeof get === 'function') poller.get = get;
+    var every = (opts && opts.intervalMs) || 60000;
+    if (poller.timer) clearInterval(poller.timer);
+    poller.timer = setInterval(checkAlerts, every);
+    poller.started = true;
+    return checkAlerts();
+  }
+
+  /** Show one alert now (the newest logged one, else a caught rug from the replay). */
+  function previewAlert() {
+    var w = poller.last;
+    var p = w ? planToasts({ alerts: (w.alerts || []).slice(0, 1), replay: w.replay }, '9999', false, Date.now()) : [];
+    if (!p.length && w) { var r = toastFromReplay(w); if (r) p = [r]; }
+    p.forEach(function (t) { delete shownKeys[t.key]; showToast(t); });
+    return p.length;
+  }
+
+  function render(w) {
+    if (!w || typeof w !== 'object') {
+      return '<div class="gw-card"><h2>Guardian Watch</h2><p class="gw-note">No watch data yet. It appears after the first collector run.</p></div>';
+    }
+    return headerHtml(w) + mineHtml(w, w.rules) + handoffHtml(w) + bagHtml(w) + alertsHtml(w) + replayHtml(w) + proofHtml(w) +
+      '<p class="gw-foot">A screening signal, not a guarantee · quote only, nothing is traded · Data by CoinGecko API</p>';
+  }
+
+  function wire(rootEl, w) {
+    poller.last = w;
+    var prev = rootEl.querySelector('[data-gw="preview"]');
+    if (prev) {
+      prev.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        if (!previewAlert()) prev.textContent = 'No alert logged yet';
+      });
+    }
+    var rm = rootEl.querySelectorAll('[data-gw-remove]');
+    for (var i = 0; i < rm.length; i++) {
+      rm[i].addEventListener('click', function (ev) {
+        ev.preventDefault();
+        remove(this.getAttribute('data-gw-remove'));
+        rootEl.innerHTML = render(w);
+        wire(rootEl, w);
+      });
+    }
+    var form = rootEl.querySelector('form[data-gw="handoff"]');
+    if (!form) return;
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var mint = String(form.elements.mint.value || '').trim();
+      var usdIn = String(form.elements.usd.value || '').trim().replace(/^\$/, '');
+      var link = handoffLink(w.botUsername, mint, usdIn);
+      var msg = rootEl.querySelector('[data-gw="handoff-msg"]');
+      if (!link) {
+        if (msg) msg.textContent = 'That does not look like a Solana token address.';
+        return;
+      }
+      if (msg) msg.textContent = '';
+      root.open(link, '_blank', 'noopener');
+    });
+  }
+
+  function mount(rootEl, get) {
+    if (!rootEl) return Promise.resolve();
+    css();
+    rootEl.innerHTML = '<div class="gw-card"><p class="gw-sub">Loading Guardian Watch…</p></div>';
+    var load = typeof get === 'function'
+      ? Promise.resolve().then(function () { return get('watch'); })
+      : fetch('snapshot/watch.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
+    var g = typeof get === 'function' ? get : defaultGet;
+    return load.then(function (w) {
+      if (!w || !mineLoad().tokens.length) return w;
+      return loadMineData(g).then(function (d) {
+        if (d.radar || d.pages) updateMine(d.radar, w.rules, d.pages).forEach(showToast);
+        return w;
+      }, function () { return w; });
+    }).then(function (w) {
+      rootEl.innerHTML = render(w);
+      if (w) wire(rootEl, w);
+    }, function () {
+      rootEl.innerHTML = render(null);
+    });
+  }
+
+  var api = {
+    mount: mount, render: render, startAlerts: startAlerts, previewAlert: previewAlert,
+    add: add, remove: remove, watchToken: watchToken, unwatchToken: remove, isWatched: isWatched, myTokens: myTokens,
+    handoffLink: handoffLink, esc: esc, planToasts: planToasts, toastHtml: toastHtml, evalMine: evalMine, updateMine: updateMine,
+    _reset: function () { memStore = {}; }
+  };
+  root.GuardianWallet = api;
+  // Pop-ups start by themselves on the page; the dashboard may call
+  // startAlerts(get) to switch to its own loader (live or Snapshot).
+  if (typeof document !== 'undefined' && typeof setTimeout === 'function') {
+    setTimeout(function () { if (!poller.started) startAlerts(); }, 1500);
+    // The Radar writes the shared list itself when this file loads late; pick up its changes.
+    if (root.addEventListener) root.addEventListener('guardian:watch', function () { if (poller.started) checkAlerts(); });
+  }
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})(typeof window !== 'undefined' ? window : globalThis);

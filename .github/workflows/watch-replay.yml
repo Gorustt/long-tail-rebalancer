@@ -1,0 +1,121 @@
+# Guardian Watch replay — tests the locked w1 PRICE rules on every
+# token the radar already flagged (scripts/watch-replay.ts).
+#
+# Read-only on CoinGecko (one minute-OHLCV call per flagged token,
+# about 100 calls). Prints the caught rate, false-alarm rate (Wilson
+# 95% intervals), the earlier-half vs later-half split, lead time and
+# value kept vs held, and uploads replay.json as an artifact.
+# On main (manual run or weekly) it also saves replay.json to the
+# data branch, under the collector's lock, so the Wallet screen shows it.
+name: Watch replay
+
+on:
+  push:
+    branches: ['claude/project-thread-*']
+    paths:
+      - 'src/watch/**'
+      - 'scripts/watch-replay.ts'
+      - 'config/watch.json'
+      - '.github/workflows/watch-replay.yml'
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: guardian-collector
+  cancel-in-progress: false
+
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NODE_OPTIONS: '--no-warnings'
+    steps:
+      - name: Check the CoinGecko secret
+        id: gate
+        env:
+          CG_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: |
+          if [ -z "$CG_KEY" ]; then
+            echo "::notice::COINGECKO_API_KEY secret is not set — no replay."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.ok == 'true'
+
+      - name: Restore the radar's flag log (read-only copy)
+        if: steps.gate.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          git config --global user.name 'guardian-collector[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --depth 1 origin guardian-data
+          git worktree add _data FETCH_HEAD
+          git -C _data switch -C guardian-data
+          rm -rf state && cp -a _data/state state
+
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.ok == 'true'
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Build
+        if: steps.gate.outputs.ok == 'true'
+        run: |
+          npm ci
+          npm run build
+
+      - name: Pre-register the rules on devnet (memo with the rules sha256)
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -euo pipefail
+          if [ -z "$DEVNET_KEYPAIR_JSON" ]; then echo "no devnet keypair — rules memo skipped"; exit 0; fi
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-rules.json"
+          umask 077
+          printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"
+          DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/register-cli.js || true
+          rm -f "$KEYFILE"
+
+      - name: Replay
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: node dist/scripts/watch-replay.js --stateDir state --out state/watch/replay.json --max 150
+
+      - uses: actions/upload-artifact@v4
+        if: steps.gate.outputs.ok == 'true'
+        with:
+          name: watch-replay
+          path: state/watch/replay.json
+
+      - name: Save replay.json to the data branch (main only)
+        if: steps.gate.outputs.ok == 'true' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          mkdir -p _data/state/watch
+          cp state/watch/replay.json _data/state/watch/replay.json
+          bash scripts/check-no-secrets.sh _data
+          cd _data
+          git add state/watch/replay.json
+          if git diff --cached --quiet; then echo "replay unchanged"; exit 0; fi
+          git commit -q -m "data: watch replay $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            if git push origin HEAD:guardian-data; then exit 0; fi
+            echo "push attempt $i failed — rebasing on the newest data and retrying"
+            git pull -q --rebase origin guardian-data
+            sleep 5
+          done
+          echo "::error::push to guardian-data failed (never force-pushed)"
+          exit 1

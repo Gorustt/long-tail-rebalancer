@@ -1,0 +1,197 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as path from 'path';
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const W = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'wallet.js')) as {
+  render: (w: unknown) => string;
+  handoffLink: (bot: unknown, mint: unknown, usd?: unknown) => string | null;
+  esc: (s: unknown) => string;
+  planToasts: (w: unknown, lastSeen: string | null, demoShown: boolean, nowMs: number) => { key: string; level: string; symbol: string; why: string; quote: string | null; label: string }[];
+  toastHtml: (t: unknown) => string;
+};
+
+const MINT = 'So11111111111111111111111111111111111111112';
+
+test('wallet: hand-over link carries mint and size, rejects bad input', () => {
+  assert.equal(W.handoffLink('guardian_bot', MINT, '250'), `https://t.me/guardian_bot?start=watch_${MINT}_250`);
+  assert.equal(W.handoffLink('guardian_bot', MINT, ''), `https://t.me/guardian_bot?start=watch_${MINT}`);
+  assert.equal(W.handoffLink('guardian_bot', 'not-a-mint', '1'), null);
+  assert.equal(W.handoffLink('bad bot', MINT), null);
+  assert.equal(W.handoffLink(null, MINT), null);
+});
+
+test('wallet: token names are escaped', () => {
+  const html = W.render({
+    rulesVersion: 'w1',
+    chainOk: true,
+    targets: [{ mint: MINT, symbol: '<img src=x onerror=alert(1)>', level: 'EXIT', signals: [{ code: 'X', detail: '<b>x</b>' }], notChecked: [] }],
+    alerts: [],
+    anchors: [],
+  });
+  assert.ok(!html.includes('<img'));
+  assert.ok(html.includes('&lt;img'));
+  assert.ok(!html.includes('<b>x</b>'));
+});
+
+test('wallet: replay shows N, CI and too early to call', () => {
+  const rate = (k: number, n: number) => ({ k, n, pct: Math.round((k / n) * 1000) / 10, lo: 1, hi: 60 });
+  const s = (cad: number) => ({
+    cadenceMin: cad,
+    status: 'too early to call',
+    caught: rate(3, 9),
+    falseAlarm: rate(12, 28),
+    judged: 37,
+    priceRugs: 9,
+    rugTiming: { within5: 7, within15: 1, within60: 0, later: 1 },
+    returns: { watch: { n: 37, totalUsd: 2771 }, hold: { n: 37, totalUsd: 2473 }, stopLoss: { n: 37, totalUsd: 2708 } },
+  });
+  const html = W.render({ rulesVersion: 'w1', chainOk: true, targets: [], alerts: [], anchors: [], replay: { rulesVersion: 'w1', rulesHash: 'a'.repeat(64), cadences: { '15': s(15), '1': s(1) } } });
+  assert.ok(html.includes('too early to call'));
+  assert.ok(html.includes('3 of 9'));
+  assert.ok(html.includes('95% CI'));
+  assert.ok(html.includes('$2.8k'));
+});
+
+test('wallet: no data renders a plain notice; no bot shows setup text, not a form', () => {
+  assert.ok(W.render(null).includes('No watch data yet'));
+  const html = W.render({ rulesVersion: 'w1', chainOk: true, targets: [], alerts: [], anchors: [] });
+  assert.ok(!html.includes('<form'));
+  assert.ok(html.includes('/watch'));
+});
+
+const alertRow = (ts: string, level: string, sym = 'RUGME') => ({
+  ts,
+  mint: MINT,
+  symbol: sym,
+  level,
+  signals: [{ code: 'LIQUIDITY_PULLED', level: level === 'EXIT' ? 'exit' : 'warn', detail: 'Liquidity 0.62x of its 6 h peak' }],
+  exitQuote: { amountUsd: 100, receiveUsd: 61.2, priceImpactPct: 3.4, router: 'jupiter', quotedAt: ts },
+});
+
+test('pop-up: new alerts since the last seen one, live label when recent', () => {
+  const now = Date.parse('2026-12-05T10:30:00Z');
+  const w = { alerts: [alertRow('2026-12-05T10:20:00Z', 'EXIT'), alertRow('2026-12-05T09:00:00Z', 'WARN')] };
+  const p = W.planToasts(w, '2026-12-05T09:30:00Z', true, now);
+  assert.equal(p.length, 1);
+  assert.equal(p[0].level, 'EXIT');
+  assert.ok(p[0].label.startsWith('Live alert'));
+  assert.ok(p[0].quote && p[0].quote.includes('nothing is traded'));
+  assert.equal(W.planToasts(w, '2026-12-05T10:20:00Z', true, now).length, 0);
+});
+
+test('pop-up: judge mode shows the newest logged alert once, else a caught rug from the replay', () => {
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  const w = { alerts: [alertRow('2026-12-05T10:20:00Z', 'EXIT')] };
+  const p = W.planToasts(w, '2026-12-05T10:20:00Z', false, now);
+  assert.equal(p.length, 1);
+  assert.ok(p[0].label.startsWith('Logged alert'));
+  const rows = [{ mint: MINT, symbol: 'QEPE', flagTs: 'x', priceRug: true, exitBeforeRug: true, exitAtMin: 124, rugAtMin: 138 }];
+  const r = W.planToasts({ alerts: [], replay: { cadences: { '15': { cadenceMin: 15, rows: [] }, '1': { cadenceMin: 1, rows } } } }, null, false, now);
+  assert.equal(r.length, 1);
+  assert.ok(r[0].why.includes('14 min before'));
+  assert.ok(r[0].label.includes('replay'));
+  assert.equal(W.planToasts({ alerts: [] }, null, false, now).length, 0);
+});
+
+test('pop-up: toast text is escaped', () => {
+  const html = W.toastHtml({ key: 'k', level: 'EXIT', symbol: '<script>x</script>', why: '<i>y</i>', more: '', quote: null, label: 'l' });
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('<i>y'));
+});
+
+type Ev = { level: string; signals: { code: string; level: string; detail: string }[]; notChecked: string[] };
+const W2 = W as unknown as {
+  evalMine: (h: (number | null)[][], rules?: unknown, win?: unknown) => Ev;
+  watchToken: (mint: string, meta?: unknown) => { ok: boolean; reason?: string; count?: number };
+  unwatchToken: (mint: string) => number;
+  isWatched: (mint: string) => boolean;
+  updateMine: (radar: unknown, rules?: unknown, pages?: unknown) => { level: string; why: string; label: string }[];
+  _reset: () => void;
+};
+const T0 = Date.parse('2026-12-05T10:00:00Z');
+const M = (min: number) => T0 + min * 60000;
+
+test('your list: w1 price and liquidity rules on radar history', () => {
+  assert.equal(W2.evalMine([]).level, 'NO_DATA');
+  assert.equal(W2.evalMine([[M(0), 1, 1000], [M(15), 0.95, 975]]).level, 'HOLD');
+  const warn = W2.evalMine([[M(0), 1, 1000], [M(15), 0.8, 900]]);
+  assert.equal(warn.level, 'WARN');
+  assert.equal(warn.signals[0].code, 'PRICE_CRASH');
+  const crash = W2.evalMine([[M(0), 1, null], [M(30), 0.8, null], [M(60), 0.5, null]]);
+  assert.equal(crash.level, 'EXIT');
+  assert.ok(crash.notChecked.includes('liquidity'));
+  // Liquidity halves while the price is flat: pulled.
+  const pulled = W2.evalMine([[M(0), 1, 10000], [M(15), 1, 5000]]);
+  assert.equal(pulled.level, 'EXIT');
+  assert.equal(pulled.signals[0].code, 'LIQUIDITY_PULLED');
+  // Price halves, liquidity falls only as much as the price explains (sqrt): not pulled.
+  const dip = W2.evalMine([[M(0), 1, 10000], [M(90), 0.5, 7072]]);
+  assert.ok(!dip.signals.some((s) => s.code === 'LIQUIDITY_PULLED'));
+  assert.ok(warn.notChecked.includes('5-min crash'));
+});
+
+test('your list: add from Radar, alert once when the level rises, remove', () => {
+  W2._reset();
+  assert.equal(W2.watchToken('bad').ok, false);
+  const r = W2.watchToken(MINT, { symbol: 'WIF', priceUsd: 1, liquidityUsd: 10000 });
+  assert.equal(r.ok, true);
+  assert.ok(W2.isWatched(MINT));
+  const radar = (min: number, p: number, l: number) => ({ generatedAt: new Date(M(min)).toISOString(), tokens: [{ mint: MINT, symbol: 'WIF', priceUsd: p, liquidityUsd: l }] });
+  W2.watchToken(MINT); // second add is a no-op
+  assert.equal(W2.updateMine(radar(0, 1, 10000)).length, 0);
+  const t = W2.updateMine(radar(15, 1, 5000));
+  assert.equal(t.length, 1);
+  assert.equal(t[0].level, 'EXIT');
+  assert.ok(t[0].label.startsWith('Your list'));
+  assert.equal(W2.updateMine(radar(30, 1, 5000)).length, 0);
+  assert.equal(W2.unwatchToken(MINT), 0);
+  assert.ok(!W2.isWatched(MINT));
+});
+
+test('your list: shared Radar key, add/remove, radar 5-min window', () => {
+  W2._reset();
+  const G = W as unknown as {
+    add: (i: unknown) => { ok: boolean; count?: number };
+    remove: (m: string) => number;
+    myTokens: () => { mint: string; entryPrice: number | null }[];
+  };
+  assert.equal(G.add({ mint: MINT, pool: 'P', symbol: 'BONK', preset: 'balanced', entryPrice: 2, sizeUsd: null, addedAt: '2026-12-05T10:00:00Z' }).ok, true);
+  assert.equal(G.add({ mint: MINT }).count, 1);
+  assert.equal(G.myTokens()[0].entryPrice, 2);
+  const radar = (min: number, p: number, m5: number | null) => ({
+    generatedAt: new Date(M(min)).toISOString(),
+    tokens: [{ mint: MINT, priceUsd: p, liquidityUsd: null, priceChange: { m5, h1: -10 } }],
+  });
+  assert.equal(W2.updateMine(radar(0, 2, -3)).length, 0);
+  const t = W2.updateMine(radar(15, 1.4, -30));
+  assert.equal(t.length, 1);
+  assert.equal(t[0].level, 'EXIT');
+  assert.ok(t[0].why.includes('in 5 min'));
+  const ev = W2.evalMine([[M(0), 1, null]], undefined, { m5: -1, h1: -2 } as unknown as undefined);
+  assert.ok(!ev.notChecked.includes('5-min crash'));
+  assert.equal(G.remove(MINT), 0);
+});
+
+test('your list: reads token-page pool first, then radar market windows, then trending', () => {
+  W2._reset();
+  (W as unknown as { add: (i: unknown) => unknown }).add({ mint: MINT, symbol: 'POPCAT' });
+  const at = (min: number) => new Date(M(min)).toISOString();
+  const pages = (min: number, p: number, liq: number, m5: number | null) => ({
+    pages: { [MINT]: { pool: { fetchedAt: at(min), priceUsd: p, reserveUsd: liq, windows: { m5: { priceChangePct: m5 }, h1: { priceChangePct: -5 } } } } },
+  });
+  const radar = { generatedAt: at(0), tokens: [{ mint: MINT, priceUsd: 9, liquidityUsd: 1, market: { chg5m: -90, chg1h: -90 } }] };
+  // The page pool wins over the (stale, alarming) radar row.
+  assert.equal(W2.updateMine(radar, undefined, pages(5, 1, 20000, -2) as unknown as undefined).length, 0);
+  const t = W2.updateMine(radar, undefined, pages(15, 0.7, 14000, -28) as unknown as undefined);
+  assert.equal(t.length, 1);
+  assert.ok(t[0].why.includes('in 5 min'));
+  W2._reset();
+  (W as unknown as { add: (i: unknown) => unknown }).add({ mint: MINT });
+  const r2 = { generatedAt: at(0), tokens: [{ mint: MINT, priceUsd: 1, liquidityUsd: null, market: { chg5m: -30, chg1h: -31 } }] };
+  assert.equal(W2.updateMine(r2)[0].level, 'EXIT');
+  W2._reset();
+  (W as unknown as { add: (i: unknown) => unknown }).add({ mint: MINT });
+  const r3 = { generatedAt: at(0), tokens: [], trending: { h1: { fetchedAt: at(0), items: [{ mint: MINT, priceUsd: 1, reserveUsd: 5000, chg1h: -50 }] } } };
+  assert.equal(W2.updateMine(r3)[0].level, 'EXIT');
+});
