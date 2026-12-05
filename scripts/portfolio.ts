@@ -155,6 +155,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     tip,
     chainOk: true,
     lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null,
+    day: all.filter((r) => r.ts >= new Date(nowMs - 864e5).toISOString()).slice(-200).reverse().map((r) => ({ ts: r.ts, book: r.book, kind: r.kind, symbol: r.symbol, mint: r.mint, reason: r.reason, ...(r.pnlUsd !== undefined ? { pnlUsd: r.pnlUsd } : {}) })),
     recent: all.slice(-12).reverse().map((r) => ({ ts: r.ts, book: r.book, kind: r.kind, symbol: r.symbol, mint: r.mint, priceUsd: r.priceUsd, usd: r.usd, reason: r.reason, ...(r.pnlUsd !== undefined ? { pnlUsd: r.pnlUsd } : {}), hash: r.hash })),
     source: 'Prices and pool money: GET /onchain/networks/solana/tokens/multi/{mints} and the radar snapshot, CoinGecko API',
   });
