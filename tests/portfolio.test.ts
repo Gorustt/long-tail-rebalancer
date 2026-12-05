@@ -80,7 +80,7 @@ test('portfolio: exits — stop loss, take profit, pool drop, Watch alert, time 
   const sells = Object.fromEntries(rows.filter((r) => r.kind === 'sell').map((r) => [r.mint, r.reason]));
   assert.match(sells.a, /Stop loss/);
   assert.match(sells.b, /Take profit/);
-  assert.match(sells.c, /Pool money fell/);
+  assert.match(sells.c, /Liquidity fell/);
   assert.match(sells.d, /Guardian Watch/);
   assert.equal(sells.e, undefined);
   rows = run(rows, inputs([], { nowMs: T0 + 25 * 3_600_000, quotes: { e: { mint: 'e', symbol: 'e', priceUsd: 1.0, poolUsd: 50_000 } } }));

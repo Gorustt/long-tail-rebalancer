@@ -565,7 +565,7 @@
       }
       if (peak && peak !== now) {
         var ratio = (now[2] / peak[2]) / Math.sqrt(now[1] / peak[1]);
-        var det = 'Money in the pool fell to ' + Math.round(ratio * 100) + '% of its recent high, more than the price drop explains';
+        var det = 'Liquidity fell to ' + Math.round(ratio * 100) + '% of its recent high, more than the price drop explains';
         if (ratio < lp.exitRatio) out.signals.push({ code: 'LIQUIDITY_PULLED', level: 'exit', detail: det });
         else if (ratio < lp.warnRatio) out.signals.push({ code: 'LIQUIDITY_PULLED', level: 'warn', detail: det });
       }

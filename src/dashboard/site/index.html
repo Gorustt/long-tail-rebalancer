@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Guardian AI — Solana meme token radar</title>
+<title>Guardian AI — an agent that trades Solana meme tokens on paper</title>
 <meta name="description" content="Guardian AI tells you why a token is dangerous before you buy. Simulation only — it never trades with real funds.">
 <meta name="theme-color" content="#F5F2EA">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 54 12v18c0 15-9.5 26-22 30C19.5 56 10 45 10 30V12z' fill='%234E9A2E'/%3E%3Ccircle cx='32' cy='31' r='14' fill='none' stroke='%23F5F2EA' stroke-width='2.5' opacity='.55'/%3E%3Cpath d='M32 31 L44 22 A14 14 0 0 1 46 31 Z' fill='%238DC63F'/%3E%3Ccircle cx='39' cy='35' r='2.6' fill='%23F5F2EA'/%3E%3C/svg%3E">
@@ -130,14 +130,14 @@
       <p class="sub">How Guardian works, how it is measured, and what it can't do.</p>
       <div class="doc">
         <h3>How it works</h3>
-        <p>Every 15 minutes the radar reads new pools and trending tokens from the CoinGecko API, checks each token on Solana (mint and freeze authority, holders), and gives it two scores: <b>Safety</b> and <b>Opportunity</b>, each with a confidence. A token that passes a preset is written to an append-only, hash-chained flag log. A token with a measured danger is logged as a block.</p>
+        <p>Every 15 minutes the radar reads new pools and trending tokens from the CoinGecko API, checks each token on Solana (mint and freeze authority, holders), and gives it two scores: <b>Safety</b> and <b>Upside</b>, each with a confidence. A token that passes a preset is written to an append-only, hash-chained flag log. A token with a measured danger is logged as a block.</p>
         <p>When you ask about a token, Guardian computes a decision for the preset: the preset rules, any danger, and the price impact of a real Jupiter quote (quote only, nothing is swapped). The decision record is hashed and written as a memo on Solana <b>devnet</b>: a timestamped decision receipt anyone can check. The flag log is anchored on devnet every hour the same way.</p>
         <h3>Presets (config p3-v1 / d1-v2)</h3>
         <div class="tbl-wrap"><table>
-          <thead><tr><th>Preset</th><th class="num">Min Opportunity</th><th class="num">Min Safety</th><th class="num">Max price impact</th></tr></thead>
+          <thead><tr><th>Preset</th><th class="num">Min Upside</th><th class="num">Min Safety</th><th class="num">Max price impact</th></tr></thead>
           <tbody><tr><td>Safe</td><td class="num">70</td><td class="num">85</td><td class="num">1%</td></tr><tr><td>Balanced</td><td class="num">60</td><td class="num">70</td><td class="num">2%</td></tr><tr><td>Degen</td><td class="num">50</td><td class="num">50</td><td class="num">5%</td></tr></tbody>
         </table></div>
-        <p>When Safety or Opportunity confidence is below 50, the decision is <b>Not enough data</b>, never an allow. A measured danger always blocks.</p>
+        <p>When Safety or Upside confidence is below 50, the decision is <b>Not enough data</b>, never a Pass. A measured danger always blocks.</p>
         <p><b>Safety screen (p3-v1).</b> Safety starts at 100 and loses points only for red flags it measured, so "no red flag found" used to read as 100. Since p3-v1 Safety is also capped: never above 90; never above 50 + 0.4 × confidence, so it can only be as strong as the checks behind it; 65 while a token is on the launchpad bonding curve; 80 for pools under 24 hours old. Three CoinGecko checks were added (holder count, honeypot flag, developer holding), and confidence counts them. The thresholds above did not change. The record kept under p2-v2 stays as it was, and <code>npm run backtest</code> replays p3-v1 on the same flags.</p>
         <h3>How we measure</h3>
         <ul>

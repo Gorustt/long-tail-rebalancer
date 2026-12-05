@@ -189,7 +189,7 @@ test('no provider configured + token question -> message + engine verdict + pend
   assert.ok(result.answer.startsWith('Chat needs a Gemini API key (free at Google AI Studio).'));
   // The data answer (owner 2026-12-05): one row per preset, the
   // fail reason copied from the engine's own verdict.
-  assert.match(result.answer, /\*\*BB84\*\* · Safety 80 \(confidence 83\.3\) · Opportunity 74\.2 \(confidence 65\)/);
+  assert.match(result.answer, /\*\*BB84\*\* · Safety 80 \(confidence 83\.3\) · Upside 74\.2 \(confidence 65\)/);
   assert.match(result.answer, /\| Safe \| Fails · Safety 80 \(confidence 83\.3\) < 85 \|/);
   assert.match(result.answer, /\| Balanced \| Passes \|/);
   assert.match(result.answer, /Not checked: LP lock\/burn state/);
@@ -255,10 +255,10 @@ test('renderTrendingList renders the engine list with scores and the (light) tag
   });
   assert.ok(text !== null);
   assert.match(text, /The top 3 trending tokens on Solana/);
-  assert.match(text, /1\. QI: Safety 100 \(confidence 66\.7\), Opportunity 60\.3 \(confidence 66\.7\)/);
+  assert.match(text, /1\. QI: Safety 100 \(confidence 66\.7\), Upside 60\.3 \(confidence 66\.7\)/);
   // The light tag is visible, so a provisional score is never
   // mistaken for a full one (the 2026-12-05 Jesus/SQI problem).
-  assert.match(text, /2\. Jesus \(light\): Safety 100 \(confidence 50\), Opportunity 57\.8 \(confidence 50\)/);
+  assert.match(text, /2\. Jesus \(light\): Safety 100 \(confidence 50\), Upside 57\.8 \(confidence 50\)/);
   assert.match(text, /3\. ZEC \(light\): Safety 40 \(confidence 50\)/);
   assert.equal(renderTrendingList({ tokens: 'nope' }), null);
 });
@@ -275,10 +275,10 @@ test('renderRadarList renders passing and blocked with the block reason', () => 
     ],
   });
   assert.ok(text !== null);
-  assert.match(text, /Tokens passing the Balanced preset \(Safety ≥ 70 , Opportunity ≥ 60\)/);
-  assert.match(text, /- QI: Safety 100 \(confidence 66\.7\), Opportunity 60\.3 \(confidence 66\.7\)/);
-  assert.match(text, /Blocked \(met the Opportunity minimum but failed Safety/);
-  assert.match(text, /- BB84: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\) — safety 80 < 85/);
+  assert.match(text, /Tokens passing the Balanced preset \(Safety ≥ 70 , Upside ≥ 60\)/);
+  assert.match(text, /- QI: Safety 100 \(confidence 66\.7\), Upside 60\.3 \(confidence 66\.7\)/);
+  assert.match(text, /Blocked \(met the Upside minimum but failed Safety/);
+  assert.match(text, /- BB84: Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 66\.7\) — safety 80 < 85/);
   assert.equal(renderRadarList({ preset: 'balanced', passing: [] }), null);
 });
 
@@ -334,10 +334,10 @@ test('renderFlagHistory cites the flag time in WIB and the current snapshot', ()
   );
   assert.ok(text !== null);
   assert.match(text, /Flag history for BB84 \(times are WIB/);
-  assert.match(text, /- 2026-12-05 01:25 WIB — Balanced flagged: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 75\)\./);
-  assert.match(text, /- 2026-12-05 01:25 WIB — Safe BLOCKED: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 75\)\./);
-  assert.match(text, /Current snapshot: Safety 80 \(confidence 83\.3\), Opportunity 61\.6 \(confidence 100\)\./);
-  assert.match(text, /Opportunity 70\.8 at 01:25 WIB, now 61\.6/);
+  assert.match(text, /- 2026-12-05 01:25 WIB — Balanced flagged: Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 75\)\./);
+  assert.match(text, /- 2026-12-05 01:25 WIB — Safe BLOCKED: Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 75\)\./);
+  assert.match(text, /Current snapshot: Safety 80 \(confidence 83\.3\), Upside 61\.6 \(confidence 100\)\./);
+  assert.match(text, /Upside 70\.8 at 01:25 WIB, now 61\.6/);
   assert.equal(renderFlagHistory({ flags: [] }, null), null);
 });
 

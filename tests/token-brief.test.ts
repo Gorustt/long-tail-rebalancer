@@ -66,12 +66,12 @@ test('brief: dangers come first among reds; honeypot and creator-held LP are red
 test('brief: peers compare with the median of trending tokens and need at least 3', () => {
   assert.deepEqual(buildTokenBrief(base(), peers(2), DEFAULT_RADAR_CONFIG).peers, []);
   const b = buildTokenBrief(base(), peers(5), DEFAULT_RADAR_CONFIG);
-  assert.ok(b.peers.some((p) => p === 'Money in the pool: $123.2K; a typical trending token has $70.0K'));
+  assert.ok(b.peers.some((p) => p === 'Liquidity: $123.2K; a typical trending token has $70.0K'));
 });
 
 test('brief: watch levels come from the fade config and the token itself', () => {
   const b = buildTokenBrief(base(), [], DEFAULT_RADAR_CONFIG);
-  assert.ok(b.watch.some((w) => w === 'Money in the pool drops 30%, under $86.2K'));
+  assert.ok(b.watch.some((w) => w === 'Liquidity drops 30%, under $86.2K'));
   assert.ok(b.watch.some((w) => w.includes('15%') && w.includes('2.4%')));
 });
 
@@ -89,7 +89,7 @@ test('brief: GeckoTerminal pool lock answers the LP question, never "locked" and
   assert.ok(b.greens.some((g) => /liquidity is locked/.test(g.text)));
   assert.ok(!b.notChecked.includes('LP lock/burn state'));
   assert.ok(b.notChecked.includes('honeypot flag'));
-  const lock = b.details.find((d) => d.label === 'Liquidity lock');
+  const lock = b.details.find((d) => d.label === 'LP burned');
   assert.ok(lock && lock.source === 'GeckoTerminal');
   // Without the GeckoTerminal figure the on-chain gap stays listed.
   const b2 = buildTokenBrief(t, [], DEFAULT_RADAR_CONFIG, null);
@@ -102,7 +102,7 @@ test('brief: dev line and net buys come from CoinGecko fields; 0% never reads as
   const market = { pool: 'P', chg5m: 1, chg1h: 2, chg24h: 3, buysM5: 3, sellsM5: 7, buysH1: 120, sellsH1: 20, buyersH1: 50, sellersH1: 10 };
   const b = buildTokenBrief(base({ info, market, devLaunchesSeen: 3 }), peers(5), DEFAULT_RADAR_CONFIG);
   const get = (l: string) => b.details.find((d) => d.label === l);
-  assert.equal(get('Developer holds')?.value, '0% now (sold, or never bought)');
+  assert.equal(get('Dev holds')?.value, '0% now (sold, or never bought)');
   assert.equal(get('Developer wallet')?.value, 'DevW…XyZ9');
   assert.equal(get('Launches by this wallet')?.value, '3 among the tokens Guardian read in 48h');
   assert.equal(get('Launches by this wallet')?.source, 'Guardian log');

@@ -51,7 +51,7 @@ test('renderTokenDataAnswer: header, preset rows, dangers, basics, last flag, da
   );
   assert.ok(out !== null);
   const lines = out.split('\n');
-  assert.equal(lines[0], '**AAA** · Safety 40 (confidence 70) · Opportunity 66 (confidence 55)');
+  assert.equal(lines[0], '**AAA** · Safety 40 (confidence 70) · Upside 66 (confidence 55)');
   assert.match(out, /\| Safe \| Fails · Safety 40 < 85 \|/);
   // A pipe inside a reason never breaks the table.
   assert.match(out, /\| Balanced \| Fails · Safety 40 < 70 \/ danger \|/);
@@ -66,7 +66,7 @@ test('renderTokenDataAnswer: header, preset rows, dangers, basics, last flag, da
 
 test('renderTokenDataAnswer: short mint when no symbol; null on junk', () => {
   const out = renderTokenDataAnswer({ mint: 'ABCDEFGHIJKLMNOP', symbol: ' ' }, null);
-  assert.ok(out?.startsWith('**ABCD…MNOP** · Safety n/a · Opportunity n/a'));
+  assert.ok(out?.startsWith('**ABCD…MNOP** · Safety n/a · Upside n/a'));
   assert.equal(renderTokenDataAnswer(null, null), null);
   assert.equal(renderTokenDataAnswer({ error: 'NOT_FOUND' }, null), null);
 });

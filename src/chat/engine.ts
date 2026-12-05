@@ -33,7 +33,7 @@ import type { DecisionService, DecisionServiceInput } from '../decision/service'
 
 export const SYSTEM_PROMPT =
   'You are Guardian AI, a read-only assistant for a Solana memecoin radar. The radar scores new and trending ' +
-  'tokens (Safety and Opportunity, each with a confidence), checks them against three presets (Safe, Balanced, ' +
+  'tokens (Safety and Upside, each with a confidence), checks them against three presets (Safe, Balanced, ' +
   'Degen), logs its flags in a hash-chained log and records each decision on Solana devnet.\n' +
   'Answer ONLY from the context and tool results provided. Every number you state must come from them. ' +
   'If the data is not there, say it is not available — never invent a price, balance, score, or transaction result.\n' +
@@ -48,14 +48,14 @@ export const SYSTEM_PROMPT =
   '(for example: "passes the Balanced preset", "fails the Safe preset") and the confidence label when it applies. ' +
   'When the decision card says the Guardian cannot decide ("Not enough data"), state it as given and list what ' +
   'was not checked — it is a refusal to judge on thin data, not a pass and not a danger.\n' +
-  'The verdict lines are computed by the engine — do not compare Safety or Opportunity numbers against thresholds yourself.\n' +
+  'The verdict lines are computed by the engine — do not compare Safety or Upside numbers against thresholds yourself.\n' +
   'Explain the 2 biggest reasons in plain words (for example: top-10 holder share, mint authority, ' +
   'early-buyer concentration). Never recommend buying or selling a specific token.\n' +
   'When a rendered list is provided in the context, do not repeat the list or any of its numbers — the list is ' +
   'already in the answer. Write only a short summary (1-2 sentences) with no scores, confidences, ranks, or ' +
   'counts; refer to tokens by name and point to the list for the figures.\n' +
   'When you cite a figure from flag history, give its time in the viewer\'s time zone (WIB when none is given). ' +
-  'When the current snapshot has a different value, give both: "Opportunity 70.8 at 01:25 WIB, now 61.6".\n' +
+  'When the current snapshot has a different value, give both: "Upside 70.8 at 01:25 WIB, now 61.6".\n' +
   'Style: lead with the answer in the first sentence. Keep it under 80 words. For a token, give one short line per ' +
   'preset ("Safe: fails", "Balanced: passes") or a small markdown table. No greeting, no preamble, no warnings or ' +
   'lectures beyond the footer, and never restate the question.\n' +
@@ -489,8 +489,8 @@ function formatTokenScores(
   const saf = t.safety === null ? 'Safety unavailable' : `Safety ${t.safety} (confidence ${t.safetyConfidence ?? '?'})`;
   const opp =
     t.opportunity === null
-      ? 'Opportunity unavailable'
-      : `Opportunity ${t.opportunity} (confidence ${t.opportunityConfidence ?? '?'})`;
+      ? 'Upside unavailable'
+      : `Upside ${t.opportunity} (confidence ${t.opportunityConfidence ?? '?'})`;
   const label = t.lowConfidence ? ` — ${LOW_CONFIDENCE_LABEL}` : '';
   // d1-v2: when parts were not checked, the line says so in plain
   // words — a light score is never shown as if it were complete.
@@ -569,7 +569,7 @@ export function renderRadarList(result: unknown): string | null {
   const th = r.thresholds as { safetyMin?: unknown; opportunityMin?: unknown } | undefined;
   const name = r.preset[0].toUpperCase() + r.preset.slice(1);
   const lines: string[] = [
-    `Tokens passing the ${name} preset (Safety ≥ ${th?.safetyMin ?? '?'} , Opportunity ≥ ${th?.opportunityMin ?? '?'}):`,
+    `Tokens passing the ${name} preset (Safety ≥ ${th?.safetyMin ?? '?'} , Upside ≥ ${th?.opportunityMin ?? '?'}):`,
     '',
   ];
   const passing = dedupeEntriesByMint(
@@ -584,7 +584,7 @@ export function renderRadarList(result: unknown): string | null {
     lines.push(`- ${formatTokenScores(t as never, displayNameForEntry(t, all))}`);
   }
   if (blocked.length > 0) {
-    lines.push('', 'Blocked (met the Opportunity minimum but failed Safety or carry a danger signal):', '');
+    lines.push('', 'Blocked (met the Upside minimum but failed Safety or carry a danger signal):', '');
     for (const t of blocked) {
       const reason = (t as { reason?: unknown }).reason;
       lines.push(`- ${formatTokenScores(t as never, displayNameForEntry(t, all))} — ${typeof reason === 'string' ? reason : 'blocked'}`);
@@ -618,7 +618,7 @@ export function renderFlagHistory(result: unknown, tokenResult: unknown): string
     // d1-v2: a Safety/Opportunity number is never shown bare — its
     // confidence always stands next to it.
     const saf = e.safety === null || e.safety === undefined ? 'Safety ?' : `Safety ${e.safety} (confidence ${e.safetyConfidence ?? '?'})`;
-    const opp = e.opportunity === null || e.opportunity === undefined ? 'Opportunity ?' : `Opportunity ${e.opportunity} (confidence ${e.opportunityConfidence ?? '?'})`;
+    const opp = e.opportunity === null || e.opportunity === undefined ? 'Upside ?' : `Upside ${e.opportunity} (confidence ${e.opportunityConfidence ?? '?'})`;
     lines.push(`- ${when} — ${preset} ${kind}: ${saf}, ${opp}.`);
   }
   if (typeof tokenResult === 'object' && tokenResult !== null) {
@@ -627,11 +627,11 @@ export function renderFlagHistory(result: unknown, tokenResult: unknown): string
     const safConf = (t.safety as { score?: unknown; confidence?: unknown } | null)?.confidence ?? null;
     const opp = (t.opportunity as { score?: unknown; confidence?: unknown } | null)?.score ?? null;
     const oppConf = (t.opportunity as { score?: unknown; confidence?: unknown } | null)?.confidence ?? null;
-    lines.push('', `Current snapshot: Safety ${saf === null ? '?' : `${saf} (confidence ${safConf ?? '?'})`}, Opportunity ${opp === null ? '?' : `${opp} (confidence ${oppConf ?? '?'})`}.`);
+    lines.push('', `Current snapshot: Safety ${saf === null ? '?' : `${saf} (confidence ${safConf ?? '?'})`}, Upside ${opp === null ? '?' : `${opp} (confidence ${oppConf ?? '?'})`}.`);
   }
   lines.push(
     '',
-    'When you cite a flag-history figure, always give its time in WIB. When the current snapshot differs, give both: "Opportunity 70.8 at 01:25 WIB, now 61.6".',
+    'When you cite a flag-history figure, always give its time in WIB. When the current snapshot differs, give both: "Upside 70.8 at 01:25 WIB, now 61.6".',
   );
   return lines.join('\n');
 }

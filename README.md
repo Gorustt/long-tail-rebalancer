@@ -81,9 +81,9 @@ that the Data collector exports every 15 minutes on GitHub Actions,
 and shows the export time at the top. Things to try:
 
 1. **Radar**: every row opens with one word and one reason for your
-   preset (Pass, Skip, Avoid or Not enough data), then the numbers.
+   preset (Pass, Wait, Avoid or Not enough data), then the numbers.
    A younger token that reuses an older token's name is tagged
-   "Look-alike of X" and links to the older one; the dev's current
+   "Copycat of X" and links to the older one; the dev's current
    holding and the last hour's net buys (buys minus sells) sit on the
    row. Tap any token: the drawer shows its Safety and
    Opportunity with confidence, a verdict per preset, any measured

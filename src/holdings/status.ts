@@ -111,7 +111,7 @@ export function holdingStatus(inp: HoldingInputs, cfg: HoldingsConfig): StatusRe
   const m = measure(inp, cfg);
   const R = cfg.rules;
   const notChecked: string[] = [];
-  if (inp.poolUsd === null) notChecked.push('Money in the pool');
+  if (inp.poolUsd === null) notChecked.push('Liquidity');
   if (m.change6h === null) notChecked.push('Price trend (needs 7 hourly candles)');
   if (m.tradePace === null) notChecked.push('Trade pace (needs 24 hourly candles)');
   if (m.gain === null) notChecked.push('Your profit (no average buy price on CoinGecko)');

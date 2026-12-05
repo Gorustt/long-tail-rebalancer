@@ -210,7 +210,7 @@ export function evaluateWatch(
       const ratio = priceAdjustedLiquidityRatio(obs.liquidityUsd, obs.priceUsd, peak.liquidityUsd, peak.priceUsd);
       if (ratio !== null) {
         const raw = 1 - obs.liquidityUsd / peak.liquidityUsd;
-        const detail = `Money in the pool fell ${(raw * 100).toFixed(0)}%, from ${fmtUsd(peak.liquidityUsd)} to ${fmtUsd(obs.liquidityUsd)}. That is more than the price drop explains, so sellers may be pulling out`;
+        const detail = `Liquidity fell ${(raw * 100).toFixed(0)}%, from ${fmtUsd(peak.liquidityUsd)} to ${fmtUsd(obs.liquidityUsd)}. That is more than the price drop explains, so sellers may be pulling out`;
         if (ratio < r.liquidityPulled.exitRatio) {
           signals.push({ code: 'LIQUIDITY_PULLED', level: 'exit', detail, source: SRC_POOL });
         } else if (ratio < r.liquidityPulled.warnRatio) {

@@ -216,8 +216,8 @@ function radarSection(stateDir: string): string {
         : 'Safety not computed';
     const opportunity =
       t.opportunity !== undefined
-        ? `Opportunity ${fmtScore(t.opportunity.score)} (confidence ${fmtScore(t.opportunity.confidence)})`
-        : 'Opportunity not computed';
+        ? `Upside ${fmtScore(t.opportunity.score)} (confidence ${fmtScore(t.opportunity.confidence)})`
+        : 'Upside not computed';
     return (
       `  - ${t.symbol ?? '—'} (${t.name ?? '—'}): ${safety}, ${opportunity}, ` +
       `v0 composite ${fmtNum(t.composite)} (${t.scoreStatus}, NOT the Safety score), ${t.advice}, ${t.lifecycle}, ` +
