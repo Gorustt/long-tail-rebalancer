@@ -149,7 +149,7 @@
       label = 'Live · ' + tier;
     } else if (S.mode === 'snapshot') {
       el.className = 'mode snap';
-      label = 'Snapshot · ' + fmtTime(S.meta.exportedAt);
+      label = 'Data as of ' + fmtTime(S.meta.exportedAt);
       var stale = Date.now() - Date.parse(S.meta.exportedAt) > 3 * 3600000;
       $('banner').innerHTML = 'Snapshot of real radar data, exported ' + esc(fmtTime(S.meta.exportedAt)) + ' (' + esc(ago(S.meta.exportedAt)) + ')' +
         (stale ? '. The collector has not updated it since then.' : '.') +
@@ -253,14 +253,48 @@
       if (typeof p === 'string') return esc(p);
       var hit = runField(run, p.ref);
       if (!hit) return '<span class="cite miss">?</span>';
-      return '<button type="button" class="cite' + (hit.call.source === 'guardian' ? ' own' : '') + '" data-cite="' + esc(p.ref) + '" title="' + esc(hit.field.label) + '">' + esc(hit.field.display) + '</button>';
+      var rk = riskOf(p.ref, hit.field.raw);
+      return '<button type="button" class="cite' + (hit.call.source === 'guardian' ? ' own' : '') + (rk ? ' ' + rk : '') + '" data-cite="' + esc(p.ref) + '" title="' + esc(hit.field.label) + '">' + esc(hit.field.display) + (rk ? ' \u26A0' : '') + '</button>';
     }).join('');
   }
+  // Colour = meaning (display only, never a score): a number that is a
+  // warning sign shows amber or red with a mark, never green. Cues:
+  // a 24h move over +300% or under -50% (red), pool money under $100k
+  // (amber), the largest outside wallet over 10% (amber).
+  function riskOf(ref, raw) {
+    var k = { 'pool.chg24h': 'chg24h', 'pool.reserve': 'liquidity', 'holders.largest': 'largest' }[ref];
+    return k ? TXT.riskCue(k, raw) : '';
+  }
+  function runRaw(run, ref) { var h = runField(run, ref); return h ? h.field.raw : null; }
+  function metricBox(run, ref, label) {
+    var h = runField(run, ref);
+    if (!h) return '';
+    var rk = riskOf(ref, h.field.raw);
+    var shown = h.field.display;
+    return '<div class="mbox' + (rk ? ' ' + rk : '') + '"><small>' + esc(label) + '</small><b>' + esc(shown) + (rk ? ' ⚠' : '') + '</b></div>';
+  }
+  function boxHtml(label, value, rk) {
+    return '<div class="mbox' + (rk ? ' ' + rk : '') + '"><small>' + esc(label) + '</small><b>' + esc(value) + (rk ? ' \u26A0' : '') + '</b></div>';
+  }
+  function liqBar(then, now) {
+    if (!isNum(then) || !isNum(now) || then <= 0) return '';
+    var max = Math.max(then, now), pct = Math.round((now / then - 1) * 100);
+    return '<div class="liqbar"><div><small>Liquidity at the flag</small><span><i style="width:' + Math.round(then / max * 100) + '%"></i></span><b>' + esc(usd(then)) + '</b></div>' +
+      '<div><small>Liquidity now</small><span><i class="' + (pct <= -10 ? 'dn' : '') + '" style="width:' + Math.round(now / max * 100) + '%"></i></span><b>' + esc(usd(now)) + ' (' + (pct > 0 ? '+' : '') + pct + '%)</b></div></div>';
+  }
+  function bsBar(buys, sells, label) {
+    var b = Number(buys), s = Number(sells);
+    if (!isFinite(b) || !isFinite(s) || b + s <= 0) return '';
+    var pb = Math.round(b / (b + s) * 100);
+    return '<div class="bsbar" role="img" aria-label="' + esc(b + ' buys and ' + s + ' sells') + '"><div class="bsbar-t"><span>' + esc(b) + ' buys</span><span>' + esc(label || '') + '</span><span>' + esc(s) + ' sells</span></div>' +
+      '<div class="bsbar-b"><i style="width:' + pb + '%"></i><em style="width:' + (100 - pb) + '%"></em></div></div>';
+  }
+
   function callLine(c) {
-    if (c.source === 'guardian') return '<span class="own-tag">Guardian</span> its own scores, not CoinGecko data';
-    var q = Object.keys(c.query || {}).map(function (k) { return k + '=' + c.query[k]; }).join('&');
+    if (c.source === 'guardian') return '<span class="cl-path"><span class="own-tag">Guardian</span> own scores</span><span class="cl-st"></span><span class="cl-ms"></span><span class="cl-sum">Guardian\'s own scores, not CoinGecko data</span>';
     var st = c.error ? '<b class="dn">' + esc(c.status ? String(c.status) : 'failed') + '</b>' : '<b class="okc">' + esc(String(c.status)) + '</b>';
-    return '<code>GET ' + esc(c.path.replace(/(\/tokens\/|\/pools\/)([1-9A-HJ-NP-Za-km-z]{32,44})/g, function (m, a, b) { return a + shortMint(b); })) + (q ? '?' + esc(q) : '') + '</code> ' + st + (isNum(c.ms) ? ' · ' + c.ms + ' ms' : '') + ' · ' + esc(c.summary);
+    return '<code class="cl-path">' + esc(c.path.replace(/(\/tokens\/|\/pools\/)([1-9A-HJ-NP-Za-km-z]{32,44})/g, function (m, a, b) { return a + shortMint(b); }).replace(/^\/onchain\/networks\/solana/, '')) + '</code>' +
+      '<span class="cl-st">' + st + '</span><span class="cl-ms">' + (isNum(c.ms) ? c.ms + ' ms' : '') + '</span><span class="cl-sum">' + esc(c.summary) + '</span>';
   }
   function xrayHtml(c) {
     var rows = (c.fields || []).map(function (f) {
@@ -288,8 +322,14 @@
   function runSummary(run) {
     var n = (run.calls || []).filter(function (c) { return c.source === 'coingecko'; }).length;
     var t = run.token || {};
-    return '<div class="rsum"><div>' + avatar({ mint: t.mint, symbol: t.symbol, imageUrl: t.imageUrl }) + '<div><b>' + esc(t.symbol || shortMint(t.mint)) + '</b><small>Checked ' + esc(fmtTime(run.recordedAt)) + ' · ' + n + ' CoinGecko lookups</small></div></div>' +
-      '<span class="vpill ' + (VCLS[(run.verdict || {}).word] || 'mid') + '">' + esc((run.verdict || {}).word || '—') + '</span></div>';
+    var v = run.verdict || {};
+    var cls = VCLS[v.word] || 'mid';
+    return '<div class="rsum"><div>' + avatar({ mint: t.mint, symbol: t.symbol, imageUrl: t.imageUrl }) + '<div><b>' + esc(t.name && t.name !== t.symbol ? t.name : (t.symbol || shortMint(t.mint))) + '</b><small>' + esc(t.symbol ? '$' + t.symbol : '') + ' · checked ' + esc(ago(run.recordedAt)) + '</small></div></div>' +
+      '<div class="vside"><span class="vpill big ' + cls + '">' + esc(v.word || '\u2014') + '</span><small>Simulation only, not advice</small></div></div>' +
+      '<p class="vreason">' + runParts(run, v.reason) + '</p>' +
+      '<div class="mboxes">' + metricBox(run, 'pool.chg24h', 'Price 24h') + metricBox(run, 'pool.reserve', 'Pool money') + metricBox(run, 'pool.fdv', 'Market value') + metricBox(run, 'pool.age', 'Age') + '</div>' +
+      bsBar(runRaw(run, 'trades.buys'), runRaw(run, 'trades.sells'), 'last ' + (runRaw(run, 'trades.n') || '') + ' trades') +
+      '<p class="small muted ncalls">How Guardian checked: ' + n + ' CoinGecko calls, below</p>';
   }
   function renderRun(all) {
     var el = $('run');
@@ -299,8 +339,9 @@
     var steps = run.steps || [];
     el.hidden = false;
     el.innerHTML = runSummary(run) +
+      '<details class="rhow" id="run-how"' + (all !== 'init' ? ' open' : '') + '><summary>How Guardian checked (' + (run.calls || []).filter(function (c) { return c.source === 'coingecko'; }).length + ' CoinGecko calls)</summary>' +
       '<div class="rbar"><button type="button" class="btn" id="run-replay">Replay</button><button type="button" class="btn" id="run-skip">Skip to verdict</button></div>' +
-      '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps"></div></div>' +
+      '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps"></div></div></details>' +
       '<p class="rhonest">Real CoinGecko answers, saved at the time shown. Tap any number to see where it came from. Scores and answers are Guardian\'s own, not CoinGecko\'s. Simulation only, not advice. Data by CoinGecko API.</p>';
     var box = $('run-steps');
     var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -354,7 +395,7 @@
     renderScoreboard();
     renderChips();
     $('try').hidden = true;
-    get('run').then(function (run) { RUN.data = run && run.steps ? run : null; if (RUN.data) renderRun(false); else $('run').hidden = true; }, function () { RUN.data = null; $('run').hidden = true; });
+    get('run').then(function (run) { RUN.data = run && run.steps ? run : null; if (RUN.data) renderRun('init'); else $('run').hidden = true; }, function () { RUN.data = null; $('run').hidden = true; });
   }
   /** The one flow in one tap: the radar's top token, asked for the chosen preset. */
   function tryToken(rd) {
@@ -742,8 +783,10 @@
   }
   function chgHtml(c, full) {
     if (!c) return '<span class="muted">—</span>';
-    var cls = c.pct >= 0 ? 'up' : 'down';
-    return '<span class="' + cls + '">' + (c.pct > 0 ? '+' : c.pct < 0 ? '−' : '') + n1(Math.abs(c.pct)) + '%</span>' + (full && c.hours < full * 0.8 ? '<small class="muted"> ' + Math.max(1, Math.round(c.hours)) + 'h</small>' : '');
+    // An extreme pump is a warning sign, not good news: red with a mark.
+    var hot = TXT.riskCue('chg24h', c.pct) === 'risk' && c.pct > 0;
+    var cls = hot ? 'down' : c.pct >= 0 ? 'up' : 'down';
+    return '<span class="' + cls + '"' + (hot ? ' title="Extreme move: easy to dump"' : '') + '>' + (c.pct > 0 ? '+' : c.pct < 0 ? '−' : '') + n1(Math.abs(c.pct)) + '%' + (hot ? ' \u26A0' : '') + '</span>' + (full && c.hours < full * 0.8 ? '<small class="muted"> ' + Math.max(1, Math.round(c.hours)) + 'h</small>' : '');
   }
   // CoinGecko's own % change on the token's primary pool, when the
   // snapshot carries it (full window by definition).
@@ -1238,15 +1281,18 @@
     var chg24 = pool ? pool.windows.h24.priceChangePct : t.market ? t.market.chg24h : null;
     var age = pool && pool.createdAt ? (Date.now() - Date.parse(pool.createdAt)) / 3600000 : t.ageHours;
     var html = '<div class="scrim" id="scrim"></div><div class="drawer" role="dialog" aria-modal="true" aria-label="Token details"><button class="close" type="button" id="close" aria-label="Close">✕</button>' +
-      '<h2 class="tok" style="gap:10px">' + avatar(t) + '<span>' + esc(tokName(t)) + '</span></h2>' +
+      '<div class="rsum dhead"><h2 class="tok" style="gap:10px">' + avatar(t) + '<span>' + esc(tokName(t)) + (t.symbol && t.symbol !== tokName(t) ? ' <small class="muted">$' + esc(t.symbol) + '</small>' : '') + '</span></h2>' +
+      '<div class="vside"><span class="vpill big ' + (v.cls === 'good' ? 'good' : v.cls === 'bad' ? 'bad' : 'mid') + '">' + esc(TXT.rowVerdict(t, S.preset).word) + '</span><small>Simulation only, not advice</small></div></div>' +
       '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Still on its launchpad' : t.phase === 'migrated' ? 'Moved to a full trading pool' : null, pool && pool.dexId ? pool.dexId : null, t.nameUnverified ? 'Copies a famous name' : null].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="ca"><span title="' + esc(t.mint) + '">' + esc(shortMint(t.mint)) + '</span><button type="button" id="copy-ca">Copy CA</button></div>' +
-      '<div class="pxrow"><b>' + usd(price) + '</b> <span class="' + ((chg24 || 0) >= 0 ? 'up' : 'down') + '">' + pctTxt(chg24) + ' 24h</span></div>' +
       '<p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p>' +
+      '<div class="mboxes">' + boxHtml('Price 24h', pctTxt(chg24), TXT.riskCue('chg24h', chg24)) +
+      boxHtml('Liquidity', usd(pool ? pool.reserveUsd : t.liquidityUsd), TXT.riskCue('liquidity', pool ? pool.reserveUsd : t.liquidityUsd)) +
+      boxHtml('Price', usd(price), '') + boxHtml('Age', fmtAge(age), '') + '</div>' +
       (pg && pg.chart ? candleChart(pg.chart) : sparkline(series)) +
-      '<div class="kv2"><div><small>Liquidity</small>' + usd(pool ? pool.reserveUsd : t.liquidityUsd) + (pool && isNum(pool.lockedLiquidityPct) ? '<em class="small muted"> · ' + n1(pool.lockedLiquidityPct) + '% locked</em>' : '') + '</div>' +
-      '<div><small>Market cap</small>' + usd(pool && isNum(pool.marketCapUsd) ? pool.marketCapUsd : t.marketCapUsd) + '</div>' +
-      '<div><small>Value if all coins sold (FDV)</small>' + usd(pool ? pool.fdvUsd : null) + '</div><div><small>Pool age</small>' + fmtAge(age) + '</div>' +
+      '<div class="kv2"><div><small>Market cap</small>' + usd(pool && isNum(pool.marketCapUsd) ? pool.marketCapUsd : t.marketCapUsd) + '</div>' +
+      '<div><small>Value if all coins sold (FDV)</small>' + usd(pool ? pool.fdvUsd : null) + '</div>' +
+      (pool && isNum(pool.lockedLiquidityPct) ? '<div><small>Liquidity locked</small>' + n1(pool.lockedLiquidityPct) + '%</div><div></div>' : '') +
       '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Upside</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' + plainFacts(t, pool, age) +
       (pool ? '' : '<p class="srcline">Price, liquidity and age from the radar snapshot at ' + esc(fmtTime(t.ts)) + ' (GeckoTerminal via CoinGecko API).</p>') +
       (pool ? windowsHtml(pool) : '') +
@@ -1391,8 +1437,10 @@
     var receipt = t.verdictN ? 'Verdict #' + esc(t.verdictN) + ' in Guardian\'s hash-chained verdict log' + (st.chain && st.chain.anchor ? '; log anchored on devnet ' + esc(fmtTime(st.chain.anchor.at, { timeOnly: true })) + ' (' + esc(st.chain.anchor.n) + ' verdicts) · ' + devnetTx(st.chain.anchor.tx) : '; anchored on devnet within the hour') + '.' : '';
     $('st-detail').innerHTML = '<div class="card st-card">' +
       '<div class="st-head">' + avatar(t) + '<div><b>' + name + '</b><small class="muted">' + esc((t.presets || []).map(function (p) { return NAMES[p] || p; }).join(', ')) + ' flagged ' + esc(fmtTime(t.flagAt)) + '</small></div></div>' +
-      '<div class="st-word ' + cls + '">' + (t.replay ? '<small class="muted">Replay: </small>' : '') + esc(ST_WORD[t.state] || t.state) + '</div>' +
-      '<p class="st-line">' + line + '</p>' + stChecksHtml(t) + facts +
+      '<div class="st-word ' + cls + '">' + (t.replay ? '<small class="muted">Replay: </small>' : '') + esc(ST_WORD[t.state] || t.state) + ' <small class="st-sim">Simulation only, not advice</small></div>' +
+      '<p class="st-line">' + line + '</p>' + stChecksHtml(t) +
+      (r && !t.replay && isNum(r.buys) ? bsBar(r.buys, r.sells, 'last 30 min') : '') +
+      (r && !t.replay ? liqBar(t.flagLiquidity, r.liquidityUsd) : '') + facts +
       '<p class="tiny muted">' + (t.replay ? 'Replay of Guardian\'s price check' : 'Guardian\'s own call') + ' on CoinGecko data, not a CoinGecko field. Simulation only, not advice.' + (receipt ? ' ' + receipt : '') + '</p>' +
       (links ? '<div class="small">' + links + '</div>' : '') +
       '</div>' +
