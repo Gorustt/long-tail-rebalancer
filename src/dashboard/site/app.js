@@ -223,7 +223,25 @@
   function loadChat() {
     var hero = $('hero');
     get('backtest').then(function (bt) { hero.innerHTML = heroHtml(bt); }, function () { hero.innerHTML = '<p class="muted small" style="margin:0">Track record unavailable right now.</p>'; });
-    get('radar').then(function (rd) { renderSugs(rd); }, function () { renderSugs(null); });
+    get('radar').then(function (rd) { renderSugs(rd); renderTry(rd); }, function () { renderSugs(null); });
+  }
+  /** The one flow in one tap: the radar's top token, asked for the chosen preset. */
+  function tryToken(rd) {
+    var ok = rd.tokens.filter(function (t) { return !t.lowConfidence && !t.nameUnverified && isNum(t.safety) && isNum(t.opportunity); });
+    var trending = ok.filter(function (t) { return isNum(t.trendingRank); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
+    var danger = ok.filter(function (t) { return t.dangers && t.dangers.length > 0; });
+    return { main: trending[0] || ok[0] || null, danger: danger[0] || null };
+  }
+  function renderTry(rd) {
+    var el = $('try');
+    var pick = tryToken(rd);
+    if (!pick.main) { el.hidden = true; return; }
+    var q1 = 'Is ' + tokName(pick.main) + ' safe for the ' + NAMES[S.preset] + ' preset?';
+    var steps = ['Radar found it on CoinGecko', 'Guardian explains the scores', 'decides for your preset', S.mode === 'live' ? 'writes a devnet receipt' : 'shows its devnet receipt'];
+    el.innerHTML = '<h3>See Guardian work in one tap</h3><p class="muted small" style="margin:0 0 10px">' + esc(steps.join(' → ')) + '</p>' +
+      '<div class="try-row"><button type="button" class="btn primary" data-q="' + esc(q1) + '">' + esc(q1) + '</button>' +
+      (pick.danger && pick.danger.mint !== pick.main.mint ? '<button type="button" class="btn" data-q="' + esc('Why is ' + tokName(pick.danger) + ' dangerous?') + '">' + esc('Why is ' + tokName(pick.danger) + ' dangerous?') + '</button>' : '') + '</div>';
+    el.hidden = false;
   }
   function heroHtml(bt) {
     if (!bt.chainOk) return '<h3>Caught early</h3><p class="muted small">The flag hash chain did not verify, so no numbers are shown.</p>';
@@ -267,6 +285,7 @@
     $('sugs').innerHTML = '';
     var hero = $('hero');
     if (hero) hero.hidden = true;
+    $('try').hidden = true;
     var th = $('thread');
     var u = document.createElement('div');
     u.className = 'msg-user';
@@ -308,6 +327,13 @@
       '<div class="ft"><span>Timestamped decision receipt · ' + esc(fmtTime(c.decidedAt)) + '</span><span>' + proof + '</span></div></div>';
   }
 
+  /** A decision the live Guardian made earlier, as exported (shown in Snapshot mode, labelled as recorded). */
+  function recordedDecisionHtml(d) {
+    var reason = d.reasons && d.reasons.length ? d.reasons.join('; ') : (d.verdict === 'allow' ? 'Passes the preset, no measured danger, price impact within the limit.' : '');
+    return '<p class="small muted" style="margin:10px 0 0">Latest recorded decision for this token:</p>' +
+      decisionHtml({ verdict: d.verdict, preset: d.preset, reason: reason, quote: d.quote, priceImpactLimitPct: d.priceImpactLimitPct, configVersion: d.configVersion, decidedAt: d.decidedAt, explorerUrl: d.explorerUrl, notChecked: [] });
+  }
+
   /* Snapshot-mode chat: answers only from the exported files. */
   function findToken(q, tokens) {
     var words = q.toLowerCase().replace(/[^a-z0-9$…\s]/gi, ' ').split(/\s+/).filter(Boolean);
@@ -347,7 +373,15 @@
       var tokens = rd.tokens;
       var foot = '\nAnswered from radar data (snapshot mode, no AI).\nSimulation only · not financial advice · Data by CoinGecko API';
       var t = findToken(q, tokens);
-      if (t) return md(tokenMd(t) + '\n' + foot) + '<p><button class="btn" type="button" data-mint="' + esc(t.mint) + '">Open token details</button></p>';
+      if (t) {
+        return get('decisions').catch(function () { return { decisions: [] }; }).then(function (dd) {
+          var want = PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0] || S.preset;
+          var mine = (dd.decisions || []).filter(function (d) { return d.mint === t.mint; });
+          var rec = mine.filter(function (d) { return d.preset === want; })[0] || mine[0] || null;
+          return md(tokenMd(t) + '\n' + foot) + (rec ? recordedDecisionHtml(rec) : '') +
+            '<p><button class="btn" type="button" data-mint="' + esc(t.mint) + '">Open token details</button></p>';
+        });
+      }
       var preset = PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0];
       var list = null, title = '';
       if (/trending/i.test(q)) {
