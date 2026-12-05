@@ -179,7 +179,7 @@ export async function refreshExplanations(
       errors[kind] = (errors[kind] ?? 0) + 1;
       if (e instanceof ChatProviderError && (e.kind === 'rate_limited' || e.kind === 'config')) note = `stopped early: ${e.kind}`;
       // A 4xx other than 429 (wrong model name, bad key) will not fix itself this cycle.
-      else if (e instanceof ChatProviderError && e.kind === 'http' && e.status && e.status >= 400 && e.status < 500) note = `stopped early: http ${e.status}`;
+      else if (e instanceof ChatProviderError && e.kind === 'http' && e.status && e.status >= 400 && e.status < 500) note = `stopped early: http ${e.status}${e.reason ? ` (${e.reason})` : ''}`;
     }
   }
   const failed = Object.entries(errors).map(([k, n]) => `${k} x${n}`);

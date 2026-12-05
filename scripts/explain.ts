@@ -54,13 +54,13 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   // A 400/404 on the first call usually means the model name is not served
   // to this key: try the fallback names once (CHAT_FALLBACK_MODELS, comma list).
   const cfg = getChatProviderConfig();
-  if (cfg && /^stopped early: http 40[034]$/.test(body.note ?? '')) {
+  if (cfg && /^stopped early: http 40[034]\b/.test(body.note ?? '')) {
     const fallbacks = (process.env.CHAT_FALLBACK_MODELS || 'gemini-flash-lite-latest,gemini-2.5-flash-lite,gemini-2.5-flash')
       .split(',').map((m) => m.trim()).filter((m) => m && m !== cfg.model);
     for (const model of fallbacks) {
       console.log(`explain: ${cfg.model} answered ${body.note?.replace('stopped early: ', '')}; trying ${model}`);
       body = await refreshExplanations(new OpenAICompatibleProvider({ ...cfg, model }), radar.tokens, prev, { nowMs: Date.now(), spacingMs: 4500, maxNew: 4 });
-      if (!/^stopped early: http 40[034]$/.test(body.note ?? '')) break;
+      if (!/^stopped early: http 40[034]\b/.test(body.note ?? '')) break;
     }
   }
   write(body);
