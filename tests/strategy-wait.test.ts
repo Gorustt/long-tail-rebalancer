@@ -181,3 +181,40 @@ test('parsePoolRead reads price, reserve and the m30 buys and sells', () => {
   assert.deepEqual(r, { at: 'x', priceUsd: 0.002, liquidityUsd: 1500.5, buys: 4, sells: 7 });
   assert.deepEqual(parsePoolRead({}, 'm30', 'x'), { at: 'x', priceUsd: null, liquidityUsd: null, buys: null, sells: null });
 });
+
+test('strategy snapshot: flags from before the lock show as a labelled price-only replay, thin-data flags last', async () => {
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const { execFileSync } = await import('node:child_process');
+  const { sha256 } = loadStrategyConfig(path.join(process.cwd(), 'config', 'strategy.json'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strat-'));
+  const now = Math.floor(Date.now() / 1000);
+  const flagSec = now - 3 * 3600;
+  const lockSec = now - 3600;
+  fs.mkdirSync(path.join(dir, 'scoreboard'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'scoreboard', 'rules-lock.json'), JSON.stringify({ 's1-v2': { version: 's1-v2', hash: sha256, memo: 'm', tx: 't', at: iso(lockSec) } }));
+  fs.mkdirSync(path.join(dir, 'flags'), { recursive: true });
+  const day = iso(flagSec).slice(0, 10);
+  const pool = 'Pool111111111111111111111111111111111111111';
+  const rows = [
+    row({ ts: iso(flagSec), pool, mint: 'MintA', priceUsd: 1 }),
+    row({ ts: iso(flagSec + 60), pool: 'PoolB', mint: 'MintB', safetyConfidence: 40 }),
+  ];
+  fs.writeFileSync(path.join(dir, 'flags', `${day}.jsonl`), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+  fs.mkdirSync(path.join(dir, 'flag-candles'), { recursive: true });
+  const candles: FlagCandle[] = [];
+  for (let t = flagSec - 300; t <= flagSec + 3600; t += 300) candles.push([t, 1, 1.3, 0.95, 1.2, 10]);
+  fs.writeFileSync(path.join(dir, 'flag-candles', `${pool}.json`), JSON.stringify({ pool, candles, fetchedAt: iso(now) }));
+  const out = path.join(dir, 'out.json');
+  execFileSync(process.execPath, [path.join(process.cwd(), 'dist', 'scripts', 'strategy.js'), '--stateDir', dir, '--out', out, '--maxCalls', '0'], { env: { ...process.env, COINGECKO_API_KEY: '', SOLANA_RPC_URL: '' }, stdio: 'pipe' });
+  const snap = JSON.parse(fs.readFileSync(out, 'utf8'));
+  assert.equal(snap.locked, true);
+  assert.equal(snap.tokens.length, 2);
+  assert.equal(snap.tokens[0].mint, 'MintA');
+  assert.equal(snap.tokens[0].replay, true);
+  assert.equal(snap.tokens[0].state, 'BUY NOW');
+  assert.match(snap.tokens[0].checks[0].text, /replay, not a live verdict/);
+  assert.equal(snap.tokens[1].lowConfidence, true);
+  assert.equal(snap.chain.n, 0, 'a replay never writes to the verdict log');
+  fs.rmSync(dir, { recursive: true, force: true });
+});

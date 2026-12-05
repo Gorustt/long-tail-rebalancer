@@ -1303,15 +1303,17 @@
       $('st-list').innerHTML = '<div class="card">No token flagged since the rules were locked ' + esc(fmtTime(st.rules.lockedAt)) + '. The next flag shows here with a 30-minute wait.</div>';
       $('st-detail').innerHTML = '';
     } else {
-      var pick = toks.filter(function (t) { return t.episode === S.stSel; })[0] || toks.filter(function (t) { return t.state === 'WAIT'; })[0] || toks.filter(function (t) { return t.state === 'BUY NOW'; })[0] || toks[0];
+      var pick = toks.filter(function (t) { return t.episode === S.stSel; })[0] || toks.filter(function (t) { return t.state === 'WAIT'; })[0] || toks.filter(function (t) { return t.state === 'BUY NOW' && !t.replay; })[0] || toks.filter(function (t) { return !t.lowConfidence; })[0] || toks[0];
       S.stSel = pick.episode;
-      var shown = S.stAll ? toks : toks.slice(0, 6);
+      var called = toks.filter(function (t) { return !t.lowConfidence; });
+      var thin = toks.length - called.length;
+      var shown = S.stAll ? toks : called.length ? called.slice(0, 6) : toks.slice(0, 3);
       $('st-list').innerHTML = '<div class="st-rows">' + shown.map(function (t) {
-        var when = t.state === 'WAIT' ? '<span data-until="' + esc(t.waitEndsAt) + '">re-check in ' + minsLeft(t.waitEndsAt) + ' min</span>' : 'flagged ' + esc(ago(t.flagAt));
+        var when = t.state === 'WAIT' ? '<span data-until="' + esc(t.waitEndsAt) + '">re-check in ' + minsLeft(t.waitEndsAt) + ' min</span>' : 'flagged ' + esc(ago(t.flagAt)) + (t.replay ? ' · replay' : '');
         return '<button type="button" class="st-row' + (t.episode === pick.episode ? ' on' : '') + '" data-ep="' + esc(t.episode) + '">' + avatar(t) +
           '<span class="st-name"><b>' + esc(tokName(t)) + '</b><small>' + when + '</small></span><span class="pill ' + (ST_CLASS[t.state] || '') + '">' + esc(ST_WORD[t.state] || t.state) + '</span></button>';
       }).join('') + '</div>' +
-        (toks.length > 6 ? '<button type="button" class="linkbtn" id="st-all">' + (S.stAll ? 'Show fewer' : 'Show all ' + toks.length + ' from the last 24 h') + '</button>' : '');
+        (toks.length > shown.length || S.stAll ? '<button type="button" class="linkbtn" id="st-all">' + (S.stAll ? 'Show fewer' : 'Show all ' + toks.length + ' from the last 24 h' + (thin ? ' (' + thin + ' on thin data)' : '')) + '</button>' : '');
       document.querySelectorAll('#st-list .st-row').forEach(function (b) {
         b.addEventListener('click', function () { S.stSel = b.getAttribute('data-ep'); renderStrategy(S.st); $('st-detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
       });
@@ -1337,7 +1339,10 @@
     var name = esc(tokName(t));
     var cls = ST_CLASS[t.state] || '';
     var line;
-    if (t.state === 'WAIT') {
+    if (t.replay) {
+      line = 'Guardian flagged ' + name + ' before the Strategy rules were locked on devnet, so this is a replay on stored candles, not a live verdict. Only the price check can be replayed. ' +
+        (t.state === 'BUY NOW' ? 'At the 30-minute mark the price was at or above the flag price.' : t.state === 'SKIP' ? 'It would have been a Skip.' : 'There was no candle to replay it on.');
+    } else if (t.state === 'WAIT') {
       line = 'Guardian flagged ' + name + ' at ' + esc(fmtTime(t.flagAt, { timeOnly: true })) + '. Don\'t buy yet: it checks again at the first cycle after ' + esc(fmtTime(t.waitEndsAt, { timeOnly: true })) +
         ' (<span data-until="' + esc(t.waitEndsAt) + '">re-check in ' + minsLeft(t.waitEndsAt) + ' min</span>). It will look for: price at or above the flag price, liquidity not down more than 10%, and at least as many buys as sells in the last 30 minutes.';
     } else if (t.state === 'BUY NOW') {
@@ -1355,16 +1360,16 @@
       line = 'The 30 minutes are up. Guardian checks ' + name + ' at the next cycle (every 15 minutes).';
     }
     var r = t.read;
-    var facts = r ? '<div class="small muted">Read ' + esc(fmtTime(r.at, { timeOnly: true })) + ': price ' + esc(px(r.priceUsd)) + ' (flag ' + esc(px(t.flagPrice)) + '), liquidity ' + esc(usd(r.liquidityUsd)) + ' (flag ' + esc(usd(t.flagLiquidity)) + '), ' +
+    var facts = r && t.replay ? '<div class="small muted">Candle close at ' + esc(fmtTime(r.at, { timeOnly: true })) + ': ' + esc(px(r.priceUsd)) + ' (flag ' + esc(px(t.flagPrice)) + '). Source: GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5, CoinGecko API.</div>' : r ? '<div class="small muted">Read ' + esc(fmtTime(r.at, { timeOnly: true })) + ': price ' + esc(px(r.priceUsd)) + ' (flag ' + esc(px(t.flagPrice)) + '), liquidity ' + esc(usd(r.liquidityUsd)) + ' (flag ' + esc(usd(t.flagLiquidity)) + '), ' +
       (isNum(r.buys) ? esc(r.buys) + ' buys / ' + esc(r.sells) + ' sells in 30 min' : 'buys/sells n/a') + '. Source: GET /onchain/networks/solana/pools/{pool}, CoinGecko API.</div>' : '';
     var links = (b58(t.pool) ? '<a href="https://www.geckoterminal.com/solana/pools/' + encodeURIComponent(t.pool) + '" target="_blank" rel="noopener">Pool on GeckoTerminal ↗</a>' : '') +
       (S.radar && S.radar.tokens.some(function (x) { return x.mint === t.mint; }) ? ' · <button type="button" class="linkbtn" id="st-open">Token page</button>' : '');
     var receipt = t.verdictN ? 'Verdict #' + esc(t.verdictN) + ' in Guardian\'s hash-chained verdict log' + (st.chain && st.chain.anchor ? '; log anchored on devnet ' + esc(fmtTime(st.chain.anchor.at, { timeOnly: true })) + ' (' + esc(st.chain.anchor.n) + ' verdicts) · ' + devnetTx(st.chain.anchor.tx) : '; anchored on devnet within the hour') + '.' : '';
     $('st-detail').innerHTML = '<div class="card st-card">' +
       '<div class="st-head">' + avatar(t) + '<div><b>' + name + '</b><small class="muted">' + esc((t.presets || []).map(function (p) { return NAMES[p] || p; }).join(', ')) + ' flagged ' + esc(fmtTime(t.flagAt)) + '</small></div></div>' +
-      '<div class="st-word ' + cls + '">' + esc(ST_WORD[t.state] || t.state) + '</div>' +
+      '<div class="st-word ' + cls + '">' + (t.replay ? '<small class="muted">Replay: </small>' : '') + esc(ST_WORD[t.state] || t.state) + '</div>' +
       '<p class="st-line">' + line + '</p>' + stChecksHtml(t) + facts +
-      '<p class="tiny muted">Guardian\'s decision (rules ' + esc(st.rules.version) + ') on CoinGecko data, not a CoinGecko field. Simulation only, not advice.' + (receipt ? ' ' + receipt : '') + '</p>' +
+      '<p class="tiny muted">' + (t.replay ? 'Price-only replay of rules ' : 'Guardian\'s decision (rules ') + esc(st.rules.version) + (t.replay ? ',' : ')') + ' on CoinGecko data, not a CoinGecko field. Simulation only, not advice.' + (receipt ? ' ' + receipt : '') + '</p>' +
       (links ? '<div class="small">' + links + '</div>' : '') +
       '</div>' +
       '<h3>Price since the flag</h3>' + stChart(t) +
