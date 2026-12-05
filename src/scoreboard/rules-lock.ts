@@ -1,6 +1,6 @@
 /**
  * Pre-register the Real Volume (rv1), Scoreboard (sb1), Discovery
- * (dsc-v1) and radar p4 (p4-v1, test mode) rules on
+ * (dsc-v1) and radar p4 (p4-v1, then p4-v2; test mode) rules on
  * Solana DEVNET before their results are read: one memo each,
  * "guardian-real-volume-rules|<version>:<sha256>" and
  * "guardian-scoreboard-rules|<version>:<sha256>". The memo tx and its
@@ -64,8 +64,9 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   }
   const rv = loadRealVolumeConfig(path.join(process.cwd(), 'config', 'real-volume.json'));
   const sb = loadScoreboardConfig(path.join(process.cwd(), SCOREBOARD_CONFIG_PATH));
-  // Discovery dsc-v1 and radar p4-v1 (test mode, 2026-12-05): the p4
-  // lane writes no flag until its exact config hash is recorded here.
+  // Discovery dsc-v1 and radar p4 (test mode, 2026-12-05; p4-v1, then
+  // p4-v2): the p4 lane writes no flag until its exact config hash is
+  // recorded here. A new version gets its own memo; old memos stay.
   const dsc = loadDiscoveryConfig(path.join(process.cwd(), 'config', 'discovery.json'));
   const p4 = loadP4Config(path.join(process.cwd(), P4_CONFIG_PATH));
   const wanted = [

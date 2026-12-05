@@ -1,6 +1,6 @@
 /**
- * New-pair funnel (part of radar p4-v1, TEST MODE, owner 2026-12-05
- * "Bangun"): turn the flood of new Solana pairs into a short list that
+ * New-pair funnel (part of radar p4, TEST MODE, owner 2026-12-05
+ * "Bangun"; p4-v2 drops the holder-growth gate): turn the flood of new Solana pairs into a short list that
  * says how it got there, and prove each stage earns its place.
  * Rules: the `funnel` block of config/radar-p4.json. Method and sources:
  * docs/radar-p4.md and the research note it cites.
@@ -14,7 +14,8 @@
  *   developer holding 5% or less, 100+ holders, top 10 holders 30% or
  *   less with pools and the curve left out, no copycat symbol.
  * Stage 3, organic: Real Volume rv1 not "Mostly fake", not one-sided
- *   bot buying, holders up 10%+ over about an hour.
+ *   bot buying; under p4-v1 also holders up 10%+ over about an hour
+ *   (p4-v2: no growth gate, `minHolderGrowthPct` null, no chart calls).
  * Stage 4, rank: fixed weights, top 8 = the short list.
  *
  * Missing data never passes silently: a token whose inputs are missing
@@ -79,7 +80,8 @@ export interface FunnelConfig {
     dropRealVolume: RealVolumeVerdict[];
     maxBuyShareH1: number;
     buyShareMinTraders: number;
-    minHolderGrowthPct: number;
+    /** null (p4-v2): holder growth is not a gate. */
+    minHolderGrowthPct: number | null;
     holderGrowthLookbackMinutes: [number, number];
     maxTradeCalls: number;
     tradesTtlMinutes: number;
@@ -242,8 +244,11 @@ export function organicCheck(c: Candidate, rv: RealVolumeFacts | null, growth: G
   if (!rv) missing.push('Real Volume');
   else if (o.dropRealVolume.includes(rv.verdict)) fails.push(`Real Volume: ${rv.label}${rv.washSharePct !== null ? ` (${rv.washSharePct}% wash)` : ''}`);
   else if (rv.verdict === 'none') missing.push(`Real Volume: ${rv.label}`);
-  if (!growth || growth.growthPct === null) notCheckedParts.push(`holder growth (${growth?.why ?? 'not read'})`);
-  else if (growth.growthPct < o.minHolderGrowthPct) fails.push(`holders ${growth.growthPct >= 0 ? '+' : ''}${growth.growthPct}% in 1h (under +${o.minHolderGrowthPct}%)`);
+  // p4-v2: minHolderGrowthPct null = holder growth is not a gate, so it is not "not checked" either.
+  if (o.minHolderGrowthPct !== null) {
+    if (!growth || growth.growthPct === null) notCheckedParts.push(`holder growth (${growth?.why ?? 'not read'})`);
+    else if (growth.growthPct < o.minHolderGrowthPct) fails.push(`holders ${growth.growthPct >= 0 ? '+' : ''}${growth.growthPct}% in 1h (under +${o.minHolderGrowthPct}%)`);
+  }
   return { fails, missing, notCheckedParts };
 }
 
@@ -388,7 +393,7 @@ const entryOf = (c: Candidate, score: number | null): BasketEntry => ({
   score,
 });
 
-function pathText(c: Candidate, info: TokenInfo | null, h: HolderFacts | null, rv: RealVolumeFacts | null, g: GrowthFacts | null, nowMs: number): string {
+function pathText(c: Candidate, info: TokenInfo | null, h: HolderFacts | null, rv: RealVolumeFacts | null, g: GrowthFacts | null, nowMs: number, growthGate: boolean): string {
   const age = ageMinutes(c, nowMs);
   const bits: string[] = [];
   if (age !== null) bits.push(`alive ${Math.floor(age / 60)}h ${Math.round(age % 60)}m`);
@@ -396,7 +401,7 @@ function pathText(c: Candidate, info: TokenInfo | null, h: HolderFacts | null, r
   if (h?.top10ExclPool !== null && h?.top10ExclPool !== undefined) bits.push(`top 10 ${h.top10ExclPool}%`);
   if (rv && rv.washSharePct !== null) bits.push(`${r1(100 - rv.washSharePct)}% real volume`);
   if (g && g.growthPct !== null) bits.push(`holders ${g.growthPct >= 0 ? '+' : ''}${g.growthPct}% in 1h`);
-  else bits.push('holder growth not checked');
+  else if (growthGate) bits.push('holder growth not checked'); // p4-v2: no gate, so nothing to flag
   return bits.join(', ');
 }
 
@@ -612,7 +617,7 @@ export async function runFunnel(args: {
     r.t.score = s.score;
     r.t.completeness = s.completeness;
   }
-  for (const r of rows) r.t.path = pathText(r.c, r.info, r.holders, r.rv, r.growth, nowMs);
+  for (const r of rows) r.t.path = pathText(r.c, r.info, r.holders, r.rv, r.growth, nowMs, o.minHolderGrowthPct !== null);
   const ranked = organic.filter((r) => r.t.score !== null).sort((a, b) => b.t.score! - a.t.score! || (b.c.pool.reserveUsd ?? 0) - (a.c.pool.reserveUsd ?? 0));
   const short = ranked.slice(0, cfg.shortList);
 

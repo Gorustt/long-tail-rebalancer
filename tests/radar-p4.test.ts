@@ -119,7 +119,7 @@ const goodLaunch: LaunchFeatures = {
 };
 
 test('p4 config: version, changelog with the v0 ordering regression, confidence guard 50/50', () => {
-  assert.equal(cfg.version, 'p4-v1');
+  assert.equal(cfg.version, 'p4-v2');
   assert.equal(cfg.status, 'test');
   assert.ok(cfg.changelog.some((l) => /v0 composite/.test(l) && /not rewritten/.test(l)));
   assert.deepEqual(cfg.confidenceMin, { safety: 50, opportunity: 50 });
@@ -216,7 +216,7 @@ test('p4 rows: ordered by Opportunity then Safety, own id prefix and config hash
   const { rows } = p4FlagRows([a, low, b, c], cfg, sha256, NOW_MS);
   const order = [...new Set(rows.map((r) => r.mint.slice(0, 4)))];
   assert.deepEqual(order, ['BBBB', 'CCCC', 'AAAA']);
-  assert.ok(rows.every((r) => r.flagId.startsWith('p4-') && r.configHash === `p4-v1:${sha256}`));
+  assert.ok(rows.every((r) => r.flagId.startsWith('p4-') && r.configHash === `${cfg.version}:${sha256}`));
   // b meets Safe (80/90); a and c only Balanced and Degen.
   assert.deepEqual(rows.filter((r) => r.mint.startsWith('BBBB')).map((r) => r.preset), ['safe', 'balanced', 'degen']);
   assert.deepEqual(rows.filter((r) => r.mint.startsWith('AAAA')).map((r) => r.preset), ['balanced', 'degen']);
@@ -282,7 +282,7 @@ test('p4 cycle: writes nothing before the devnet lock, then its own chained log;
 
   // Anchor this exact config, then run again: rows go to state/discovery/p4 only.
   fs.mkdirSync(path.dirname(rulesLockPath(stateDir)), { recursive: true });
-  fs.writeFileSync(rulesLockPath(stateDir), JSON.stringify({ 'p4-v1': { version: 'p4-v1', hash: sha256, memo: 'm', tx: 'tx', at: '2026-12-05T11:00:00.000Z' } }));
+  fs.writeFileSync(rulesLockPath(stateDir), JSON.stringify({ [cfg.version]: { version: cfg.version, hash: sha256, memo: 'm', tx: 'tx', at: '2026-12-05T11:00:00.000Z' } }));
   const r2 = await runP4Cycle({ ...args, nowMs: NOW_MS + 1000 });
   assert.equal(r2.locked, '2026-12-05T11:00:00.000Z');
   assert.equal(r2.launchCalls, 0); // cached
@@ -297,7 +297,7 @@ test('p4 cycle: writes nothing before the devnet lock, then its own chained log;
   assert.equal(snap.length, 2);
   assert.ok(snap.every((l) => JSON.parse(l).mint === g.mint));
   const latest = JSON.parse(fs.readFileSync(path.join(p4Dir(stateDir), 'latest.json'), 'utf8'));
-  assert.equal(latest.config, 'p4-v1');
+  assert.equal(latest.config, cfg.version);
   assert.equal(latest.tokens.length, 2);
 
   // Cooldown: a third cycle writes no new flag for the same tokens.

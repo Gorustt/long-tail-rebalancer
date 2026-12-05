@@ -243,10 +243,8 @@
   }
   /** The one flow in one tap: the radar's top token, asked for the chosen preset. */
   function tryToken(rd) {
-    var ok = rd.tokens.filter(function (t) { return !t.lowConfidence && !t.nameUnverified && isNum(t.safety) && isNum(t.opportunity); });
-    var trending = ok.filter(function (t) { return isNum(t.trendingRank); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
-    var danger = ok.filter(function (t) { return t.dangers && t.dangers.length > 0; });
-    return { main: trending[0] || ok[0] || null, danger: danger[0] || null };
+    // This cycle's rows only; a token that passes the chosen preset first (text.js demoPick).
+    return TXT.demoPick(rd.tokens, S.preset, rd.generatedAt ? Date.parse(rd.generatedAt) : Date.now(), CYCLE_MS);
   }
   function renderTry(rd) {
     var el = $('try');
@@ -746,7 +744,8 @@
       if (opts.rank && isNum(t.trendingRank)) sub.push('#' + t.trendingRank);
       if (isNum(t.hot5mRank)) sub.push('Hot 5m #' + t.hot5mRank);
       sub.push(shortMint(t.mint));
-      if (t.phase === 'bonding-curve') sub.push('Bonding curve');
+      if (opts.life) sub.push(TXT.lifecycle(t).label);
+      else if (t.phase === 'bonding-curve') sub.push('Bonding curve');
       if (t.scoring === 'light') sub.push('Light scoring');
       var a = ageNow(t);
       if (isNum(a) && a > 24 * 30) sub.push('Older than 30d');
@@ -758,7 +757,7 @@
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
         '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b>' +
         '<span class="vline ' + rv.cls + '"><b>' + esc(rv.word) + '</b> · ' + esc(rv.reason) + '</span>' +
-        '<small>' + esc(sub.join(' · ')) + '</small>' + (alike ? alikeTag(alike) : '') + '</div>' + watchBtn(t.mint) + '</div></td>' +
+        '<small>' + esc(sub.join(' · ')) + '</small>' + (alike ? alikeTag(alike) : '') + funnelTag(t.mint) + '</div>' + watchBtn(t.mint) + '</div></td>' +
         '<td>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
         '<td>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td>' + dots(t) + '</td>' +
@@ -769,6 +768,12 @@
         '<td class="num hide-m">' + usd(t.volumeH24Usd) + '</td>' +
         '<td class="num hide-m">' + fmtAge(a) + (opts.seen ? '<small class="muted"> · seen ' + esc(ago(t.ts)) + '</small>' : '') + '</td></tr>';
     }).join('');
+  }
+  /** What the new-pair filter did with this token in its latest cycle; nothing when it did not see it. */
+  function funnelTag(mint) {
+    var f = TXT.funnelStatus(mint, S.disc && S.disc.funnel);
+    if (!f) return '';
+    return '<small class="fstat ' + f.cls + '" title="New-pair filter, latest cycle">Filter: ' + esc(f.word) + (f.reason ? ' · ' + esc(f.reason) : '') + '</small>';
   }
   /** A GeckoTerminal trending row Guardian has not scored yet (GeckoTerminal's own numbers). */
   function gtRow(it) {
@@ -799,13 +804,13 @@
     if (!entries) return '';
     var h = p && p.horizons['24h'], th = t && t.horizons['24h'];
     var n = (h ? h.n : 0) + (th ? th.n : 0);
-    if (!h || h.tooEarly) return ' Radar p4-v1 (in test): ' + entries + ' flag' + (entries === 1 ? '' : 's') + ' logged, ' + n + ' resolved at 24h, too early to call.';
-    return ' Radar p4-v1 flags (in test), 24h: median ' + (h.medianNetPct > 0 ? '+' : '') + n1(h.medianNetPct) + '% after costs, ' + h.win.k + ' of ' + h.win.n + ' up (95% CI ' + h.win.lo + '-' + h.win.hi + '%), rugs ' + h.rug.k + '.';
+    if (!h || h.tooEarly) return ' Radar p4 (in test): ' + entries + ' flag' + (entries === 1 ? '' : 's') + ' logged, ' + n + ' resolved at 24h, too early to call.';
+    return ' Radar p4 flags (in test), 24h: median ' + (h.medianNetPct > 0 ? '+' : '') + n1(h.medianNetPct) + '% after costs, ' + h.win.k + ' of ' + h.win.n + ' up (95% CI ' + h.win.lo + '-' + h.win.hi + '%), rugs ' + h.rug.k + '.';
   }
   function discTest(rep) {
     return discTest0(rep) + p4Test(rep);
   }
-  /* ---------- New-pair funnel (radar p4-v1, in test) ---------- */
+  /* ---------- New-pair funnel (radar p4, in test; version from latest.json) ---------- */
   var STAGE_NAMES = { alive: 'Alive', safe: 'Safe', organic: 'Organic' };
   function funnelProof(rep) {
     var pr = rep && rep.stageProof;
@@ -834,7 +839,7 @@
       var img = avatar({ mint: t.mint, name: t.name, symbol: t.symbol, imageUrl: t.imageUrl });
       return '<li class="tok">' + img + '<div><b>' + esc((i + 1) + '. ' + (t.symbol || t.name || shortMint(t.mint))) + '</b> <small class="muted">' + esc(isNum(t.score) ? 'score ' + Math.round(t.score) : '') + '</small><br><small>' + esc(t.path) + '</small></div></li>';
     }).join('');
-    return '<div class="card small"><b>New-pair filter (p4-v1, in test)</b><br>This cycle, ' + esc(ago(F.at)) + ': ' + esc(line) + '.' +
+    return '<div class="card small"><b>New-pair filter (' + esc(F.config || 'p4') + ', in test)</b><br>This cycle, ' + esc(ago(F.at)) + ': ' + esc(line) + '.' +
       (nc ? ' ' + nc + ' not checked yet (data not read), so they cannot make the list.' : '') + esc(top) +
       (F.mode === 'limited' ? ' Limited mode: megafilter needs a paid CoinGecko key.' : '') +
       (rows ? '<ol class="plain">' + rows + '</ol>' : '<br>No new pair made it through every stage this cycle.') +
@@ -912,11 +917,22 @@
     if (f === 'disc') {
       html = discHtml(rd);
     } else if (f === 'new') {
-      var recent = pairs.filter(function (t) { return gen - Date.parse(t.ts) <= NEW_RECENT_H * 3600000; });
-      var older = pairs.length - recent.length;
-      var list = S.more ? pairs : recent;
-      html = funnelHtml() + '<p class="radar-note">Pools minutes old, newest first. Holder data is not in yet, so their scores are low-confidence and Guardian answers <b>Not enough data</b> until it is. Watch them here; decide on Trending.</p>' +
-        (list.length ? radarTable(radarRows(list, twins, { seen: true })) : errBox('No new pairs in the last ' + NEW_RECENT_H + ' hours.')) +
+      // Lifecycle chips (New / Near-bond / Migrated), counted over the same window as the list.
+      var life = S.life || 'all';
+      var inLife = function (t) { return life === 'all' || TXT.lifecycle(t).stage === life; };
+      var recentAll = pairs.filter(function (t) { return gen - Date.parse(t.ts) <= NEW_RECENT_H * 3600000; });
+      var pool = S.more ? pairs : recentAll;
+      var lifeN = { all: pool.length, new: 0, nearBond: 0, migrated: 0 };
+      pool.forEach(function (t) { lifeN[TXT.lifecycle(t).stage] += 1; });
+      var lifeChips = [['all', 'All'], ['new', 'New'], ['nearBond', 'Near-bond'], ['migrated', 'Migrated']].map(function (c) {
+        return '<button type="button" class="chip sm' + (life === c[0] ? ' on' : '') + '" data-life="' + c[0] + '">' + esc(c[1]) + ' <small>' + lifeN[c[0]] + '</small></button>';
+      }).join('');
+      var recent = recentAll.filter(inLife);
+      var older = pairs.filter(inLife).length - recent.length;
+      var list = S.more ? pairs.filter(inLife) : recent;
+      html = funnelHtml() + '<div class="chips life" role="group" aria-label="Lifecycle">' + lifeChips + '</div>' +
+        '<p class="radar-note">Pools minutes old, newest first. <b>New</b> is still on a launchpad curve, <b>Near-bond</b> is 70%+ of the way to its pool, <b>Migrated</b> trades in a real pool (pools under 24h also go through the new-pair filter above). Young pools have little holder data, so Guardian often answers <b>Not enough data</b>. Watch them here; decide on Trending.</p>' +
+        (list.length ? radarTable(radarRows(list, twins, { seen: true, life: true })) : errBox(life === 'all' ? 'No new pairs in the last ' + NEW_RECENT_H + ' hours.' : 'None in this group right now.')) +
         moreBtn('radar-more', S.more, older, 'earlier today');
     } else if (f === 'pass' || f === 'danger') {
       var base = rd.tokens.filter(f === 'pass'
@@ -956,6 +972,7 @@
     }
     body.innerHTML = html;
     document.querySelectorAll('[data-tw]').forEach(function (b) { b.addEventListener('click', function () { S.tw = b.getAttribute('data-tw'); store('tw', S.tw); S.more = false; renderRadar(); }); });
+    document.querySelectorAll('[data-life]').forEach(function (b) { b.addEventListener('click', function () { S.life = b.getAttribute('data-life'); renderRadar(); }); });
     var mb = $('radar-more');
     if (mb) mb.addEventListener('click', function () { S.more = !S.more; renderRadar(); });
   }
@@ -1133,7 +1150,7 @@
   function loadStrategy() {
     $('preset-seg').innerHTML = PRESETS.map(function (p) { return '<button type="button" data-p="' + p + '"' + (p === S.preset ? ' class="on"' : '') + '>' + NAMES[p] + '</button>'; }).join('');
     document.querySelectorAll('#preset-seg button').forEach(function (b) {
-      b.addEventListener('click', function () { S.preset = b.getAttribute('data-p'); store('preset', S.preset); loadStrategy(); if (S.radar) renderRadar(); });
+      b.addEventListener('click', function () { S.preset = b.getAttribute('data-p'); store('preset', S.preset); loadStrategy(); if (S.radar) { renderRadar(); renderTry(S.radar); } });
     });
     Promise.all([get('config'), get('backtest'), get('flags'), get('decisions')]).then(function (p) {
       renderPreset(p[0]);
