@@ -22,6 +22,7 @@ import { firstRealVolumeByMint, loadRealVolumeConfig, readRealVolumeRows } from 
 import {
   Candle,
   computeScoreboard,
+  confident,
   Entry,
   loadScoreboardConfig,
   SCOREBOARD_CONFIG_PATH,
@@ -64,6 +65,9 @@ export interface Entries {
   universe: Entry[];
   allowedByPreset: Record<string, Entry[]>;
   refusedByPreset: Record<string, Entry[]>;
+  /** sb2 only: tokens only ever flagged under the confidence bar, and the sb1 group (any first flag). */
+  notEnoughByPreset?: Record<string, Entry[]>;
+  anyFlagByPreset?: Record<string, Entry[]>;
   trending: Entry[];
   realVolume: { mostlyFake: Entry[]; mostlyReal: Entry[]; mixed: Entry[]; notEnough: Entry[] };
   lightSkipped: number;
@@ -101,15 +105,33 @@ export function buildEntries(
 
   const allowedByPreset: Record<string, Entry[]> = {};
   const refusedByPreset: Record<string, Entry[]> = {};
+  const minConf = cfg.groups?.minConfidence;
+  const split = typeof minConf === 'number';
+  const notEnoughByPreset: Record<string, Entry[]> = {};
+  const anyFlagByPreset: Record<string, Entry[]> = {};
+  const flagEntry = (f: FlagRow): Entry => ({
+    ...toEntry(f),
+    scores: { safety: f.safety, safetyConfidence: f.safetyConfidence, opportunity: f.opportunity, opportunityConfidence: f.opportunityConfidence },
+  });
   const flagRows = flags.filter((f) => f.kind === 'flag' && Date.parse(f.ts) <= nowMs).sort((a, b) => a.ts.localeCompare(b.ts));
   for (const preset of FLAG_PRESETS) {
     const mine = flagRows.filter((f) => f.preset === preset);
     const firstFlag = new Map<string, FlagRow>();
+    const firstConfident = new Map<string, FlagRow>();
     for (const f of mine) {
       if ((f.scoring ?? 'full') === 'light') continue;
-      if (!firstFlag.has(f.mint) && f.pool && priced(f.priceUsd)) firstFlag.set(f.mint, f);
+      if (!f.pool || !priced(f.priceUsd)) continue;
+      if (!firstFlag.has(f.mint)) firstFlag.set(f.mint, f);
+      if (split && !firstConfident.has(f.mint) && confident(f, minConf)) firstConfident.set(f.mint, f);
     }
-    allowedByPreset[preset] = [...firstFlag.values()].map(toEntry);
+    if (split) {
+      // sb2: ALLOWED = first confident flag; NOT ENOUGH DATA = never confident; ANY FLAG = the sb1 group.
+      allowedByPreset[preset] = [...firstConfident.values()].map(flagEntry);
+      notEnoughByPreset[preset] = [...firstFlag.values()].filter((f) => !firstConfident.has(f.mint)).map(flagEntry);
+      anyFlagByPreset[preset] = [...firstFlag.values()].map(flagEntry);
+    } else {
+      allowedByPreset[preset] = [...firstFlag.values()].map(toEntry);
+    }
     const flaggedAt = new Map<string, number[]>();
     for (const f of mine) flaggedAt.set(f.mint, [...(flaggedAt.get(f.mint) ?? []), Date.parse(f.ts)]);
     refusedByPreset[preset] = universe.filter((e) => {
@@ -138,7 +160,7 @@ export function buildEntries(
     const v = row.result.verdict;
     (v === 'high' ? realVolume.mostlyFake : v === 'low' ? realVolume.mostlyReal : v === 'mid' ? realVolume.mixed : realVolume.notEnough).push(e);
   }
-  return { universe, allowedByPreset, refusedByPreset, trending, realVolume, lightSkipped: [...lightMints].filter((m) => !first.has(m)).length };
+  return { universe, allowedByPreset, refusedByPreset, ...(split ? { notEnoughByPreset, anyFlagByPreset } : {}), trending, realVolume, lightSkipped: [...lightMints].filter((m) => !first.has(m)).length };
 }
 
 export interface CachedPool {
@@ -183,7 +205,10 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const stateDir = path.resolve(arg(argv, '--stateDir') ?? 'state');
   const out = path.resolve(arg(argv, '--out') ?? path.join(stateDir, 'scoreboard', 'scoreboard.json'));
   const cachePath = path.join(stateDir, 'scoreboard', 'candles.json');
-  const sb = loadScoreboardConfig(path.join(process.cwd(), SCOREBOARD_CONFIG_PATH));
+  // --config: score the same logs under another rules file (e.g. config/scoreboard-sb1.json) for a side-by-side.
+  // --cacheOnly: no CoinGecko calls, only candles already in the cache (offline reproduction; open pools stay open).
+  const sb = loadScoreboardConfig(path.resolve(arg(argv, '--config') ?? path.join(process.cwd(), SCOREBOARD_CONFIG_PATH)));
+  const cacheOnly = argv.includes('--cacheOnly');
   const rv = loadRealVolumeConfig(path.join(process.cwd(), 'config', 'real-volume.json'));
   const cfg = sb.config;
   const nowMs = Date.now();
@@ -197,6 +222,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   );
   const all: Entry[] = [
     ...Object.values(entries.allowedByPreset).flat(),
+    ...Object.values(entries.notEnoughByPreset ?? {}).flat(),
     ...Object.values(entries.refusedByPreset).flat(),
     ...entries.trending,
     ...Object.values(entries.realVolume).flat(),
@@ -212,7 +238,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Priority: ALLOWED pools, then REFUSED, TRENDING, Real Volume, the rest; oldest first within each.
   const rank = new Map<string, number>();
   const groups: Entry[][] = [
-    Object.values(entries.allowedByPreset).flat(),
+    [...Object.values(entries.allowedByPreset).flat(), ...Object.values(entries.notEnoughByPreset ?? {}).flat()],
     Object.values(entries.refusedByPreset).flat(),
     entries.trending,
     Object.values(entries.realVolume).flat(),
@@ -229,7 +255,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
       return true;
     })
     .sort((a, b) => (rank.get(a[0]) ?? 9) - (rank.get(b[0]) ?? 9) || a[1].firstEntryMs - b[1].firstEntryMs)
-    .slice(0, cfg.budget.maxCallsPerRun);
+    .slice(0, cacheOnly ? 0 : cfg.budget.maxCallsPerRun);
   const client = todo.length > 0 ? await resolveClient(buildClient()) : null;
   let failed = 0;
   for (const [pool, n] of todo) {
@@ -252,6 +278,8 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     universe: entries.universe,
     allowedByPreset: entries.allowedByPreset,
     refusedByPreset: entries.refusedByPreset,
+    notEnoughByPreset: entries.notEnoughByPreset,
+    anyFlagByPreset: entries.anyFlagByPreset,
     trending: entries.trending,
     realVolume: entries.realVolume,
     candlesByKey,
@@ -265,7 +293,11 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     realVolumeRules: { version: rv.config.version, hash: rv.hash, lockedAt: lockedAt(lock, rv.config.version, rv.hash), lockTx: lockedAt(lock, rv.config.version, rv.hash) ? lock[rv.config.version].tx : null },
     method:
       `$${cfg.trade.positionUsd} per token at the price Guardian saw, sold at the last 15-min close at or before +${cfg.trade.horizonHours}h on the same pool, ${cfg.trade.costPct}% round-trip cost taken off. ` +
-      `RUG = the pool's low reached ${100 - cfg.rug.priceDropPct}% of the entry within ${cfg.rug.windowHours}h. ALLOWED = first radar flag per preset; REFUSED = scored, never flagged within 24h. ` +
+      `RUG = the pool's low reached ${100 - cfg.rug.priceDropPct}% of the entry within ${cfg.rug.windowHours}h. ` +
+      (typeof cfg.groups?.minConfidence === 'number'
+        ? `ALLOWED = first radar flag per preset with Safety and Opportunity confidence both ${cfg.groups.minConfidence}+; NOT ENOUGH DATA = only ever flagged under ${cfg.groups.minConfidence} (Guardian answered Not enough data); ANY FLAG = both together (the sb1 group). `
+        : 'ALLOWED = first radar flag per preset. ') +
+      `REFUSED = scored, never flagged within 24h. ` +
       `Fewer than ${cfg.report.minResolved} finished trades = too early to call. A claim only when 95% intervals do not overlap.`,
     source: 'CoinGecko onchain /pools/{pool}/ohlcv/minute?aggregate=15 and the radar logs',
     counts: {
@@ -293,6 +325,9 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
       `scoreboard ${p.preset}: ${line('ALLOWED', p.allowed)} [vs buy-all ${p.vsBuyAll}, vs trending ${p.vsTrending}]; ` +
         `${line('REFUSED', p.refused)}; random median $${p.random.medianNetUsd ?? '-'} (${p.random.lowNetUsd ?? '-'}..${p.random.highNetUsd ?? '-'})`,
     );
+    if (p.notEnough && p.anyFlag) {
+      console.log(`scoreboard ${p.preset}: ${line('NOT ENOUGH DATA', p.notEnough)}; ${line('ANY FLAG (sb1 group)', p.anyFlag)}; ${p.cards?.length ?? 0} cards`);
+    }
   }
   if (main6.realVolumeTest) {
     const t = main6.realVolumeTest;

@@ -1,0 +1,41 @@
+{
+  "version": "sb1",
+  "comment": "Guardian Scoreboard rules sb1: what would have happened to $100 in each token. Locked: a change ships as a NEW version (sb2) with a changelog line. The sha256 of this file is anchored on Solana devnet before the first result is read. It only measures the decisions already locked (radar p2-v2, decision d1-v2); it changes none of them.",
+  "changelog": [
+    "sb1 (2026-12-05): first rules, written before any scoreboard number was computed. Horizon, costs and baselines follow the published memecoin studies (Arrow Algo Oct 2026: 6h horizon, most launches dead by 6h; Bitquery Oct 2026: 74% of buyers lose)."
+  ],
+  "universe": {
+    "comment": "Every token Guardian scored with the full signal set (state/snapshots), entered once at its FIRST scored row (time, price, pool). Light-scored tokens are reported apart. Tokens less than `horizonHours` old at evaluation are 'still open' and left out.",
+    "scoring": "full"
+  },
+  "groups": {
+    "comment": "Per preset (Safe, Balanced, Degen): ALLOWED = Guardian wrote a 'flag' row for that preset; entry at the FIRST flag row (time and price). REFUSED = scored but never flagged by that preset within 24h of first sighting; entry at the first scored row."
+  },
+  "baselines": {
+    "comment": "BUY ALL = every token in the universe. RANDOM = 1000 seeded draws (seed 20261205) from the universe, each the size of ALLOWED, reported as median and 2.5-97.5% range. TRENDING = every token seen in CoinGecko trending_pools (universe log), entered at its first appearance, capped at maxTrending per run, newest first.",
+    "randomDraws": 1000,
+    "seed": 20261205,
+    "maxTrending": 60
+  },
+  "trade": {
+    "comment": "$100 per token, bought at the entry price, sold at the close of the last 15-min CoinGecko OHLCV candle at or before entry + horizonHours on the same pool. Round-trip cost costPct (DEX fee + slippage, flat) is taken off every trade. No candle after entry = 'no price after entry', counted apart, never guessed. A token whose pool stopped trading is sold at its last close (a known limit: a pulled pool may not be sellable at all). Continuity guard: the 15-min candle holding the entry must have traded within entryBandMultiple (2x) of the entry price; otherwise the entry price came from another market (pool switch) and the token is counted apart as 'price series mismatch', never scored.",
+    "positionUsd": 100,
+    "horizonHours": 6,
+    "secondaryHorizonHours": 24,
+    "costPct": 3,
+    "entryBandMultiple": 2
+  },
+  "rug": {
+    "comment": "Same price leg as the radar's locked RUG rule: the pool's low reaches 20% of the entry price within 6h.",
+    "priceDropPct": 80,
+    "windowHours": 6
+  },
+  "report": {
+    "comment": "Shown per preset: N, total $ back from N x $100, mean return with bootstrap 95% interval, rug rate with Wilson 95% interval. 'Loss avoided' = the $ result of REFUSED (what Guardian kept you out of). Fewer than minResolved tokens in ALLOWED = 'Too early to call'. A claim that Guardian beats a baseline only when the intervals do not overlap. Earlier half vs later half and before-lock vs live are always shown.",
+    "minResolved": 30
+  },
+  "budget": {
+    "comment": "One 15-min OHLCV call per token (limit 100 = 25h), cached once the token's 24h window is closed. Hard cap per run.",
+    "maxCallsPerRun": 120
+  }
+}

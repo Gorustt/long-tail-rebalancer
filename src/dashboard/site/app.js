@@ -483,9 +483,11 @@
     return h;
   }
 
-  /* ---------- Scoreboard (rules sb1) on the landing ----------
+  /* ---------- Scoreboard (rules sb2) on the landing ----------
      $100 in every token Guardian looked at, 6 hours later: what it
-     allowed, what it refused, and three baselines. Honest when small. */
+     allowed (both confidences 50+), what it only flagged with Not enough
+     data, what it refused, and three baselines. Honest when small.
+     An sb1 export (no notEnough group) still renders as before. */
   function money(v) { return isNum(v) ? (v < 0 ? '−$' : '+$') + Math.abs(Math.round(v)).toLocaleString('en-US') : '—'; }
   function meanTxt(g) {
     if (!g || !g.done) return '—';
@@ -495,6 +497,14 @@
   function sbRow(name, note, g, net) {
     return '<tr><td><b>' + esc(name) + '</b><small>' + esc(note) + '</small></td><td class="num">' + (g ? int(g.done) : '—') + '</td><td class="num">' + meanTxt(g) + '</td>' +
       '<td class="num ' + (isNum(net) ? (net >= 0 ? 'up' : 'down') : '') + '">' + money(net) + '</td><td class="num">' + rugTxt(g) + '</td></tr>';
+  }
+  /** One "at flag → now" card: the scores Guardian saw, the 6h result, the latest close. */
+  function flagCardHtml(c) {
+    var w = TXT.flagCardText(c);
+    return '<div class="fcard"><div class="fc-top"><b>' + esc(c.symbol || shortMint(c.mint)) + '</b><span class="vline ' + w.cls + '"><b>' + esc(w.group) + '</b></span><small>flagged ' + esc(fmtTime(c.ts)) + '</small></div>' +
+      '<div class="fc-kv"><div><small>At flag</small>' + esc(w.atFlag) + '</div>' +
+      '<div><small>6 hours later</small><span class="' + w.sixHCls + '">' + esc(w.sixH) + '</span></div>' +
+      '<div><small>Latest close' + (c.latestAt ? ' (' + esc(fmtTime(c.latestAt)) + ')' : '') + '</small><span class="' + w.nowCls + '">' + esc(w.now) + '</span></div></div></div>';
   }
   function renderScoreboard() {
     var el = $('scoreboard');
@@ -511,8 +521,10 @@
       else verdict = { better: 'Guardian\'s picks beat buying everything it checked (95% intervals apart).', worse: 'Guardian\'s picks did worse than buying everything it checked.', 'no-clear-difference': 'No clear difference from buying everything it checked yet.' }[p.vsBuyAll] || '';
       var refusedNote = isNum(p.lossAvoidedUsd) && p.lossAvoidedUsd < 0 ? 'kept you out of ' + money(p.lossAvoidedUsd).replace('−', '') + ' in losses' : 'scored, never flagged in 24h';
       var rnd = p.random && p.random.draws ? { done: p.random.size, meanReturnPct: null, meanCi: {}, rugs: null } : null;
+      var split = !!(p.notEnough && p.anyFlag);
       var tbl = '<table class="sbt"><thead><tr><th></th><th class="num">Tokens</th><th class="num">Avg per $100</th><th class="num">Net</th><th class="num">Rugs</th></tr></thead><tbody>' +
-        sbRow('Guardian allowed', NAMES[p.preset] + ' preset', p.allowed, p.allowed.netUsd) +
+        sbRow('Guardian allowed', NAMES[p.preset] + ' preset' + (split ? ', both confidences 50+' : ''), p.allowed, p.allowed.netUsd) +
+        (split ? sbRow('Not enough data', 'flagged under 50% confidence; Guardian did not allow', p.notEnough, p.notEnough.netUsd) : '') +
         sbRow('Guardian refused', refusedNote, p.refused, p.refused.netUsd) +
         sbRow('Buy everything checked', 'every token Guardian scored', hz.buyAll, hz.buyAll.netUsd) +
         sbRow('Random picks', p.random && p.random.draws ? 'median of 1,000 draws, range ' + money(p.random.lowNetUsd) + ' to ' + money(p.random.highNetUsd) : 'not enough tokens yet', rnd, p.random ? p.random.medianNetUsd : null) +
@@ -522,10 +534,14 @@
       var rvLine = rv && rv.mostlyFake.done + rv.mostlyReal.done > 0
         ? '<p class="small">Real volume test: rugs ' + rugTxt(rv.mostlyFake) + ' for "Mostly fake" vs ' + rugTxt(rv.mostlyReal) + ' for "Mostly real"' + (rv.rugVerdict === 'too-early' ? ' (too early to call).' : rv.rugVerdict === 'worse' ? ' (fake volume rugs more, intervals apart).' : '.') + '</p>'
         : '';
+      var sb1Line = split && p.anyFlag.done > 0
+        ? '<p class="small muted">Under rules sb1 both groups counted as allowed: ' + int(p.anyFlag.done) + ' tokens, ' + (isNum(p.anyFlag.meanReturnPct) ? pctTxt(p.anyFlag.meanReturnPct) + ' per $100, ' : '') + 'net ' + money(p.anyFlag.netUsd) + '.</p>'
+        : '';
+      var cards = split && p.cards && p.cards.length ? '<h4 class="fc-h">Each call: at the flag, 6 hours later, latest close</h4>' + p.cards.map(flagCardHtml).join('') : '';
       var lock = sb.lockedAt ? 'Rules ' + esc(sb.rulesVersion) + ' locked on devnet ' + esc(fmtTime(sb.lockedAt)) + (sb.lockTx ? ' · <a href="https://explorer.solana.com/tx/' + encodeURIComponent(sb.lockTx) + '?cluster=devnet" target="_blank" rel="noopener">memo ↗</a>' : '') : 'Rules ' + esc(sb.rulesVersion) + ' (devnet lock pending)';
       var live = p.split && p.split.live ? ' · since lock: ' + p.split.live.done + ' finished' : '';
       el.innerHTML = '<h3>Scoreboard</h3><p class="muted small" style="margin:0 0 6px">$100 in each token at the price Guardian saw, sold 6 hours later, 3% trading cost included</p>' +
-        '<p class="verdict-line ' + (p.allowed.done < min ? 'unknown' : p.vsBuyAll === 'better' ? 'allow' : p.vsBuyAll === 'worse' ? 'block' : '') + '">' + esc(verdict) + '</p>' + tbl + rvLine +
+        '<p class="verdict-line ' + (p.allowed.done < min ? 'unknown' : p.vsBuyAll === 'better' ? 'allow' : p.vsBuyAll === 'worse' ? 'block' : '') + '">' + esc(verdict) + '</p>' + tbl + sb1Line + rvLine + cards +
         '<p class="srcline">' + lock + live + ' · updated ' + esc(ago(sb.generatedAt)) + ' · prices: CoinGecko onchain 15-min OHLCV · Data by CoinGecko API</p>';
       el.hidden = false;
     }, function () { el.hidden = true; });

@@ -275,9 +275,10 @@ jobs:
           set +e
           due=$(node -e '
             const fs=require("fs");
-            try { const s=JSON.parse(fs.readFileSync("state/scoreboard/scoreboard.json","utf8")); console.log(Date.now()-Date.parse(s.generatedAt) > 170*60000 ? "yes" : "no"); }
+            try { const s=JSON.parse(fs.readFileSync("state/scoreboard/scoreboard.json","utf8")); const v=JSON.parse(fs.readFileSync("config/scoreboard.json","utf8")).version;
+              console.log(s.rulesVersion !== v || Date.now()-Date.parse(s.generatedAt) > 170*60000 ? "yes" : "no"); }
             catch { console.log("yes"); }')
-          if [ "$due" != 'yes' ]; then echo "scoreboard updated < 3h ago — skipping"; exit 0; fi
+          if [ "$due" != 'yes' ]; then echo "scoreboard updated < 3h ago under the same rules — skipping"; exit 0; fi
           timeout 3m node dist/scripts/scoreboard.js --stateDir state --out state/scoreboard/scoreboard.json
           echo "scoreboard exit code: $?"
 

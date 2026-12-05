@@ -20,12 +20,22 @@ export interface ScoreboardConfig {
   baselines: { randomDraws: number; seed: number; maxTrending: number };
   trade: { positionUsd: number; horizonHours: number; secondaryHorizonHours: number; costPct: number; entryBandMultiple: number };
   rug: { priceDropPct: number; windowHours: number };
-  report: { minResolved: number };
+  report: { minResolved: number; cards?: number };
+  /** sb2: a flag counts as ALLOWED only when both confidences reach this (missing = under). Absent in sb1. */
+  groups?: { minConfidence?: number };
   budget: { maxCallsPerRun: number };
 }
 
 /** A compact 15-min candle: [startSec, high, low, close]. */
 export type Candle = [number, number, number, number];
+
+/** Scores on the radar row an entry was taken from (flag entries only). */
+export interface EntryScores {
+  safety: number | null;
+  safetyConfidence: number | null;
+  opportunity: number | null;
+  opportunityConfidence: number | null;
+}
 
 export interface Entry {
   mint: string;
@@ -33,6 +43,34 @@ export interface Entry {
   pool: string;
   ts: string;
   priceUsd: number;
+  scores?: EntryScores;
+}
+
+/** sb2: both confidences at `min` or more; a missing confidence never passes. */
+export function confident(s: EntryScores | { safetyConfidence: number | null; opportunityConfidence: number | null }, min: number): boolean {
+  const ok = (x: number | null): boolean => typeof x === 'number' && Number.isFinite(x) && x >= min;
+  return ok(s.safetyConfidence) && ok(s.opportunityConfidence);
+}
+
+/**
+ * "At flag -> now" card (GMGN study item 6, SkyEye-style event card):
+ * the scores Guardian saw at the flag, the locked 6h result, and the
+ * latest 15-min close the scoreboard holds for the same pool.
+ */
+export interface FlagCard {
+  mint: string;
+  symbol: string | null;
+  ts: string;
+  group: 'allowed' | 'not-enough-data';
+  entryPriceUsd: number;
+  scores: EntryScores | null;
+  status: TradeStatus;
+  returnPct: number | null;
+  rug: boolean | null;
+  /** Latest close we hold vs the entry, in %; null when no candle after the entry. */
+  latestPct: number | null;
+  /** Start of that candle (ISO). */
+  latestAt: string | null;
 }
 
 export type TradeStatus = 'done' | 'open' | 'no-price' | 'price-mismatch';
@@ -209,6 +247,12 @@ export interface PresetBoard {
   split: { earlier: GroupStats; later: GroupStats; beforeLock: GroupStats; live: GroupStats };
   /** The newest finished ALLOWED trades (up to 8), newest first, for the judge page. */
   recent: TradeResult[];
+  /** sb2: tokens only ever flagged under the confidence bar (Guardian answered Not enough data). */
+  notEnough?: GroupStats;
+  /** sb2: the sb1 ALLOWED group (first flag of any confidence), for the side-by-side view. */
+  anyFlag?: GroupStats;
+  /** sb2: newest finished flags, both groups, newest first. */
+  cards?: FlagCard[];
 }
 
 export interface ScoreboardInput {
@@ -218,6 +262,9 @@ export interface ScoreboardInput {
   universe: Entry[];
   allowedByPreset: Record<string, Entry[]>;
   refusedByPreset: Record<string, Entry[]>;
+  /** sb2 groups (absent = sb1 run). */
+  notEnoughByPreset?: Record<string, Entry[]>;
+  anyFlagByPreset?: Record<string, Entry[]>;
   trending: Entry[];
   /** Real Volume H1 groups (first sighting). */
   realVolume?: { mostlyFake: Entry[]; mostlyReal: Entry[]; mixed: Entry[]; notEnough: Entry[] };
@@ -266,7 +313,23 @@ export function computeScoreboard(input: ScoreboardInput, cfg: ScoreboardConfig,
     const refused = groupStats(refusedR, cfg, seed + 20 + pi);
     const doneAllowed = allowedR.filter((r) => r.status === 'done').sort((a, b) => a.ts.localeCompare(b.ts));
     const half = Math.ceil(doneAllowed.length / 2);
+    const nedR = input.notEnoughByPreset ? ev(input.notEnoughByPreset[preset] ?? []) : null;
+    const sb2 = nedR
+      ? {
+          notEnough: groupStats(nedR, cfg, seed + 80 + pi),
+          anyFlag: groupStats(ev(input.anyFlagByPreset?.[preset] ?? []), cfg, seed + 90 + pi),
+          cards: flagCards(
+            input.allowedByPreset[preset] ?? [],
+            allowedR,
+            input.notEnoughByPreset?.[preset] ?? [],
+            nedR,
+            input.candlesByKey,
+            cfg.report.cards ?? 8,
+          ),
+        }
+      : {};
     return {
+      ...sb2,
       preset,
       allowed,
       refused,
@@ -299,7 +362,45 @@ export function computeScoreboard(input: ScoreboardInput, cfg: ScoreboardConfig,
   return { horizonHours, buyAll, trending, presets, realVolumeTest };
 }
 
+/** Newest finished flags of both sb2 groups as "at flag -> now" cards. */
+export function flagCards(
+  allowed: Entry[],
+  allowedR: TradeResult[],
+  notEnough: Entry[],
+  notEnoughR: TradeResult[],
+  candlesByKey: Map<string, Candle[]>,
+  max: number,
+): FlagCard[] {
+  const rows: FlagCard[] = [];
+  const add = (es: Entry[], rs: TradeResult[], group: FlagCard['group']): void => {
+    es.forEach((e, i) => {
+      const r = rs[i];
+      if (!r || r.status !== 'done') return;
+      const after = (candlesByKey.get(candleKey(e)) ?? []).filter((c) => c[3] > 0 && c[0] * 1000 >= Date.parse(e.ts) - BUCKET_SEC * 1000).sort((a, b) => a[0] - b[0]);
+      const last = after.length > 0 ? after[after.length - 1] : null;
+      rows.push({
+        mint: e.mint,
+        symbol: e.symbol,
+        ts: e.ts,
+        group,
+        entryPriceUsd: e.priceUsd,
+        scores: e.scores ?? null,
+        status: r.status,
+        returnPct: r.returnPct,
+        rug: r.rug,
+        latestPct: last ? r1((last[3] / e.priceUsd - 1) * 100) : null,
+        latestAt: last ? new Date(last[0] * 1000).toISOString() : null,
+      });
+    });
+  };
+  add(allowed, allowedR, 'allowed');
+  add(notEnough, notEnoughR, 'not-enough-data');
+  return rows.sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, Math.max(0, max));
+}
+
 export const SCOREBOARD_CONFIG_PATH = 'config/scoreboard.json';
+/** sb1 as anchored on devnet (5 Dec 2026), kept byte for byte so its memo can still be checked. */
+export const SCOREBOARD_SB1_CONFIG_PATH = 'config/scoreboard-sb1.json';
 
 export interface LoadedScoreboardConfig {
   config: ScoreboardConfig;

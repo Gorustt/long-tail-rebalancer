@@ -12,6 +12,8 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   lookalikes: (rows: unknown[]) => Record<string, { mint: string; name: string; others: number }>;
   netBuys: (m: unknown, w: string) => number | null;
   netBuysText: (m: unknown) => string | null;
+  signedPct: (p: number | null) => string | null;
+  flagCardText: (c: unknown) => { group: string; cls: string; atFlag: string; sixH: string; sixHCls: string; now: string; nowCls: string };
 };
 
 test('presetIn: "safe" as a word is not the Safe preset (judge review bug)', () => {
@@ -88,4 +90,30 @@ test('netBuys: buys minus sells per window, null when a side is missing', () => 
   assert.equal(T.netBuysText(m), 'Net buys 5m −4 · 1h +100');
   assert.equal(T.netBuysText({ buysH1: 1, sellsH1: 1 }), 'Net buys 1h 0');
   assert.equal(T.netBuysText({}), null);
+});
+
+test('signedPct: real minus, one decimal, null when unknown', () => {
+  assert.equal(T.signedPct(12.34), '+12.3%');
+  assert.equal(T.signedPct(-4), '−4%');
+  assert.equal(T.signedPct(0), '0%');
+  assert.equal(T.signedPct(null), null);
+});
+
+test('flagCardText: scores at flag, 6h result after costs, latest close', () => {
+  const base = { mint: 'm', symbol: 'X', ts: '2026-12-05T10:00:00Z', entryPriceUsd: 1, latestAt: '2026-12-05T18:00:00Z' };
+  const won = T.flagCardText({ ...base, group: 'allowed', status: 'done', returnPct: 45.5, rug: false, latestPct: 80,
+    scores: { safety: 81.2, safetyConfidence: 78, opportunity: 53, opportunityConfidence: 100 } });
+  assert.equal(won.group, 'Allowed');
+  assert.equal(won.cls, 'allow');
+  assert.equal(won.atFlag, 'Safety 81 (conf 78) · Opportunity 53 (conf 100)');
+  assert.equal(won.sixH, '+45.5% after costs');
+  assert.equal(won.sixHCls, 'up');
+  assert.equal(won.now, '+80% vs the flag price');
+  const rug = T.flagCardText({ ...base, group: 'not-enough-data', status: 'done', returnPct: -91, rug: true, latestPct: null, scores: null });
+  assert.equal(rug.group, 'Not enough data');
+  assert.equal(rug.cls, 'unknown');
+  assert.equal(rug.atFlag, 'Scores not recorded');
+  assert.equal(rug.sixH, 'Rugged within 6h, −91% after costs');
+  assert.equal(rug.sixHCls, 'down');
+  assert.equal(rug.now, 'No later price');
 });
