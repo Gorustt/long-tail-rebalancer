@@ -102,12 +102,24 @@ Run it: `npm run watch:replay` (needs `COINGECKO_API_KEY`), or the
    - `TELEGRAM_BOT_TOKEN`: the token
    - `TELEGRAM_CHAT_ID`: the chat id (the bot only obeys this chat)
    - `WATCH_WALLET` (optional): a wallet address to watch, read-only
-4. Optional, for the Strategy screen's link: Variables →
-   `GUARDIAN_BOT_USERNAME`, your bot's name without the `@`.
+4. Optional, for the hand-over link on the Wallet and Strategy screens:
+   Variables → `GUARDIAN_BOT_USERNAME`, your bot's name without the `@`.
+   It is public (it goes into `snapshot/watch.json`); the bot still
+   obeys only your chat.
 
 Bot commands: `/watch <token> [usd]`, `/unwatch <token>`, `/list`,
 `/help`. The Strategy link is `https://t.me/<bot>?start=watch_<token>`
 (or `watch_<token>_<usd>`).
+
+## The Wallet screen
+
+`src/dashboard/site/wallet.js` draws the Wallet tab from
+`snapshot/watch.json`: the demo bag with each token's level, reasons,
+"Not checked" list and quote-only exit price; recent alerts; the replay
+with its real N, 95% intervals and "too early to call" label; and the
+devnet proof. The dashboard mounts it with
+`window.GuardianWallet.mount(rootEl, get)`. Your bought tokens and your
+wallet never appear there.
 
 ## Run it locally
 

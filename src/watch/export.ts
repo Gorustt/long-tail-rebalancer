@@ -11,7 +11,7 @@
  *                 notChecked, priceUsd, liquidityUsd, changeSinceFlagPct,
  *                 exitQuote, lastCheckAt, lastAlertAt }],
  *     alerts: [ last 50 alert rows, newest first ],
- *     replay: <state/watch/replay.json or null> }
+ *     replay: <state/watch/replay.json or null>, botUsername }
  */
 import * as fs from 'fs';
 import * as path from 'path';
@@ -86,6 +86,8 @@ export function buildWatchSnapshot(stateDir: string, configPath: string, nowMs: 
     targets,
     alerts,
     replay,
+    /** Public name of the owner's Telegram bot (repo variable GUARDIAN_BOT_USERNAME), for the Wallet screen's hand-over link. */
+    botUsername: /^[A-Za-z0-9_]{5,32}$/.test(process.env.GUARDIAN_BOT_USERNAME ?? '') ? process.env.GUARDIAN_BOT_USERNAME : null,
     dataBy: 'CoinGecko API',
   };
 }

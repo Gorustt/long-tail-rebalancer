@@ -250,6 +250,8 @@ jobs:
 
       - name: Export the judge Snapshot
         if: steps.data.outputs.ok == 'true'
+        env:
+          GUARDIAN_BOT_USERNAME: ${{ vars.GUARDIAN_BOT_USERNAME }}
         run: |
           node dist/scripts/export-snapshot.js --stateDir state --out snapshot
           node dist/src/watch/export.js --stateDir state --out snapshot
