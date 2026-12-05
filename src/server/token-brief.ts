@@ -261,14 +261,14 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
     if (mine === null || med === null || vals.length < 3) return;
     peerLines.push(`${label}: ${fmt(mine)}; a typical trending token has ${fmt(med)}`);
   };
-  cmp('Money in the pool', isNum(t.liquidityUsd) ? t.liquidityUsd : null, peerSet.map((p) => p.liquidityUsd), fmtUsd);
+  cmp('Liquidity', isNum(t.liquidityUsd) ? t.liquidityUsd : null, peerSet.map((p) => p.liquidityUsd), fmtUsd);
   cmp('Holders', holders, peerSet.map((p) => (isNum(p.holders) ? p.holders : p.info?.holdersCount ?? null)), int);
   cmp('Safety', isNum(t.safety) ? t.safety : null, peerSet.map((p) => (p.lowConfidence ? null : p.safety)), (n) => String(Math.round(n * 10) / 10));
 
   // What Guardian would watch after you buy (fade rules of the config, with this token's levels).
   const f = cfg.opportunity.fade;
   const watch: string[] = [];
-  if (isNum(t.liquidityUsd)) watch.push(`Money in the pool drops ${Math.abs(f.liquidityDownPct)}%, under ${fmtUsd(t.liquidityUsd * (1 + f.liquidityDownPct / 100))}`);
+  if (isNum(t.liquidityUsd)) watch.push(`Liquidity drops ${Math.abs(f.liquidityDownPct)}%, under ${fmtUsd(t.liquidityUsd * (1 + f.liquidityDownPct / 100))}`);
   if (isNum(t.priceUsd)) watch.push(`Price falls ${Math.abs(f.priceVsPeakPct)}% from its peak (by ${fmtUsd(t.priceUsd * (1 + f.priceVsPeakPct / 100))} at the latest)`);
   watch.push(`Trading volume drops ${f.volumeDownPolls} checks in a row`);
   if (holders !== null) watch.push(`Holder count starts falling (now ${int(holders)})`);
@@ -284,11 +284,11 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   d('Price', money(pool?.priceUsd ?? t.priceUsd), 'GeckoTerminal');
   d('Liquidity', money(pool?.reserveUsd ?? t.liquidityUsd), 'GeckoTerminal');
   d('Volume 24h', money(w?.h24.volumeUsd ?? t.volumeH24Usd), 'GeckoTerminal');
-  d('Market cap', money(pool?.marketCapUsd ?? t.marketCapUsd), 'GeckoTerminal');
+  d('MC', money(pool?.marketCapUsd ?? t.marketCapUsd), 'GeckoTerminal');
   d('Holders', holders !== null ? int(holders) : null, 'GeckoTerminal');
   d('Top 10 holders', top10 !== null ? pct(top10) : null, 'GeckoTerminal');
   d('Largest holder', isNum(top1) ? pct(top1) : null, 'GeckoTerminal');
-  d('Pool age', t.phase === 'bonding-curve' ? 'on bonding curve' : isNum(t.ageHours) ? age(t.ageHours) : null, 'GeckoTerminal');
+  d('Age', t.phase === 'bonding-curve' ? 'on bonding curve' : isNum(t.ageHours) ? age(t.ageHours) : null, 'GeckoTerminal');
   d('Change 5m / 1h / 6h / 24h', w ? `${chg(w.m5.priceChangePct)} / ${chg(w.h1.priceChangePct)} / ${chg(w.h6.priceChangePct)} / ${chg(w.h24.priceChangePct)}` : m && (isNum(m.chg1h) || isNum(m.chg24h)) ? `${chg(m.chg5m)} / ${chg(m.chg1h)} / — / ${chg(m.chg24h)}` : null, 'GeckoTerminal');
   d('Buyers vs sellers 1h', m && isNum(m.buyersH1) && isNum(m.sellersH1) ? `${int(m.buyersH1)} vs ${int(m.sellersH1)}` : null, 'GeckoTerminal');
   d('Buys vs sells 24h', w && isNum(w.h24.buys) && isNum(w.h24.sells) ? `${int(w.h24.buys)} vs ${int(w.h24.sells)}` : null, 'GeckoTerminal');
@@ -302,21 +302,21 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   // Dev line (GMGN study item 5): holding now, the wallet, and the
   // launches Guardian saw from it. "Sold" is never claimed: 0% now can
   // also mean the developer never bought.
-  d('Developer holds', isNum(info?.devHoldingPct) ? `${pct(info?.devHoldingPct as number)}${(info?.devHoldingPct as number) === 0 ? ' now (sold, or never bought)' : ' now'}` : null, 'CoinGecko token info');
+  d('Dev holds', isNum(info?.devHoldingPct) ? `${pct(info?.devHoldingPct as number)}${(info?.devHoldingPct as number) === 0 ? ' now (sold, or never bought)' : ' now'}` : null, 'CoinGecko token info');
   d('Developer wallet', info?.devAddress ? `${info.devAddress.slice(0, 4)}…${info.devAddress.slice(-4)}` : null, 'CoinGecko token info');
   d('Launches by this wallet', isNum(t.devLaunchesSeen) && info?.devAddress ? `${int(t.devLaunchesSeen)} among the tokens Guardian read in 48h` : null, 'Guardian log');
   d('Net buys 5m / 1h', m && (isNum(m.buysM5) || isNum(m.buysH1)) ? `${netTxt(m.buysM5, m.sellsM5)} / ${netTxt(m.buysH1, m.sellsH1)} (buys minus sells)` : null, 'GeckoTerminal');
   const gp = info?.gtParts;
   d('GT trust score', isNum(info?.gtScore) ? `${Math.round(info?.gtScore as number)} / 100${gp ? ` (pool ${Math.round(gp.pool ?? 0)}, transactions ${Math.round(gp.transaction ?? 0)}, creation ${Math.round(gp.creation ?? 0)}, info ${Math.round(gp.info ?? 0)}, holders ${Math.round(gp.holders ?? 0)})` : ''}` : null, 'CoinGecko token info');
-  d('Honeypot flag', info?.honeypot === 'yes' ? 'Flagged' : info?.honeypot === 'no' ? 'Not flagged' : null, 'CoinGecko token info');
+  d('Honeypot check', info?.honeypot === 'yes' ? 'Fail' : info?.honeypot === 'no' ? 'Pass' : null, 'CoinGecko token info');
   const auth = (active: boolean, revoked: boolean, cg: boolean | null | undefined): string | null =>
     active ? 'Active' : revoked ? 'Revoked' : cg === true ? 'Active' : cg === false ? 'Revoked' : null;
   const mintA = auth((t.dangers ?? []).includes('mintAuthorityActive'), has(/^Mint authority revoked/), info?.mintAuthority);
   d('Mint authority', mintA, (t.dangers ?? []).includes('mintAuthorityActive') || has(/^Mint authority revoked/) ? 'Solana RPC' : 'CoinGecko token info');
   const frzA = auth((t.dangers ?? []).includes('freezeAuthorityActive'), has(/^Freeze authority revoked/), info?.freezeAuthority);
   d('Freeze authority', frzA, (t.dangers ?? []).includes('freezeAuthorityActive') || has(/^Freeze authority revoked/) ? 'Solana RPC' : 'CoinGecko token info');
-  if (gtLockPct !== null) d('Liquidity lock', `${pct(gtLockPct)} of the pool locked`, 'GeckoTerminal');
-  else d('Liquidity lock', (t.dangers ?? []).includes('lpCreatorHeldUnlocked') ? 'Creator-held, unlocked' : has(/^LP burned\/locked/) ? 'Burned or locked' : null, 'Solana RPC');
+  if (gtLockPct !== null) d('LP burned', `${pct(gtLockPct)} of the pool locked`, 'GeckoTerminal');
+  else d('LP burned', (t.dangers ?? []).includes('lpCreatorHeldUnlocked') ? 'No, LP not burned' : has(/^LP burned\/locked/) ? 'Yes' : null, 'Solana RPC');
   const links = info?.links;
   d('Socials', info ? (info.hasSocials ? [links?.websites.length ? 'website' : null, links?.twitter ? 'X' : null, links?.telegram ? 'Telegram' : null, links?.discord ? 'Discord' : null].filter(Boolean).join(', ') || 'Listed' : 'None listed') : null, 'CoinGecko token info');
   d('Trending rank', isNum(t.trendingRank) ? `#${t.trendingRank}` : null, 'GeckoTerminal');

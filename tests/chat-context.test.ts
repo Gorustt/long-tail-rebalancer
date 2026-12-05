@@ -175,7 +175,7 @@ test('radar section shows the P2 Safety/Opportunity and labels the v0 composite 
   token.trendingRank = 1;
   writeSnapshot(dir, snap);
   const ctx = buildChatContext(dir, policyFile());
-  assert.match(ctx.radar, /SI.*Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)/);
+  assert.match(ctx.radar, /SI.*Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 66\.7\)/);
   assert.match(ctx.radar, /v0 composite 89\.1 \(PROVISIONAL, NOT the Safety score\)/);
   assert.match(ctx.radar, /v0 components \(NOT Safety reasons\) M:85/);
   assert.match(ctx.radar, /trending rank 1/);

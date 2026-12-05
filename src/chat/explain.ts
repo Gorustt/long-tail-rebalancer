@@ -93,7 +93,7 @@ export function explainMessages(t: ExplainToken): ChatMessage[] {
   const lines: string[] = [];
   lines.push(`Token: ${t.symbol ?? 'unknown'}${t.name && t.name !== t.symbol ? ` (${t.name})` : ''}`);
   if (isNum(t.trendingRank)) lines.push(`Trending on CoinGecko today: #${t.trendingRank}`);
-  if (isNum(t.ageHours)) lines.push(`Pool age: ${t.ageHours < 48 ? `${Math.round(t.ageHours)} hours` : `${Math.round(t.ageHours / 24)} days`}`);
+  if (isNum(t.ageHours)) lines.push(`Age: ${t.ageHours < 48 ? `${Math.round(t.ageHours)} hours` : `${Math.round(t.ageHours / 24)} days`}`);
   if (isNum(t.safetyConfidence) && t.safetyConfidence < 50) lines.push('Safety: not enough data to judge');
   else if (isNum(t.safety)) lines.push(`Safety score: ${Math.round(t.safety)} of 100`);
   if (isNum(t.opportunityConfidence) && t.opportunityConfidence < 50) lines.push('Momentum: not enough data to judge');

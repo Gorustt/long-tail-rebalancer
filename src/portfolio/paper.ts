@@ -204,7 +204,7 @@ export function exitReason(p: Position, q: Quote | undefined, inp: RunInputs, cf
   const chg = (q.priceUsd / p.entryPrice - 1) * 100;
   if (chg <= x.stopLossPct) return { reason: `Stop loss: price ${Math.round(chg)}% since the buy` };
   if (p.entryPool && q.poolUsd !== null && (q.poolUsd / p.entryPool - 1) * 100 <= x.poolDropPct) {
-    return { reason: `Pool money fell ${Math.round((q.poolUsd / p.entryPool - 1) * 100)}% since the buy` };
+    return { reason: `Liquidity fell ${Math.round((q.poolUsd / p.entryPool - 1) * 100)}% since the buy` };
   }
   if (chg >= x.takeProfitPct) return { reason: `Take profit: price +${Math.round(chg)}% since the buy` };
   if (heldH >= x.maxHoldHours) return { reason: `Time limit: held ${x.maxHoldHours} hours` };

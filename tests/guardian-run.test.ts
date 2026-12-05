@@ -117,9 +117,9 @@ test('fields keep the raw response value and format it for display', () => {
 });
 
 test('verdict word maps Guardian outputs: skip, worth watching, risky, not enough data, avoid', () => {
-  assert.equal(build().verdict.word, 'Skip for now');
-  assert.equal(build({ presets: { balanced: { verdict: 'pass', reason: 'passes' } } }).verdict.word, 'Worth watching');
-  assert.equal(build({ presets: { balanced: { verdict: 'fail', reason: 'Safety 60 < 70', failedOn: 'safety' } } }).verdict.word, 'Risky');
+  assert.equal(build().verdict.word, 'Wait');
+  assert.equal(build({ presets: { balanced: { verdict: 'pass', reason: 'passes' } } }).verdict.word, 'Pass');
+  assert.equal(build({ presets: { balanced: { verdict: 'fail', reason: 'Safety 60 < 70', failedOn: 'safety' } } }).verdict.word, 'Avoid');
   assert.equal(build({ lowConfidence: true }).verdict.word, 'Not enough data');
   const d = build({ dangers: [{ kind: 'freeze', text: 'Freeze authority still active' }] });
   assert.equal(d.verdict.word, 'Avoid');
@@ -132,7 +132,7 @@ test('farm checks (p4-v3, in test): 39 equal balances and a thin pool give Avoid
   assert.match(r.steps.find((s) => s.call === 'holders')!.brief.join('|'), /too little to sell into/);
   // The thin-pool check is for pools under a day old (old tokens spread liquidity over many pools).
   const old = build({ presets: { balanced: { verdict: 'pass', reason: 'passes' } } }, { pool: ok(`/onchain/networks/solana/pools/${POOL}`, poolBody('280000000', '1040000')), holders: ok('/h', { data: { attributes: { holders: [{ address: POOL, label: 'LP', percentage: '0.5' }, ...holdersBody(false).data.attributes.holders.slice(1)] } } }) });
-  assert.equal(old.verdict.word, 'Worth watching');
+  assert.equal(old.verdict.word, 'Pass');
   const h = r.calls.find((c) => c.id === 'holders')!;
   assert.equal(h.fields.find((f) => f.key === 'equal')!.raw, 39);
   assert.equal(h.fields.find((f) => f.key === 'poolShare')!.raw, 0.19);

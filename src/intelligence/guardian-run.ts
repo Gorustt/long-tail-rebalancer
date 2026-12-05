@@ -56,7 +56,7 @@ export interface RunStep {
   brief: RunPart[];
 }
 
-export type VerdictWord = 'Avoid' | 'Risky' | 'Skip for now' | 'Worth watching' | 'Not enough data';
+export type VerdictWord = 'Avoid' | 'Wait' | 'Pass' | 'Not enough data';
 
 export interface GuardianRun {
   v: 1;
@@ -206,7 +206,7 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
       field('fdv', 'FDV', 'data.attributes.fdv_usd', pa.fdv_usd, fmtUsd),
       field('vol24', 'Volume 24h', 'data.attributes.volume_usd.h24', rec(pa.volume_usd)?.h24, fmtUsd),
       field('buyers24', 'Buyers 24h', 'data.attributes.transactions.h24.buyers', rec(rec(pa.transactions)?.h24)?.buyers, fmtInt),
-      ageH === null ? null : { key: 'age', label: 'Pool age', path: 'now − data.attributes.pool_created_at', raw: pa.pool_created_at as string, display: ageH >= 48 ? `${Math.round(ageH / 24)} days` : `${Math.max(0, Math.round(ageH))}h` },
+      ageH === null ? null : { key: 'age', label: 'Age', path: 'now − data.attributes.pool_created_at', raw: pa.pool_created_at as string, display: ageH >= 48 ? `${Math.round(ageH / 24)} days` : `${Math.max(0, Math.round(ageH))}h` },
     ]),
   );
   const poolBrief: RunPart[] = [];
@@ -232,7 +232,7 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
       authority('freeze', ia.freeze_authority),
       field('holders', 'Holders', 'data.attributes.holders.count', hold?.count, fmtInt),
       field('top10', 'Top 10 holders own', 'data.attributes.holders.distribution_percentage.top_10', rec(hold?.distribution_percentage)?.top_10, (n) => fmtPct(n)),
-      field('dev', 'Developer holds', 'data.attributes.developer_holding_percentage', ia.developer_holding_percentage, (n) => fmtPct(n)),
+      field('dev', 'Dev holds', 'data.attributes.developer_holding_percentage', ia.developer_holding_percentage, (n) => fmtPct(n)),
     ]),
   );
   const infoBrief: RunPart[] = [];
@@ -366,13 +366,13 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
       ? ['Only ', ref('guardian', low), ' of the ', low === 'safetyConf' ? 'safety' : 'upside', ' checks could run, so Guardian won\'t guess.']
       : ['Too few checks could run, so Guardian won\'t guess.'];
   } else if (bal?.verdict === 'pass') {
-    word = 'Worth watching';
+    word = 'Pass';
     reason = ['It clears the Balanced setting, and Guardian found no danger sign. Safety is a screening signal, not a guarantee.'];
   } else if (bal?.failedOn === 'safety') {
-    word = 'Risky';
+    word = 'Avoid';
     reason = has('guardian', 'safetyMin') ? ['Its safety score ', ref('guardian', 'safety'), ' is under the ', ref('guardian', 'safetyMin'), ' the Balanced setting wants.'] : ['Its safety score is too low for the Balanced setting.'];
   } else {
-    word = 'Skip for now';
+    word = 'Wait';
     reason = has('guardian', 'oppMin') ? ['No danger sign, but its upside score ', ref('guardian', 'opp'), ' is under the ', ref('guardian', 'oppMin'), ' the Balanced setting wants.'] : ['No danger sign, but no strong setup either.'];
   }
 

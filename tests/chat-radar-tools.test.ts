@@ -899,7 +899,7 @@ test('system prompt carries the P3 answer rules (English, Safety + confidence, L
   assert.match(SYSTEM_PROMPT, /Never write "is safe" or "is not safe"/);
   assert.match(SYSTEM_PROMPT, /passes the Balanced preset/);
   assert.match(SYSTEM_PROMPT, /fails the Safe preset/);
-  assert.match(SYSTEM_PROMPT, /do not compare Safety or Opportunity numbers against thresholds yourself/);
+  assert.match(SYSTEM_PROMPT, /do not compare Safety or Upside numbers against thresholds yourself/);
   assert.doesNotMatch(SYSTEM_PROMPT, /never call the token safe/);
 });
 
@@ -1179,8 +1179,8 @@ test('engine: the trending answer starts with the engine-rendered list, the mode
   assert.equal(result.engine, 'llm');
   // The engine's list is byte-identical to the tool data (the
   // 2026-12-05 Jesus 66.7 mis-copy cannot happen again).
-  assert.match(result.answer, /1\. BB84: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)/);
-  assert.match(result.answer, /2\. QI: Safety 100 \(confidence 66\.7\), Opportunity 60\.3 \(confidence 66\.7\)/);
+  assert.match(result.answer, /1\. BB84: Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 66\.7\)/);
+  assert.match(result.answer, /2\. QI: Safety 100 \(confidence 66\.7\), Upside 60\.3 \(confidence 66\.7\)/);
   assert.ok(result.answer.indexOf('1. BB84') < result.answer.indexOf('BB84 leads the list'), 'the list comes before the model summary');
   assert.match(result.answer, /BB84 leads the list, followed by QI\./);
 });
@@ -1196,10 +1196,10 @@ test('engine: the flag-history grounding carries WIB times and the current snaps
   // and the cite-both rule) rides with the grounding. d1-v2: every
   // Safety/Opportunity number carries its confidence.
   assert.match(userMessage.content, /Flag history for BB84 \(times are WIB/);
-  assert.match(userMessage.content, /Balanced flagged: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 50\)\./);
-  assert.match(userMessage.content, /Current snapshot: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)\./);
+  assert.match(userMessage.content, /Balanced flagged: Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 50\)\./);
+  assert.match(userMessage.content, /Current snapshot: Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 66\.7\)\./);
   assert.match(userMessage.content, /When you cite a flag-history figure, always give its time in WIB/);
-  assert.match(userMessage.content, /Opportunity 70\.8 at 01:25 WIB, now 61\.6/);
+  assert.match(userMessage.content, /Upside 70\.8 at 01:25 WIB, now 61\.6/);
 });
 
 test('engine: a weak symbol match ("right") never hijacks a trending question â€” the list wins', async () => {
@@ -1216,7 +1216,7 @@ test('engine: a weak symbol match ("right") never hijacks a trending question â€
   assert.doesNotMatch(userMessage.content, /Grounded token data for right/);
   assert.match(userMessage.content, /Grounded radar data/);
   assert.match(userMessage.content, /get_trending result:/);
-  assert.match(result.answer, /1\. BB84: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)/);
+  assert.match(result.answer, /1\. BB84: Safety 80 \(confidence 50\), Upside 70\.8 \(confidence 66\.7\)/);
 });
 
 test('engine: a strong token match still wins over a preset mention ("Why was BB84 blocked for the Safe preset?")', async () => {

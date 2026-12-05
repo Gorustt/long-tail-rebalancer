@@ -92,7 +92,7 @@ export function renderTokenDataAnswer(tokenResult: unknown, flagResult: unknown,
   const safety = obj(t.safety);
   const opp = obj(t.opportunity);
   const lines: string[] = [];
-  lines.push(`**${name}** · ${scorePart('Safety', safety)} · ${scorePart('Opportunity', opp)}`);
+  lines.push(`**${name}** · ${scorePart('Safety', safety)} · ${scorePart('Upside', opp)}`);
   if (typeof t.confidenceLabel === 'string' && t.confidenceLabel !== '') lines.push(t.confidenceLabel);
   const presets = obj(t.presets);
   if (presets !== null) {

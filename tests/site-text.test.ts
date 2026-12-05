@@ -64,9 +64,9 @@ test('replayLabel: a flag under 50% confidence reads as Not enough data, never a
 
 test('rowVerdict: one word and one reason, danger first, then missing data, then the preset (GMGN study item 1)', () => {
   const pass = { safety: 80, opportunity: 70, safetyConfidence: 90, opportunityConfidence: 80, presets: { balanced: { verdict: 'pass' } }, brief: { greens: [{ text: 'Deep liquidity $300K' }], reds: [] } };
-  assert.deepEqual(T.rowVerdict(pass, 'balanced'), { word: 'Looks OK', cls: 'allow', reason: 'Deep liquidity $300K' });
+  assert.deepEqual(T.rowVerdict(pass, 'balanced'), { word: 'Pass', cls: 'allow', reason: 'Deep liquidity $300K' });
   const fail = { ...pass, presets: { balanced: { verdict: 'fail' } }, brief: { greens: [], reds: [{ text: 'Thin liquidity $3.5K' }] } };
-  assert.deepEqual(T.rowVerdict(fail, 'balanced'), { word: 'Not for Balanced', cls: 'block', reason: 'Thin liquidity $3.5K', gap: null });
+  assert.deepEqual(T.rowVerdict(fail, 'balanced'), { word: 'Wait', cls: 'wait', reason: 'Thin liquidity $3.5K', gap: null });
   assert.equal(T.presetGap({ verdict: 'fail', reason: 'Opportunity 54.2 (confidence 80) < 60' }), 'Upside 54, needs 60');
   assert.equal(T.rowVerdict({ ...fail, presets: { safe: { verdict: 'fail' } }, brief: {} }, 'safe').reason, 'Scores under the Safe bar');
   const low = { ...pass, lowConfidence: true, safetyConfidence: 28.6, opportunityConfidence: 45, brief: { notChecked: ['top-10 holder share'] } };
@@ -199,7 +199,7 @@ test('lookAgain: a minutes-old token is "too new to check" until its last look, 
   assert.equal(T.lookAgain({ ...t, looks: 3 }, now), null);
   assert.equal(T.lookAgain({ ...t, firstSeenAt: '2026-12-05T10:00:00Z' }, now), null);
   assert.equal(T.lookAgain({ ...t, ageHours: 30 }, now), null);
-  assert.equal(T.rowVerdict({ ...t, firstSeenAt: new Date().toISOString() }, 'balanced').word, 'Too new to check');
+  assert.equal(T.rowVerdict({ ...t, firstSeenAt: new Date().toISOString() }, 'balanced').word, 'Not enough data');
 });
 
 test('riskCue: warning numbers are amber or red, never green', () => {
@@ -246,4 +246,22 @@ test('site: app.js declares each top-level function once (a later copy would sil
   const names = [...src.matchAll(/^ {2}function (\w+)\(/gm)].map((m) => m[1]);
   const dup = names.filter((n, i) => names.indexOf(n) !== i);
   assert.deepEqual(dup, []);
+});
+
+test('every GuardianText function the site calls is exported', () => {
+  const fs = require('fs') as typeof import('fs');
+  const api = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js')) as Record<string, unknown>;
+  for (const f of ['app.js', 'wallet.js']) {
+    const src = fs.readFileSync(path.join(process.cwd(), 'src', 'dashboard', 'site', f), 'utf8');
+    const used = new Set([...src.matchAll(/\bTXT\.([A-Za-z_]+)/g)].map((m) => m[1]));
+    for (const name of used) assert.ok(name in api, `${f} uses TXT.${name}, which text.js does not export`);
+  }
+});
+
+test('exitCap: biggest sell under 5% loss, or a plain warning', () => {
+  const T2 = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js')) as { exitCap: (s: unknown) => string | null };
+  assert.equal(T2.exitCap([{ usd: 100, route: true, lossPct: 0.2 }, { usd: 1000, route: true, lossPct: 0.7 }, { usd: 10000, route: true, lossPct: 9 }]), 'Can exit up to ~$1,000 with under 5% loss');
+  assert.equal(T2.exitCap([{ usd: 100, route: true, lossPct: 6 }, { usd: 1000, route: true, lossPct: 27 }]), 'Even a $100 sell loses 5% or more');
+  assert.equal(T2.exitCap([{ usd: 100, route: false }]), null);
+  assert.equal(T2.exitCap(undefined), null);
 });

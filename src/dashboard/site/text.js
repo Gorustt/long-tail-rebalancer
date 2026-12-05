@@ -115,12 +115,12 @@
       var conf = num(sc) && num(oc) ? Math.min(sc, oc) : num(sc) ? sc : num(oc) ? oc : null;
       var miss = (b.notChecked && b.notChecked[0]) || (t.notChecked && t.notChecked[0]) || null;
       var again = lookAgain(t);
-      if (again) return { word: 'Too new to check', cls: 'unknown', reason: again };
+      if (again) return { word: 'Not enough data', cls: 'unknown', reason: again };
       return { word: 'Not enough data', cls: 'unknown', reason: miss ? 'Missing ' + miss + ', so Guardian won\'t guess' : conf !== null ? 'Only ' + r0(conf) + '% of the checks could run, so Guardian won\'t guess' : 'Too few checks could run, so Guardian won\'t guess' };
     }
-    if (v.verdict === 'pass') return { word: 'Looks OK', cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Opportunity ' + r0(t.opportunity) };
+    if (v.verdict === 'pass') return { word: 'Pass', cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Upside ' + r0(t.opportunity) };
     var gap = presetGap(v);
-    return { word: 'Not for ' + P, cls: 'block', reason: gap || (reds.length ? reds[0].text : 'Scores under the ' + P + ' bar'), gap: gap };
+    return { word: 'Wait', cls: 'wait', reason: gap || (reds.length ? reds[0].text : 'Scores under the ' + P + ' bar'), gap: gap };
   }
   /**
    * Why a preset said no, in plain words, from the engine's own reason
@@ -226,7 +226,7 @@
   // Upside (Opportunity) weights: the locked config/radar.json opportunity.weights
   // (tests/site-text.test.ts checks they match).
   var UPSIDE_WEIGHTS = { age: 15, buySellRatio: 10, holderGrowth: 20, liquidityTrend: 10, trending: 5, txTrend: 10, uniqueBuyers: 15, volumeTrend: 15 };
-  var UPSIDE_LABELS = { age: 'Young pool', buySellRatio: 'Buys vs sells', holderGrowth: 'Holder growth', liquidityTrend: 'Pool money trend', trending: 'Trending', txTrend: 'Trade count trend', uniqueBuyers: 'Distinct buyers', volumeTrend: 'Volume trend' };
+  var UPSIDE_LABELS = { age: 'Young pool', buySellRatio: 'Buys vs sells', holderGrowth: 'Holder growth', liquidityTrend: 'Liquidity trend', trending: 'Trending', txTrend: 'Trade count trend', uniqueBuyers: 'Distinct buyers', volumeTrend: 'Volume trend' };
   /**
    * The points behind Safety and Upside, from what the radar already carries:
    * Safety starts at 100, loses the points named in its reasons, then any cap;
@@ -346,9 +346,21 @@
     return { main: pass[0] || all[0] || null, passes: !!pass[0], danger: danger[0] || null };
   }
 
+
+  /**
+   * P0-4: the biggest tested sell that loses under 5%, from the Jupiter
+   * sell quotes ({usd, route, receiveUsd, lossPct}). null when nothing was quoted.
+   */
+  function exitCap(sizes) {
+    var ok = (sizes || []).filter(function (q) { return q && q.route && num(q.lossPct) && num(q.usd); });
+    if (!ok.length) return null;
+    var under = ok.filter(function (q) { return q.lossPct < 5; }).sort(function (a, b) { return b.usd - a.usd; })[0];
+    if (!under) return 'Even a $' + Number(Math.min.apply(null, ok.map(function (q) { return q.usd; }))).toLocaleString('en-US') + ' sell loses 5% or more';
+    return 'Can exit up to ~$' + Number(under.usd).toLocaleString('en-US') + ' with under 5% loss';
+  }
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
     rowVerdict: rowVerdict, presetGap: presetGap, scoreWords: scoreWords, scoreBreakdown: scoreBreakdown, UPSIDE_WEIGHTS: UPSIDE_WEIGHTS, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
-    signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
+    signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick, plainReason: plainReason, exitCap: exitCap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;
 })(typeof window !== 'undefined' ? window : this);
