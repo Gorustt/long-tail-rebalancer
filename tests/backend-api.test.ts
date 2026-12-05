@@ -145,8 +145,17 @@ async function startServer(opts: { providerText?: string; analyzeClient?: CoinGe
 
 async function call(port: number, method: string, p: string, body?: unknown, rawBody?: string): Promise<{ status: number; text: string; json: Record<string, unknown> | null }> {
   return new Promise((resolve, reject) => {
+    // Node's http client does not set Content-Length automatically
+    // for DELETE, so a DELETE with a body arrives unframed: the
+    // server's parser treats the body bytes as a new request and
+    // answers 400 (HPE_INVALID_METHOD) instead of the route's 404.
+    // Set it explicitly so every request with a body is well-formed
+    // and the server can read (and drain) it.
+    const payload = rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined;
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (payload !== undefined) headers['Content-Length'] = String(Buffer.byteLength(payload));
     const req = http.request(
-      { host: '127.0.0.1', port, path: p, method, headers: { 'Content-Type': 'application/json' } },
+      { host: '127.0.0.1', port, path: p, method, headers },
       (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (c: Buffer) => chunks.push(c));
@@ -163,7 +172,7 @@ async function call(port: number, method: string, p: string, body?: unknown, raw
       },
     );
     req.on('error', reject);
-    req.end(rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined);
+    req.end(payload);
   });
 }
 

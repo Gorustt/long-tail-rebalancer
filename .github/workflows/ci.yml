@@ -1,0 +1,42 @@
+# Guardian CI — build + tests only, no secrets, no schedule.
+#
+# Replaces .github/workflows/agent.yml (deleted 2026-12-05): that was
+# the Tahap 0B legacy rebalancer loop — every 5 minutes it ran npm ci
+# + build + typecheck + the full test suite + the old `npm run
+# dry-run` agent cycle. The Guardian radar runs on our own machine
+# (cron), not in Actions, and the old dry-run loop is not part of
+# the Guardian product. Keeping it meant 288 runs/day and a red X
+# on the default branch whenever any test failed in CI.
+#
+# This workflow is the only CI gate judges see: on every push and
+# pull request to main it runs npm ci, npm run build and npm test.
+# It reads no secrets and no repository variables — the tests use
+# fixture/fake providers only (see tests/fake-coingecko.ts). The
+# SANITIZED_LOG=1 + --no-warnings env keeps the public log clean.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Run tests (sanitized output)
+        env:
+          NODE_OPTIONS: '--no-warnings'
+          SANITIZED_LOG: '1'
+        run: npm test

@@ -2,6 +2,8 @@
 
 **Guardian AI tells you why a token is dangerous before you buy.**
 
+CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm test` on every push and pull request to `main`, with no secrets.
+
 ## What it does
 
 Guardian AI is a Solana memecoin radar built on today's CoinGecko

@@ -143,6 +143,46 @@ async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
   return JSON.parse(raw.toString('utf-8')) as unknown;
 }
 
+/**
+ * Drain (consume and discard) the request body. Returns true when the
+ * body was fully consumed and a response may still be sent, false
+ * when the body exceeded MAX_BODY_BYTES and the socket was destroyed
+ * (no response can be sent after that, so the caller must skip it).
+ *
+ * Why: on Node 20, sending a response for a request whose body was
+ * never read destroys the socket, so the client sees ECONNRESET
+ * ("socket hang up") instead of the response. The routing test
+ * (PUT/DELETE with a body to an unknown route or method) fails in CI
+ * on Node 20 for exactly this reason; Node 24 answers the same
+ * requests cleanly. Consuming the body first keeps the connection
+ * clean on both. The body is discarded — the route is unknown, so
+ * nothing reads it. Bounded by the same 64 KiB cap as readBody: a
+ * larger body to an unknown route ends the socket instead, which is
+ * acceptable for an oversized body sent to a route that does not
+ * exist.
+ */
+async function drainRequestBody(req: http.IncomingMessage): Promise<boolean> {
+  return new Promise((resolve) => {
+    let total = 0;
+    let done = false;
+    const finish = (ok: boolean): void => {
+      if (!done) {
+        done = true;
+        resolve(ok);
+      }
+    };
+    req.on('data', (chunk: Buffer) => {
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        req.destroy();
+        finish(false);
+      }
+    });
+    req.on('end', () => finish(true));
+    req.on('error', () => finish(false));
+  });
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -478,7 +518,13 @@ export async function handleRequest(
       handleStatic(res, deps, 'style.css', 'text/css; charset=utf-8');
       return;
     }
-    sendError(res, 404, 'NOT_FOUND');
+    // Unknown route or method. Drain the request body first (see
+    // drainRequestBody): answering before the body is read resets
+    // the connection on Node 20, so the client would see ECONNRESET
+    // instead of this 404.
+    if (await drainRequestBody(req)) {
+      sendError(res, 404, 'NOT_FOUND');
+    }
   } catch {
     if (!res.headersSent) sendError(res, 500, 'ANALYSIS_FAILED', 'request failed');
   }
