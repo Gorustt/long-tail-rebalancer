@@ -1,0 +1,12 @@
+{
+  "version": "inv1",
+  "changelog": [
+    "inv1 (2026-12-05): first AI investigator. After a flag or a Watch EXIT alert, the model picks up to 3 extra checks from a fixed menu (sell quote, top traders, real volume, developer history), Guardian runs them, and the model writes a short report. The verdict stays with the locked rules; the investigator never changes it. Every step is written to a hash-chained log anchored on devnet. Without an AI answer the checks run in the menu order and the report is a template, labelled as such."
+  ],
+  "maxTargetsPerRun": 3,
+  "reinvestigateHours": 6,
+  "maxChecks": 3,
+  "tools": ["sell_quote", "top_traders", "real_volume", "dev_history"],
+  "topTraders": { "max": 20, "botTradeCount": 400, "soldOutShare": 0.9 },
+  "reportMaxChars": 420
+}

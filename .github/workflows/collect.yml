@@ -350,6 +350,25 @@ jobs:
           CHAT_MODEL: ${{ vars.CHAT_MODEL || 'gemini-3.1-flash-lite' }}
         run: timeout 2m node dist/scripts/explain.js --radar snapshot/radar.json --stateDir state --out snapshot/explain.json || echo "explain step failed (retried next run)"
 
+      - name: AI investigator inv1 (AI picks extra checks and writes a report; the locked rules keep the verdict)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+          CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
+          CHAT_API_BASE_URL: ${{ vars.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/' }}
+          CHAT_MODEL: ${{ vars.CHAT_MODEL || 'gemini-3.1-flash-lite' }}
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -uo pipefail
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-agent.json"
+          umask 077
+          if [ -n "$DEVNET_KEYPAIR_JSON" ]; then printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"; export DEVNET_KEYPAIR_PATH="$KEYFILE"; fi
+          timeout 3m node dist/scripts/investigate.js --stateDir state --snapshot snapshot --out snapshot/agent.json || echo "investigator step failed (retried next run)"
+          rm -f "$KEYFILE"
+          node dist/src/server/mask-names.js --dir snapshot || echo "mask failed"
+
       - name: Record a Guardian run for the Chat screen (hourly)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -373,7 +392,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"

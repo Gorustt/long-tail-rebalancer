@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json', exitcheck: RAW + 'exitcheck.json', portfolio: RAW + 'portfolio.json' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json', exitcheck: RAW + 'exitcheck.json', portfolio: RAW + 'portfolio.json', agent: RAW + 'agent.json' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -342,7 +342,7 @@
       '<div class="rbar"><button type="button" class="btn" id="run-replay">Replay</button><button type="button" class="btn" id="run-skip">Skip to verdict</button></div>' +
       '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps"></div></div></details>' +
       '<p class="rhonest">Real CoinGecko answers, saved at the time shown. Tap any number to see where it came from. Scores and answers are Guardian\'s own, not CoinGecko\'s. Simulation only, not advice. Data by CoinGecko API.</p>';
-    fillEntry(el); fillExit(el); fillAi(el);
+    fillEntry(el); fillExit(el); fillAi(el); fillInv(el);
     var box = $('run-steps');
     var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     RUN.i = 0;
@@ -469,7 +469,7 @@
     a.innerHTML = AI_HEAD + sk(2);
     th.appendChild(a);
     a.scrollIntoView({ block: 'end', behavior: 'smooth' });
-    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); fillEntry(a); fillExit(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
+    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); fillInv(a); fillEntry(a); fillExit(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
     if (S.mode !== 'live') { snapshotAnswer(q).then(done, function () { done('<p>The snapshot could not be read. Try again in a moment.</p>'); }); return; }
     fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ }) })
       .then(function (r) { return r.json().then(function (b) { return { status: r.status, body: b }; }); })
@@ -683,7 +683,7 @@
       });
     }, function () {});
   }
-  function aiSlot(mint) { return '<div class="ai-slot" data-ai="' + esc(mint) + '"></div>'; }
+  function aiSlot(mint) { return '<div class="ai-slot" data-ai="' + esc(mint) + '"></div><div class="inv-slot" data-inv="' + esc(mint) + '"></div>'; }
   function fillAi(root) {
     var slots = root ? root.querySelectorAll('[data-ai]') : [];
     if (!slots.length) return;
@@ -691,6 +691,27 @@
       slots.forEach(function (el) {
         var e = d && d.tokens ? d.tokens[el.getAttribute('data-ai')] : null;
         el.innerHTML = e && e.text ? '<div class="aiex"><p>' + esc(e.text) + '</p><p class="srcline">Written by ' + esc(e.model || 'AI') + ' ' + esc(ago(e.at)) + ' from the facts on this page. The verdict comes from Guardian\'s rules, not the AI.</p></div>' : '';
+      });
+    }, function () {});
+  }
+  /* AI investigator inv1 (scripts/investigate.ts): AI picks extra checks, rules keep the verdict. */
+  var INV_TOOL = { sell_quote: 'Sell test', top_traders: 'Top traders', real_volume: 'Real volume', dev_history: 'Creator wallet' };
+  function invHtml(r, model) {
+    var checks = (r.checks || []).map(function (c) { return '<li><b>' + esc(INV_TOOL[c.tool] || 'Check') + ':</b> ' + esc(c.text) + '</li>'; }).join('');
+    var by = r.reportBy === 'ai' ? 'Report written by ' + esc(model || 'AI') : 'AI was unavailable, so this is Guardian\'s template report';
+    return '<div class="invx"><p class="invh">Guardian investigated ' + esc(ago(r.at)) + '</p><p>' + esc(r.report) + '</p>' +
+      (checks ? '<details><summary>' + (r.checks.length) + ' checks it ran</summary><ul class="bl">' + checks + '</ul></details>' : '') +
+      '<p class="srcline">' + esc(r.trigger) + '. ' + by + '. ' + esc(r.verdict) + ' Every step is logged and anchored on devnet.</p></div>';
+  }
+  function fillInv(root) {
+    var slots = root ? root.querySelectorAll('[data-inv]') : [];
+    if (!slots.length) return;
+    get('agent').then(function (d) {
+      var model = null;
+      (d && d.steps || []).forEach(function (x) { if (x.model) model = x.model; });
+      slots.forEach(function (el) {
+        var r = d && d.reports ? d.reports[el.getAttribute('data-inv')] : null;
+        el.innerHTML = r && r.report ? invHtml(r, model) : '';
       });
     }, function () {});
   }
@@ -1447,7 +1468,7 @@
     $('drawer-root').innerHTML = html;
     var dr = $('drawer-root').querySelector('.drawer');
     if (dr) dr.scrollTop = top;
-    fillRv($('drawer-root')); fillAi($('drawer-root')); fillEntry($('drawer-root')); fillExit($('drawer-root'));
+    fillRv($('drawer-root')); fillAi($('drawer-root')); fillInv($('drawer-root')); fillEntry($('drawer-root')); fillExit($('drawer-root'));
     $('close').addEventListener('click', closeDrawer);
     $('scrim').addEventListener('click', closeDrawer);
     document.querySelectorAll('.wtabs button').forEach(function (b) {
@@ -1475,7 +1496,32 @@
       $('st-detail').innerHTML = ''; $('st-test').innerHTML = '';
     });
     loadPresetBlock();
-    get('portfolio').then(renderPortfolio, function () { $('pf-card').innerHTML = ''; });
+    get('portfolio').then(function (p) { renderPortfolio(p); S.pf = p; renderAgentLog(); }, function () { $('pf-card').innerHTML = ''; });
+    get('agent').then(function (a) { S.agent = a; renderAgentLog(); }, function () {});
+  }
+
+  /* Agent log: the last 24 h of what Guardian did on its own (portfolio trades + investigator steps). */
+  var ACTOR = { ai: 'AI', rules: 'Rules', guardian: 'Guardian', trade: 'Portfolio' };
+  function renderAgentLog() {
+    var el = $('agent-card');
+    if (!el) return;
+    var a = S.agent, p = S.pf, since = new Date(Date.now() - 864e5).toISOString(), items = [];
+    ((a && a.steps) || []).forEach(function (x) { items.push({ ts: x.ts, actor: x.actor, who: x.symbol || x.mint.slice(0, 4), text: x.text, step: x.step }); });
+    ((p && (p.day || p.recent)) || []).forEach(function (r) {
+      var pnl = r.kind === 'sell' && isNum(r.pnlUsd) ? ' (' + money(r.pnlUsd) + ')' : '';
+      items.push({ ts: r.ts, actor: 'trade', who: r.symbol || r.mint.slice(0, 4), text: (r.book === 'guardian' ? 'Guardian' : 'Trending book') + (r.kind === 'buy' ? ' bought' : ' sold') + pnl + ': ' + r.reason });
+    });
+    items = items.filter(function (x) { return x.ts >= since; }).sort(function (x, y) { return String(y.ts).localeCompare(String(x.ts)); });
+    var head = '<h3 style="margin-top:0">Agent log</h3><p class="small">What Guardian did on its own in the last 24 hours. The AI picks extra checks and writes reports; the locked rules make every buy, sell and verdict.</p>';
+    if (a && !a.lockedAt) { el.innerHTML = '<div class="card agl">' + head + '<p class="small muted">The investigator rules are being locked on Solana devnet first. Its steps show here after that.</p></div>'; return; }
+    if (!items.length) { el.innerHTML = '<div class="card agl">' + head + '<p class="small muted">Nothing in the last 24 hours yet.</p></div>'; return; }
+    var shown = S.aglAll ? items : items.slice(0, 15);
+    var row = function (x) { return '<li><span class="agt">' + esc(fmtTime(x.ts, { timeOnly: true })) + '</span><span class="agb ' + esc(x.actor) + '">' + esc(ACTOR[x.actor] || x.actor) + '</span><span class="agx"><b>' + esc(x.who) + '</b> ' + esc(x.text) + '</span></li>'; };
+    var anchors = [a && a.lastAnchor && a.lastAnchor.tx ? 'investigator log ' + devnetTx(a.lastAnchor.tx, 'devnet memo ↗') : '', p && p.lastAnchor && p.lastAnchor.tx ? 'trade log ' + devnetTx(p.lastAnchor.tx, 'devnet memo ↗') : ''].filter(Boolean).join(' · ');
+    el.innerHTML = '<div class="card agl">' + head + '<ul class="agl-list">' + shown.map(row).join('') + '</ul>' +
+      (items.length > 15 ? '<button type="button" class="linkbtn" id="agl-all">' + (S.aglAll ? 'Show fewer' : 'Show all ' + items.length) + '</button>' : '') +
+      '<p class="srcline">Every step is a row in a hash-chained log' + (anchors ? '; tips anchored on devnet: ' + anchors : '') + '. Checks use the CoinGecko API and Jupiter quotes; nothing is signed or traded.</p></div>';
+    if ($('agl-all')) $('agl-all').addEventListener('click', function () { S.aglAll = !S.aglAll; renderAgentLog(); });
   }
 
   /* Practice portfolio pf1 (scripts/portfolio.ts): paper trades by locked rules. */
