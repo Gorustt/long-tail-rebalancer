@@ -123,7 +123,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const live = episodes.filter((e) => e.flagSec >= lockSec);
   const byEpisode = new Map(chain.map((c) => [c.record.episode, c.record]));
   let calls = 0;
-  const maxCalls = 24;
+  const maxCalls = Number(arg(argv, '--maxCalls') ?? 24);
   let client: CoinGeckoClient | null = null;
   const getClient = async (): Promise<CoinGeckoClient> => {
     if (!client) client = await resolveClient(buildClient());
@@ -184,7 +184,13 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const dayAgo = nowSec - cfg.verdict.episodeHours * 3600;
   const showing = live.filter((e) => e.flagSec >= dayAgo);
   let ttCalls = 0;
-  for (const ep of [...showing].reverse()) {
+  // Flags from the last day that came before the rules lock: shown apart as a price-only replay.
+  const replayShowing = episodes.filter((e) => e.flagSec < lockSec && e.flagSec >= dayAgo);
+  const replayNow = new Map<string, ReturnType<typeof replayVerdict>>();
+  const candleFilesEarly = readCandleFiles(path.join(stateDir, 'flag-candles'));
+  for (const ep of replayShowing) replayNow.set(ep.id, replayVerdict(ep, candleFilesEarly.get(ep.pool)?.candles ?? [], cfg));
+  const ttOrder = [...[...showing].reverse(), ...[...replayShowing].reverse().filter((e) => replayNow.get(e.id)?.verdict !== 'SKIP')];
+  for (const ep of ttOrder) {
     const v = byEpisode.get(ep.id);
     if (v && (v.verdict === 'SKIP' || v.verdict === 'MISSED')) continue;
     const have = tt[ep.mint];
@@ -239,8 +245,8 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     replayRows.push(pairTrade(ep, r.verdict, r.price, r.sec, c, nowSec, cfg));
   }
 
-  const gatedPools = new Set(showing.map((e) => e.pool));
-  const lowConf = buildEpisodes(rows, cfg, 'low').filter((e) => e.flagSec >= Math.max(dayAgo, lockSec) && !gatedPools.has(e.pool));
+  const gatedPools = new Set([...showing, ...replayShowing].map((e) => e.pool));
+  const lowConf = buildEpisodes(rows, cfg, 'low').filter((e) => e.flagSec >= dayAgo && !gatedPools.has(e.pool));
   const lowTokens = lowConf.map((ep) => ({
     episode: ep.id, pool: ep.pool, mint: ep.mint, symbol: ep.symbol, presets: ep.presets,
     flagAt: new Date(ep.flagSec * 1000).toISOString(), flagPrice: ep.flagPrice,
@@ -276,7 +282,36 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
         lowConfidence: false,
       };
     });
-  const tokens = [...gatedTokens, ...lowTokens].sort((a, b) => Date.parse(b.flagAt) - Date.parse(a.flagAt));
+  const replayTokens = replayShowing.map((ep) => {
+    const r = replayNow.get(ep.id) ?? replayVerdict(ep, candlesOf(ep.pool), cfg);
+    const t = tt[ep.mint];
+    const blocked = ep.blockedSec !== null;
+    const priceText = r.price === null
+      ? 'No stored 5-min candle before the re-check time, so the replay has no price.'
+      : `Price at the 30-minute mark ${r.verdict === 'BUY NOW' ? 'was at or above' : 'was below'} the flag price (stored 5-min CoinGecko candles).`;
+    return {
+      episode: ep.id, pool: ep.pool, mint: ep.mint, symbol: ep.symbol, presets: ep.presets,
+      flagAt: new Date(ep.flagSec * 1000).toISOString(), flagPrice: ep.flagPrice,
+      waitEndsAt: new Date((ep.flagSec + cfg.verdict.waitMin * 60) * 1000).toISOString(),
+      state: r.verdict, replay: true, lowConfidence: false,
+      checkAt: new Date(r.sec * 1000).toISOString(), buyValidUntil: null,
+      checks: [
+        { key: 'replay', ok: null, text: `Flagged before the ${cfg.version} rules were locked on devnet, so this is a replay, not a live verdict. Only the price check can be replayed: liquidity and buys vs sells were not recorded then.` },
+        blocked
+          ? { key: 'blocked', ok: false, text: `Guardian blocked it during the wait${ep.blockReason ? ` (${ep.blockReason})` : ''}.` }
+          : { key: 'price', ok: r.verdict === 'BUY NOW' ? true : r.verdict === 'SKIP' ? false : null, text: priceText },
+      ],
+      read: r.price === null ? null : { at: new Date(r.sec * 1000).toISOString(), priceUsd: r.price, liquidityUsd: null, buys: null, sells: null },
+      flagLiquidity: ep.flagLiquidity,
+      candles: candlesOf(ep.pool).filter((k) => k[0] >= ep.flagSec - 3600).slice(-300),
+      candlesFetchedAt: candleFiles.get(ep.pool)?.fetchedAt ?? null,
+      topTraders: t ? { ...t, traders: t.traders.slice(0, 10) } : null,
+      verdictN: null,
+    };
+  });
+  // Live verdicts first, then the labelled replay, then thin-data flags; newest first within each.
+  const newest = (a: { flagAt: string }, b: { flagAt: string }) => Date.parse(b.flagAt) - Date.parse(a.flagAt);
+  const tokens = [...gatedTokens.sort(newest), ...replayTokens.sort(newest), ...lowTokens.sort(newest)];
 
   const snapshot = {
     generatedAt: nowIso,
