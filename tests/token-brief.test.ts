@@ -81,3 +81,17 @@ test('brief: missing data is listed under not checked, never filled in', () => {
   assert.ok(b.notChecked.some((n) => n.startsWith('CoinGecko token info')));
   assert.ok(!b.details.some((d) => d.label === 'Liquidity' || d.label === 'Holders'));
 });
+
+test('brief: GeckoTerminal pool lock answers the LP question, never "locked" and "not checked" together', () => {
+  const t = base({ safetyReasons: ['Mint authority revoked'], notChecked: ['LP lock/burn state', 'honeypot flag'] });
+  const page = { pool: { address: 'pool1', lockedLiquidityPct: 100, windows: null } } as unknown as Parameters<typeof buildTokenBrief>[3];
+  const b = buildTokenBrief(t, [], DEFAULT_RADAR_CONFIG, page);
+  assert.ok(b.greens.some((g) => /liquidity is locked/.test(g.text)));
+  assert.ok(!b.notChecked.includes('LP lock/burn state'));
+  assert.ok(b.notChecked.includes('honeypot flag'));
+  const lock = b.details.find((d) => d.label === 'Liquidity lock');
+  assert.ok(lock && lock.source === 'GeckoTerminal');
+  // Without the GeckoTerminal figure the on-chain gap stays listed.
+  const b2 = buildTokenBrief(t, [], DEFAULT_RADAR_CONFIG, null);
+  assert.ok(b2.notChecked.includes('LP lock/burn state'));
+});

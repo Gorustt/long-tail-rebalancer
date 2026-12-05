@@ -289,6 +289,7 @@ jobs:
           node dist/scripts/export-snapshot.js --stateDir state --out snapshot
           node dist/src/watch/export.js --stateDir state --out snapshot
           node dist/src/scoreboard/export.js --stateDir state --out snapshot
+          node dist/src/server/mask-names.js --dir snapshot
 
       - name: Commit state + snapshot to the data branch
         if: steps.data.outputs.ok == 'true'

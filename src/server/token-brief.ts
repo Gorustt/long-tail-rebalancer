@@ -170,6 +170,10 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   const m = t.market ?? (w
     ? { pool: pool!.address, chg5m: w.m5.priceChangePct, chg1h: w.h1.priceChangePct, chg24h: w.h24.priceChangePct, buysH1: w.h1.buys, sellsH1: w.h1.sells, buyersH1: w.h1.buyers, sellersH1: w.h1.sellers }
     : null);
+  // GeckoTerminal's pool lock share answers the lock question when the
+  // on-chain LP check did not run, so the brief never says "100% locked"
+  // and "LP lock not checked" side by side (judge review 2026-12-05).
+  const gtLockPct = pool && isNum(pool.lockedLiquidityPct) && !(t.dangers ?? []).includes('lpCreatorHeldUnlocked') && !has(/^LP burned\/locked/) ? pool.lockedLiquidityPct : null;
   if (pool && isNum(pool.lockedLiquidityPct) && !(t.dangers ?? []).includes('lpCreatorHeldUnlocked') && !has(/^LP burned\/locked/)) {
     if (pool.lockedLiquidityPct >= 90) green(30, `${pct(pool.lockedLiquidityPct)} of the pool's liquidity is locked`, 'GeckoTerminal');
     else if (pool.lockedLiquidityPct < 10 && t.phase !== 'bonding-curve') red(35, `Only ${pct(pool.lockedLiquidityPct)} of the pool's liquidity is locked`, 'GeckoTerminal');
@@ -297,7 +301,8 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   d('Mint authority', mintA, (t.dangers ?? []).includes('mintAuthorityActive') || has(/^Mint authority revoked/) ? 'Solana RPC' : 'CoinGecko token info');
   const frzA = auth((t.dangers ?? []).includes('freezeAuthorityActive'), has(/^Freeze authority revoked/), info?.freezeAuthority);
   d('Freeze authority', frzA, (t.dangers ?? []).includes('freezeAuthorityActive') || has(/^Freeze authority revoked/) ? 'Solana RPC' : 'CoinGecko token info');
-  d('Liquidity lock', (t.dangers ?? []).includes('lpCreatorHeldUnlocked') ? 'Creator-held, unlocked' : has(/^LP burned\/locked/) ? 'Burned or locked' : null, 'Solana RPC');
+  if (gtLockPct !== null) d('Liquidity lock', `${pct(gtLockPct)} of the pool locked`, 'GeckoTerminal');
+  else d('Liquidity lock', (t.dangers ?? []).includes('lpCreatorHeldUnlocked') ? 'Creator-held, unlocked' : has(/^LP burned\/locked/) ? 'Burned or locked' : null, 'Solana RPC');
   const links = info?.links;
   d('Socials', info ? (info.hasSocials ? [links?.websites.length ? 'website' : null, links?.twitter ? 'X' : null, links?.telegram ? 'Telegram' : null, links?.discord ? 'Discord' : null].filter(Boolean).join(', ') || 'Listed' : 'None listed') : null, 'CoinGecko token info');
   d('Trending rank', isNum(t.trendingRank) ? `#${t.trendingRank}` : null, 'GeckoTerminal');
@@ -307,7 +312,7 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
     'Guardian',
   );
 
-  const notChecked = [...new Set(t.notChecked ?? [])];
+  const notChecked = [...new Set(t.notChecked ?? [])].filter((x) => !(gtLockPct !== null && x === 'LP lock/burn state'));
   if (!info) notChecked.push('CoinGecko token info (dev holding, honeypot flag, GT score, socials)');
   if (top10 === null) notChecked.push('top-10 holder share');
 

@@ -9,6 +9,7 @@
  * process, in-memory sliding window (see AnalyzeRateLimiter).
  * Body cap: 64 KiB on every JSON POST body.
  */
+import { maskSymbols } from './mask-names';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
@@ -606,35 +607,35 @@ function handleRealVolume(res: http.ServerResponse, deps: ServerDeps): void {
 }
 
 function handleScoreboard(res: http.ServerResponse, deps: ServerDeps): void {
-  sendJson(res, 200, { exportedAt: new Date().toISOString(), scoreboard: readScoreboard(deps.stateDir) });
+  sendJson(res, 200, maskSymbols({ exportedAt: new Date().toISOString(), scoreboard: readScoreboard(deps.stateDir) }));
 }
 
 /** Discovery v2 (dsc-v1, shadow): latest ranked universe and the basket test so far. */
 function handleDiscovery(res: http.ServerResponse, deps: ServerDeps): void {
-  sendJson(res, 200, readDiscovery(deps.stateDir));
+  sendJson(res, 200, maskSymbols(readDiscovery(deps.stateDir)));
 }
 
 function handleWatch(res: http.ServerResponse, deps: ServerDeps): void {
   try {
-    sendJson(res, 200, buildWatchSnapshot(deps.stateDir, path.join(process.cwd(), 'config', 'watch.json')));
+    sendJson(res, 200, maskSymbols(buildWatchSnapshot(deps.stateDir, path.join(process.cwd(), 'config', 'watch.json'))));
   } catch {
     sendJson(res, 404, { error: 'NO_WATCH_DATA' });
   }
 }
 
 function handleReplayFlags(res: http.ServerResponse, deps: ServerDeps): void {
-  sendJson(res, 200, { flags: readReplayFlags(deps.stateDir) });
+  sendJson(res, 200, maskSymbols({ flags: readReplayFlags(deps.stateDir) }));
 }
 
 function handleBacktest(res: http.ServerResponse, deps: ServerDeps): void {
   // Same computation `npm run backtest` prints (computeBacktest),
   // as JSON. The UI shows the chain status and never quotes a
   // number when chainOk is false.
-  sendJson(res, 200, computeBacktest(deps.stateDir));
+  sendJson(res, 200, maskSymbols(computeBacktest(deps.stateDir)));
 }
 
 function handleDecisions(res: http.ServerResponse, deps: ServerDeps): void {
-  sendJson(res, 200, { decisions: readDecisions(deps.stateDir) });
+  sendJson(res, 200, maskSymbols({ decisions: readDecisions(deps.stateDir) }));
 }
 
 function handleConfig(res: http.ServerResponse): void {
@@ -772,6 +773,10 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/wallet.js') {
       handleStatic(res, deps, 'wallet.js', 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (method === 'GET' && pathname === '/text.js') {
+      handleStatic(res, deps, 'text.js', 'text/javascript; charset=utf-8');
       return;
     }
     if (method === 'GET' && pathname === '/app.js') {

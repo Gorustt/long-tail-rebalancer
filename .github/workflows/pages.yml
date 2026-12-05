@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           rm -rf _pages
           mkdir -p _pages
-          cp src/dashboard/site/index.html src/dashboard/site/app.js src/dashboard/site/style.css src/dashboard/site/wallet.js _pages/
+          cp src/dashboard/site/index.html src/dashboard/site/app.js src/dashboard/site/style.css src/dashboard/site/wallet.js src/dashboard/site/text.js _pages/
           touch _pages/.nojekyll
           # Bundled fallback snapshot from the data branch, when it exists.
           if git fetch --depth 1 origin guardian-data 2>/dev/null; then
@@ -72,7 +72,7 @@ jobs:
           die() { echo "GUARD 1 FAIL: $*" >&2; exit 1; }
           test -d _pages && test ! -L _pages || die '_pages must be a real directory'
           {
-            printf '%s\n' 'f ./.nojekyll' 'f ./app.js' 'f ./index.html' 'f ./style.css' 'f ./wallet.js'
+            printf '%s\n' 'f ./.nojekyll' 'f ./app.js' 'f ./index.html' 'f ./style.css' 'f ./text.js' 'f ./wallet.js'
             if [ -d _pages/snapshot ]; then
               printf '%s\n' 'd ./snapshot'
               for f in backtest config decisions flags meta prices radar; do printf 'f ./snapshot/%s.json\n' "$f"; done
@@ -81,7 +81,7 @@ jobs:
           } | LC_ALL=C sort > /tmp/expected.txt
           (cd _pages && find . -mindepth 1 -printf '%y %p\n' | LC_ALL=C sort) > /tmp/actual.txt
           diff -u /tmp/expected.txt /tmp/actual.txt || die 'artifact does not match the allowlist'
-          for f in index.html app.js style.css wallet.js; do test -s "_pages/$f" || die "$f is empty"; done
+          for f in index.html app.js style.css text.js wallet.js; do test -s "_pages/$f" || die "$f is empty"; done
           echo 'GUARD 1 PASS'
 
       - name: Guard 2 — bundled snapshot is valid JSON with an export time
