@@ -58,6 +58,8 @@ import { appendSnapshotRows } from './snapshots';
 import { appendUniverseRows } from './universe';
 import { appendFlagRows, sha256Hex } from './flags';
 import { checkOpenOutcomes } from './outcomes';
+import { loadRealVolumeConfig } from './real-volume';
+import { runRealVolumeCycle } from './real-volume-cycle';
 import { DEFAULT_RADAR_CONFIG, loadRadarConfig, RadarConfig } from './radar-scores';
 import { connectionToSafetyRpc, SafetyRpc } from './safety';
 import { getConnection } from '../solana/wallet';
@@ -315,6 +317,8 @@ export interface RadarCommandOptions {
   outcomeCheck?: boolean;
   /** Refresh CoinGecko token info (display only) for trending + flagged tokens. */
   tokenInfo?: boolean;
+  /** Real Volume rv1 (display/research only): append state/real-volume rows + capped raw compare. */
+  realVolume?: boolean;
   /** P2-4: sha256 of config/radar.json, recorded on every flag row (computed by main()). */
   configHash?: string;
   /** P2-4: radar config (loaded from config/radar.json by main(); defaults when absent). */
@@ -523,6 +527,26 @@ export async function runRadarCommand(
         console.warn(`WARNING: outcome check failed: ${(err as Error).message}`);
       }
     }
+    // Real Volume rv1 (owner 2026-12-05): wash-trading share from the
+    // trades page this cycle already fetched (0 calls) + a capped raw
+    // compare (include_anomalous=true). Display/research only — no
+    // score, flag or decision reads it. Never fails the cycle.
+    if (opts.realVolume === true) {
+      try {
+        const rules = loadRealVolumeConfig(path.join(process.cwd(), 'config', 'real-volume.json'));
+        const rv = await runRealVolumeCycle({
+          client,
+          stateDir,
+          run,
+          runId,
+          rules,
+          allowCalls: !(run.quotaCheck && isOverSlowCeiling(run.quotaCheck)),
+        });
+        console.log(`Real Volume ${rules.config.version}: ${rv.rows} row(s), ${rv.rawCompared} raw compare(s) with ${rv.calls} call(s)`);
+      } catch (err) {
+        console.warn(`WARNING: real volume step failed: ${(err as Error).message}`);
+      }
+    }
     // Token info (owner 2026-12-05, "exploit everything CoinGecko
     // gives us"): GT score, holders, dev holding, authorities, socials
     // for the trending tokens first, then this cycle's flags. Display
@@ -715,6 +739,7 @@ async function main(): Promise<number> {
     flagRows: true,
     outcomeCheck: true,
     tokenInfo: true,
+    realVolume: true,
     radarConfig,
     configHash,
   });

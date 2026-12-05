@@ -102,6 +102,8 @@ export interface TradeData {
   priceFromUsd: number | null;
   priceToUsd: number | null;
   volumeUsd: number | null;
+  /** CoinGecko's is_anomalous flag — present only on pages fetched with include_anomalous=true. */
+  isAnomalous?: boolean | null;
 }
 
 export interface TrendingCandidate {
@@ -265,6 +267,7 @@ export function parseTradeAttributes(a: unknown): TradeData {
     priceFromUsd: num(r.price_from_in_usd),
     priceToUsd: num(r.price_to_in_usd),
     volumeUsd: num(r.volume_in_usd),
+    ...(typeof r.is_anomalous === 'boolean' ? { isAnomalous: r.is_anomalous } : {}),
   };
 }
 
@@ -545,6 +548,22 @@ export async function fetchPoolTrades(
 ): Promise<Fetched<TradeData[]>> {
   const source = `/onchain/networks/solana/pools/${poolAddress}/trades`;
   const body = await client.get(source);
+  const fetchedAt = new Date().toISOString();
+  return { data: parseTradeItems(body), fetchedAt, source };
+}
+
+/**
+ * Real Volume rv1 raw compare: the same latest-trades page WITH the
+ * trades CoinGecko marks anomalous (include_anomalous=true), so the
+ * dashboard can show how much CoinGecko's own filter already removed.
+ * One extra call; the CLI caps it per cycle (config/real-volume.json).
+ */
+export async function fetchPoolTradesRaw(
+  client: CoinGeckoClient,
+  poolAddress: string,
+): Promise<Fetched<TradeData[]>> {
+  const source = `/onchain/networks/solana/pools/${poolAddress}/trades?include_anomalous=true`;
+  const body = await client.get(`/onchain/networks/solana/pools/${poolAddress}/trades`, { include_anomalous: 'true' });
   const fetchedAt = new Date().toISOString();
   return { data: parseTradeItems(body), fetchedAt, source };
 }
