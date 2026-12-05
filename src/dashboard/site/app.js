@@ -759,14 +759,14 @@
       var refusedNote = isNum(p.lossAvoidedUsd) && p.lossAvoidedUsd < 0 ? 'kept you out of ' + money(p.lossAvoidedUsd).replace('−', '') + ' in losses' : 'checked, never picked in a day';
       var rnd = p.random && p.random.draws ? { done: p.random.size, meanReturnPct: null, meanCi: {}, rugs: null } : null;
       var split = !!(p.notEnough && p.anyFlag);
-      var tbl = '<table class="sbt"><thead><tr><th></th><th class="num">Tokens</th><th class="num">Avg per $100</th><th class="num">Net</th><th class="num">Rugs</th></tr></thead><tbody>' +
+      var tbl = '<div class="sbt-wrap"><table class="sbt"><thead><tr><th></th><th class="num">Tokens</th><th class="num">Avg per $100</th><th class="num">Net</th><th class="num">Rugs</th></tr></thead><tbody>' +
         sbRow('Guardian said yes', NAMES[p.preset] + (split ? ', with enough data' : ''), p.allowed, p.allowed.netUsd) +
         (split ? sbRow('Not enough data', 'picked on thin data, so Guardian did not say yes', p.notEnough, p.notEnough.netUsd) : '') +
         sbRow('Guardian said no', refusedNote, p.refused, p.refused.netUsd) +
         sbRow('Buy everything checked', 'every token Guardian checked', hz.buyAll, hz.buyAll.netUsd) +
         sbRow('Random picks', p.random && p.random.draws ? 'typical of 1,000 random tries, from ' + money(p.random.lowNetUsd) + ' to ' + money(p.random.highNetUsd) : 'not enough tokens yet', rnd, p.random ? p.random.medianNetUsd : null) +
         sbRow('CoinGecko trending', 'every trending token, when first seen', hz.trending, hz.trending.netUsd) +
-        '</tbody></table>';
+        '</tbody></table></div>';
       var rv = hz.realVolumeTest;
       var rvLine = rv && rv.mostlyFake.done + rv.mostlyReal.done > 0
         ? '<p class="small">Fake-volume check: ' + rugTxt(rv.mostlyFake) + ' rugged when most trading looked fake, vs ' + rugTxt(rv.mostlyReal) + ' when it looked real' + (rv.rugVerdict === 'too-early' ? ' (too early to tell).' : rv.rugVerdict === 'worse' ? ' (fake volume rugs more, by more than luck explains).' : '.') + '</p>'
