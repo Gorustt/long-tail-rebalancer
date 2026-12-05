@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -467,7 +467,7 @@
     a.innerHTML = AI_HEAD + sk(2);
     th.appendChild(a);
     a.scrollIntoView({ block: 'end', behavior: 'smooth' });
-    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
+    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
     if (S.mode !== 'live') { snapshotAnswer(q).then(done, function () { done('<p>The snapshot could not be read. Try again in a moment.</p>'); }); return; }
     fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ }) })
       .then(function (r) { return r.json().then(function (b) { return { status: r.status, body: b }; }); })
@@ -558,7 +558,7 @@
   function briefHtml(t, preset) {
     var b = t.brief || { reds: [], greens: [], changes: [], peers: [], watch: [], details: [], notChecked: t.notChecked || [] };
     var v = verdictLine(t, preset);
-    var h = '<div class="brief"><p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p><p class="small muted" style="margin:-4px 0 8px">' + esc(v.scores) + '</p>';
+    var h = '<div class="brief"><p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p><p class="small muted" style="margin:-4px 0 8px">' + esc(v.scores) + '</p>' + aiSlot(t.mint);
     if (b.reds.length) h += '<h4>Why to be careful</h4>' + lineList(b.reds.slice(0, 3), 'red');
     if (b.greens.length) h += '<h4>What looks good</h4>' + lineList(b.greens.slice(0, 3), 'green');
     var half = Math.ceil(b.details.length / 2);
@@ -603,6 +603,21 @@
      How much of a token's latest trades look like wash trading, from the
      trades page the radar already reads (CoinGecko onchain). A slot is
      placed where it belongs and filled once real-volume.json is read. */
+  /* ---------- AI explanation (ex1) ----------
+     Two plain sentences per top token, written by the chat model in the
+     collector from the facts Guardian shows (the site has no server to
+     hold a key). The verdict stays Guardian's own rules, never the AI. */
+  function aiSlot(mint) { return '<div class="ai-slot" data-ai="' + esc(mint) + '"></div>'; }
+  function fillAi(root) {
+    var slots = root ? root.querySelectorAll('[data-ai]') : [];
+    if (!slots.length) return;
+    get('explain').then(function (d) {
+      slots.forEach(function (el) {
+        var e = d && d.tokens ? d.tokens[el.getAttribute('data-ai')] : null;
+        el.innerHTML = e && e.text ? '<div class="aiex"><p>' + esc(e.text) + '</p><p class="srcline">Written by ' + esc(e.model || 'AI') + ' ' + esc(ago(e.at)) + ' from the facts on this page. The verdict comes from Guardian\'s rules, not the AI.</p></div>' : '';
+      });
+    }, function () {});
+  }
   function rvSlot(mint) { return '<div class="rv-slot" data-rv="' + esc(mint) + '"></div>'; }
   function fillRv(root) {
     var slots = root ? root.querySelectorAll('[data-rv]') : [];
@@ -706,7 +721,7 @@
   function snapshotAnswer(q) {
     return get('radar').then(function (rd) {
       var tokens = rd.tokens;
-      var foot = '\nAnswered from Guardian\'s saved data (no AI in this demo).\nSimulation only · not financial advice · Data by CoinGecko API';
+      var foot = '\nAnswered from Guardian\'s saved data, checked every 15 minutes.\nSimulation only · not financial advice · Data by CoinGecko API';
       var t = findToken(q, tokens);
       if (t) {
         return get('decisions').catch(function () { return { decisions: [] }; }).then(function (dd) {
@@ -1284,7 +1299,7 @@
       '<div class="vside"><span class="vpill big ' + (v.cls === 'good' ? 'good' : v.cls === 'bad' ? 'bad' : 'mid') + '">' + esc(TXT.rowVerdict(t, S.preset).word) + '</span><small>Simulation only, not advice</small></div></div>' +
       '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Still on its launchpad' : t.phase === 'migrated' ? 'Moved to a full trading pool' : null, pool && pool.dexId ? pool.dexId : null, t.nameUnverified ? 'Copies a famous name' : null].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="ca"><span title="' + esc(t.mint) + '">' + esc(shortMint(t.mint)) + '</span><button type="button" id="copy-ca">Copy CA</button></div>' +
-      '<p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p>' +
+      '<p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p>' + aiSlot(t.mint) +
       '<div class="mboxes">' + boxHtml('Price 24h', pctTxt(chg24), TXT.riskCue('chg24h', chg24)) +
       boxHtml('Liquidity', usd(pool ? pool.reserveUsd : t.liquidityUsd), TXT.riskCue('liquidity', pool ? pool.reserveUsd : t.liquidityUsd)) +
       boxHtml('Price', usd(price), '') + boxHtml('Age', fmtAge(age), '') + '</div>' +
@@ -1313,7 +1328,7 @@
     $('drawer-root').innerHTML = html;
     var dr = $('drawer-root').querySelector('.drawer');
     if (dr) dr.scrollTop = top;
-    fillRv($('drawer-root'));
+    fillRv($('drawer-root')); fillAi($('drawer-root'));
     $('close').addEventListener('click', closeDrawer);
     $('scrim').addEventListener('click', closeDrawer);
     document.querySelectorAll('.wtabs button').forEach(function (b) {

@@ -321,6 +321,14 @@ jobs:
           COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
         run: timeout 2m node dist/scripts/holdings.js --stateDir state --out snapshot/holdings.json || echo "holdings step failed (retried next run)"
 
+      - name: AI explanations for the public demo (needs the CHAT_API_KEY secret; skipped without it)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
+          CHAT_API_BASE_URL: ${{ vars.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/' }}
+          CHAT_MODEL: ${{ vars.CHAT_MODEL || 'gemini-3.1-flash-lite' }}
+        run: timeout 2m node dist/scripts/explain.js --radar snapshot/radar.json --stateDir state --out snapshot/explain.json || echo "explain step failed (retried next run)"
+
       - name: Record a Guardian run for the Chat screen (hourly)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -344,7 +352,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"
