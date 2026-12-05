@@ -215,7 +215,7 @@ export function replayOne(input: ReplayInput, cfg: WatchConfig, cadenceMin: numb
     heldPct: (last / entry) * 100,
     bottomPct: Number.isFinite(bottom) ? (bottom / entry) * 100 : null,
     exitBeforeRug: rugMs === null ? null : exitMs !== null && exitMs <= rugMs,
-    rugBeforeFirstCheck: rugMs !== null && rugMs <= firstCheckMs,
+    rugBeforeFirstCheck: rugMs !== null && rugMs < firstCheckMs && !(exitMs !== null && exitMs <= rugMs),
     ranAfterExit,
   };
 }

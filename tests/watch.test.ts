@@ -411,3 +411,18 @@ test('export: snapshot shows the demo bag only, never private tokens', () => {
   assert.equal(snap.chainOk, true);
   assert.equal(snap.rulesHash, cfg.hash);
 });
+
+test('replay: targets come from every day of the flag log, one per token, earliest flag', async () => {
+  const { replayTargets } = await import('../scripts/watch-replay');
+  const stateDir = tmp();
+  fs.mkdirSync(path.join(stateDir, 'flags'), { recursive: true });
+  const f = (ts: string, mint: string) => JSON.stringify({ kind: 'flag', flagId: `${mint}-${ts}`, ts, mint, symbol: 'X', pool: 'P', preset: 'Balanced' });
+  fs.writeFileSync(path.join(stateDir, 'flags', '2026-12-03.jsonl'), f('2026-12-03T10:00:00.000Z', MINT) + '\n');
+  fs.writeFileSync(path.join(stateDir, 'flags', '2026-12-04.jsonl'), [f('2026-12-04T10:00:00.000Z', MINT), f('2026-12-04T21:00:00.000Z', MINT2)].join('\n') + '\n');
+  fs.writeFileSync(path.join(stateDir, 'flags', '2026-12-05.jsonl'), f('2026-12-05T11:00:00.000Z', 'Fresh1111111111111111111111111111111111111111') + '\n');
+  const got = replayTargets(stateDir, Date.parse('2026-12-05T12:00:00.000Z'));
+  assert.deepEqual(got.map((t) => [t.mint, t.flagTs]), [
+    [MINT, '2026-12-03T10:00:00.000Z'],
+    [MINT2, '2026-12-04T21:00:00.000Z'],
+  ]);
+});

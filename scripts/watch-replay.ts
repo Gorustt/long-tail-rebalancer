@@ -13,7 +13,7 @@ import * as path from 'path';
 import { buildClient, resolveClient } from '../src/intelligence/cli';
 import { CoinGeckoClient } from '../src/intelligence/coingecko';
 import { readFlagRows } from '../src/intelligence/flags';
-import { readOutcomesForFlagIds } from '../src/intelligence/outcomes';
+import { OutcomeRow } from '../src/intelligence/outcomes';
 import { num } from '../src/intelligence/fetch';
 import { loadWatchConfig } from '../src/watch/rules';
 import { MinuteCandle, ReplayInput, replayOne, summarize } from '../src/watch/replay';
@@ -40,12 +40,33 @@ export function parseMinuteOhlcv(body: unknown): MinuteCandle[] {
 
 /** Collect one replay input per token: its earliest flag in the log whose 6h window is over. */
 export function replayTargets(stateDir: string, nowMs: number): Omit<ReplayInput, 'candles'>[] {
-  const flags = readFlagRows(stateDir, 0, nowMs).filter((f) => f.kind === 'flag');
-  const outcomes = readOutcomesForFlagIds(stateDir, new Set(flags.map((f) => f.flagId)));
+  // readFlagRows reads only its first and last day, so walk every day of the log.
+  const dir = path.join(stateDir, 'flags');
+  const days = fs.existsSync(dir)
+    ? fs.readdirSync(dir).filter((f) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f)).sort().map((f) => f.slice(0, 10))
+    : [];
+  const flags = days
+    .flatMap((d) => readFlagRows(stateDir, Date.parse(`${d}T00:00:00Z`), Date.parse(`${d}T23:59:59.999Z`)))
+    .filter((f) => f.kind === 'flag' && Date.parse(f.ts) <= nowMs);
+  // readOutcomesForFlagIds reads only yesterday and today, so walk every day here too.
+  const ids = new Set(flags.map((f) => f.flagId));
+  const odir = path.join(stateDir, 'outcomes');
+  const outcomes: OutcomeRow[] = [];
+  for (const file of fs.existsSync(odir) ? fs.readdirSync(odir).filter((f) => f.endsWith('.jsonl')).sort() : []) {
+    for (const line of fs.readFileSync(path.join(odir, file), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const row = JSON.parse(line) as OutcomeRow;
+        if (ids.has(row.flagId)) outcomes.push(row);
+      } catch {
+        // skip a malformed line
+      }
+    }
+  }
   const latest = new Map<string, { status: string; pool: string | null; ts: string }>();
   for (const o of outcomes) {
     const prev = latest.get(o.flagId);
-    if (prev === undefined || o.ts > prev.ts) latest.set(o.flagId, { status: o.status, pool: (o as { pool?: string | null }).pool ?? null, ts: o.ts });
+    if (prev === undefined || o.ts > prev.ts) latest.set(o.flagId, { status: o.status, pool: o.pool ?? null, ts: o.ts });
   }
   const byMint = new Map<string, Omit<ReplayInput, 'candles'>>();
   for (const f of flags) {
