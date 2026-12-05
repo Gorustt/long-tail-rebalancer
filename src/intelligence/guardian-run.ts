@@ -190,7 +190,7 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
   steps.push({
     think: 'Start where traders start: what is trending on Solana right now.',
     call: 'trending',
-    brief: [ref('trending', 'symbol'), ' is ', ref('trending', 'rank'), ' on CoinGecko trending for Solana. I check it before anyone buys.'],
+    brief: [ref('trending', 'symbol'), ' is ', ref('trending', 'rank'), ' in today\'s trending Solana pools (GeckoTerminal, via the CoinGecko API). I check it before anyone buys.'],
   });
 
   // 1. pool

@@ -160,9 +160,11 @@ small.fstat.block { color: var(--red); }
 .rcall .okc { color: var(--green); }
 .rcall .dn { color: var(--red); }
 .own-tag { font: 700 11px var(--sans); background: var(--side); border-radius: 6px; padding: 1px 6px; color: var(--ink2); }
-.xray { width: 100%; margin: 8px 0 2px; font-size: 12.5px; }
-.xray td { padding: 6px 4px; }
-.xray small { display: block; font: 11px var(--mono); color: var(--ink3); overflow-wrap: anywhere; }
+.xray { width: 100%; table-layout: fixed; margin: 8px 0 2px; font-size: 12.5px; }
+.xray td { padding: 6px 4px; vertical-align: top; }
+.xray td:first-child { width: 58%; }
+.xray td.num { white-space: normal; }
+.xray small { display: block; font: 11px var(--mono); color: var(--ink3); overflow-wrap: anywhere; word-break: break-all; }
 .xray tr.hl td { background: var(--green-bg); }
 .rbrief { margin: 0; }
 .cite { font: inherit; font-weight: 600; color: #2F6A16; background: var(--green-bg); border: 0; border-bottom: 1px dashed var(--green); border-radius: 4px; padding: 0 3px; cursor: pointer; }
