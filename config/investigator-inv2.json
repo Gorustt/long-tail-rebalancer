@@ -1,0 +1,34 @@
+{
+  "version": "inv2",
+  "changelog": [
+    "inv1 (2026-12-05): first AI investigator. After a flag or a Watch EXIT alert, the model picks up to 3 extra checks from a fixed menu (sell quote, top traders, real volume, developer history), Guardian runs them, and the model writes a short report. The verdict stays with the locked rules; the investigator never changes it. Every step is written to a hash-chained log anchored on devnet. Without an AI answer the checks run in the menu order and the report is a template, labelled as such.",
+    "inv2 (2026-12-05): adds one check, bundle_check (P1-15): the top 20 holders without the pool are grouped by the wallet that first sent each of them SOL, funded within 120 minutes of each other, and the merged top 10 is computed. It is offered to the AI only when the plain top 10 sits in the grey zone (10% to 30%), where 'spread out' could hide one owner. Above 30% after grouping, the 'Spread out' line becomes a red. Funders are cached per wallet. Round numbers set in advance, not fitted to any outcome. The verdict stays with the locked rules."
+  ],
+  "maxTargetsPerRun": 3,
+  "reinvestigateHours": 6,
+  "maxChecks": 3,
+  "tools": [
+    "sell_quote",
+    "top_traders",
+    "real_volume",
+    "dev_history",
+    "bundle_check"
+  ],
+  "topTraders": {
+    "max": 20,
+    "botTradeCount": 400,
+    "soldOutShare": 0.9
+  },
+  "reportMaxChars": 420,
+  "bundle": {
+    "holders": 20,
+    "greyZone": {
+      "minTop10Pct": 10,
+      "maxTop10Pct": 30
+    },
+    "mergedTop10DangerPct": 30,
+    "fundingWindowMinutes": 120,
+    "maxSigPages": 2,
+    "rpcSpacingMs": 250
+  }
+}

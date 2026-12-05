@@ -87,7 +87,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Practice portfolio pf1 (2026-12-05): no paper trade is made until its
   // exact config hash is recorded here.
   const pf = loadPortfolioConfig(path.join(process.cwd(), PORTFOLIO_CONFIG_PATH));
-  // AI investigator inv1 (2026-12-05): no investigation runs until its exact
+  // AI investigator inv2 (2026-12-05, adds bundle_check): no investigation runs until its exact
   // config hash is recorded here.
   const inv = loadInvestigatorConfig(path.join(process.cwd(), INVESTIGATOR_CONFIG_PATH));
   // Token-2022 trap scan t22-v1 (2026-12-05): no trap is applied until its
