@@ -35,6 +35,7 @@ export const CG_ROUTES = [
   { re: new RegExp(`^${NET}/pools/(${B58})/ohlcv/(minute|hour|day)$`), heavy: true },
   { re: new RegExp(`^${NET}/trending_pools$`), heavy: false },
   { re: new RegExp(`^${NET}/new_pools$`), heavy: true },
+  { re: /^\/onchain\/search\/pools$/, heavy: false, search: true },
   { re: new RegExp(`^/onchain/simple/networks/solana/token_price/(${B58}(?:,${B58}){0,29})$`), heavy: false },
 ];
 const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 'currency', 'token', 'before_timestamp', 'holders', 'days', 'trade_volume_in_usd_greater_than', 'include_pnl_details', 'traders', 'sort']);
@@ -49,9 +50,14 @@ export function cgRoute(path, searchParams) {
   if (!hit) return { error: 'NOT_ALLOWED' };
   const q = [];
   for (const [k, v] of searchParams || []) {
+    // Name search: Solana only, a short plain name (spaces allowed).
+    if (hit.search && k === 'query' && /^[A-Za-z0-9 _.-]{2,32}$/.test(v)) { q.push([k, v]); continue; }
+    if (hit.search && k === 'network' && v === 'solana') { q.push([k, v]); continue; }
+    if (hit.search && (k === 'query' || k === 'network')) return { error: 'BAD_QUERY' };
     if (!CG_PARAMS.has(k) || !/^[A-Za-z0-9_,.:-]{1,64}$/.test(v)) return { error: 'BAD_QUERY' };
     q.push([k, v]);
   }
+  if (hit.search && !(q.some(([k]) => k === 'query') && q.some(([k]) => k === 'network'))) return { error: 'BAD_QUERY' };
   q.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const qs = q.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
   return { path: p, query: qs, heavy: hit.heavy };
@@ -331,7 +337,9 @@ async function handleChat(req, env, ip, ctx) {
       };
       const [tok, info] = await Promise.all([one(`${NET}/tokens/${m[0]}`, 'include=top_pools'), one(`${NET}/tokens/${m[0]}/info`, '')]).catch(() => [null, null]);
       facts = tok || info ? liveFacts(m[0], tok, info) : `Mint ${m[0].slice(0, 4)}…${m[0].slice(-4)}: no data available right now.`;
-    } else facts = trendingFacts(radar);
+    } else facts = /\b(trend\w*|today|top|best|hot|which|tokens|radar|list)\b/i.test(q)
+      ? trendingFacts(radar)
+      : 'No token is named in this question. Answer the general question only and name no token.';
   }
 
   const base = String(env.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '');

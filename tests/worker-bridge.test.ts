@@ -33,6 +33,10 @@ const keyAnswer = (pct: number) => new Response(JSON.stringify({ monthly_call_cr
 
 test('cgRoute: allowlisted Solana onchain paths pass, others are refused', async () => {
   const { cgRoute } = await W();
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('network=solana&query=triple t')).query, 'network=solana&query=triple%20t');
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('network=eth&query=triplet')).error, 'BAD_QUERY');
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('query=triplet')).error, 'BAD_QUERY');
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('network=solana&query=a<b')).error, 'BAD_QUERY');
   assert.equal(cgRoute(`/onchain/networks/solana/tokens/${MINT}/info`, new URLSearchParams()).path, `/onchain/networks/solana/tokens/${MINT}/info`);
   assert.equal(cgRoute(`/onchain/networks/solana/pools/${MINT}/ohlcv/minute`, new URLSearchParams('aggregate=5&limit=100')).query, 'aggregate=5&limit=100');
   assert.equal(cgRoute(`/onchain/networks/solana/pools/${MINT}/ohlcv/minute`, new URLSearchParams()).heavy, true);
@@ -162,6 +166,12 @@ test('worker /api/chat: answers from Guardian facts with the footer; checks inpu
     const msg = JSON.parse(sent.init.body).messages[1].content;
     assert.match(msg, /Verdict Balanced: Wait/);
     assert.ok(!msg.includes(FAKE_CG) && !msg.includes(FAKE_AI));
+    await post({ question: 'Why does low liquidity matter?' });
+    const gen = JSON.parse(sent.init.body).messages[1].content;
+    assert.match(gen, /No token is named/);
+    assert.doesNotMatch(gen, /QI/);
+    await post({ question: "What's trending today?" });
+    assert.match(JSON.parse(sent.init.body).messages[1].content, /Trending tokens/);
     assert.equal((await post({ question: 'x'.repeat(301) })).status, 400);
     assert.equal((await post({ question: 'hi' }, { ...ENV, CHAT_API_KEY: '' })).status, 503);
     assert.equal((await post({ question: 'hi' }, { ...ENV, CHAT_DAILY_LIMIT: '1' })).status, 429);
