@@ -1,7 +1,7 @@
 {
-  "version": "p4-v1",
+  "version": "p4-v2",
   "status": "test",
-  "note": "Radar p4-v1 runs in test mode beside the locked radar (p3-v1 on p2-v2, decisions d1-v2). It writes its own hash-chained flag log under state/discovery/p4 and changes no locked flag, Safety score or decision. It writes flags only after this exact file's sha256 is anchored on Solana devnet (rules lock 'p4-v1'). It is promoted only if its flags, and the new-pair funnel's short list, beat GeckoTerminal 1h trending and the live radar after costs on the later half of the shadow log, with N and Wilson 95% intervals (docs/radar-p4.md).",
+  "note": "Radar p4-v2 runs in test mode beside the locked radar (p3-v1 on p2-v2, decisions d1-v2). It writes its own hash-chained flag log under state/discovery/p4 and changes no locked flag, Safety score or decision. It writes flags only after this exact file's sha256 is anchored on Solana devnet (rules lock 'p4-v2'; config/radar-p4-v1.json keeps the anchored p4-v1 rules so their memo still verifies). It is promoted only if its flags, and the new-pair funnel's short list, beat GeckoTerminal 1h trending and the live radar after costs on the later half of the shadow log, with N and Wilson 95% intervals (docs/radar-p4.md).",
   "changelog": [
     "p4-v1 (2026-12-05), from the radar audit of 5 Dec:",
     "1. Universe: the flag candidates are the Guardian list (discovery dsc-v1, tokens that pass its gates), top 8 by its pre-rank, plus the live radar's own scored tokens. Flags are ordered by Opportunity, then Safety. The locked radar takes the GeckoTerminal trending order plus the newest pools.",
@@ -9,7 +9,8 @@
     "3. New checks, per preset: top 10 holders (pools and vaults left out), largest holder, holder count, developer holding (CoinGecko token info), launch snipers and bundles (the pool's first minute of trades: buy volume in the first 4 blocks and blocks with 3 or more different buyers).",
     "4. Presets differ in kind, not only in score: Safe = graduated or plain pools only, 24h old or more, LP burned or locked, reserve $50k+. Balanced = no bonding curve, 1h old or more, reserve $20k+. Degen = bonding curve allowed, reserve $10k+, but a bonding-curve token must pass the launch check.",
     "Regression on record: since about 07:10 UTC on 5 Dec the locked radar's flag step reads only the top 8 by the old v0 composite plus the trending fill, so new-pair tokens scored by the full path never reached a flag. This was not a planned rule change and the locked log is not rewritten; p4-v1 removes that ordering from its own flag step.",
-    "Revision before anchoring (2026-12-05, owner 'Bangun', no p4 flag or funnel result existed yet): new-pair funnel added. Stage 0 universe = pools under 24h from two megafilter searches (reserve $8k+, 100+ trades in 1h, 100+ holders, top 10 at most 40%) plus GeckoTerminal trending under the same floors. Stage 1 alive = 30 min old or more, a trade in the last 5 min, 30+ traders in 1h, not up 400%+ in 1h. Stage 2 safe = mint and freeze revoked, not a honeypot, developer at most 5%, 100+ holders, top 10 at most 30% with pools left out, no copycat symbol. Stage 3 organic = Real Volume rv1 not 'Mostly fake' (and enough trades to tell), not one-sided bot buying, holders up 10%+ in about an hour. Stage 4 = fixed weights, top 8. Missing data at a stage = not checked, never passed. The p4 lane now takes the funnel's top 4 and the Guardian list's top 4. Each stage logs samples of the tokens it dropped and kept; a stage that does not drop more rugs than it keeps (Wilson intervals apart, 30+ each) is reported as not earning its place. Thresholds come from the research note (published studies and trading-tool presets), set before any Guardian funnel data existed."
+    "Revision before anchoring (2026-12-05, owner 'Bangun', no p4 flag or funnel result existed yet): new-pair funnel added. Stage 0 universe = pools under 24h from two megafilter searches (reserve $8k+, 100+ trades in 1h, 100+ holders, top 10 at most 40%) plus GeckoTerminal trending under the same floors. Stage 1 alive = 30 min old or more, a trade in the last 5 min, 30+ traders in 1h, not up 400%+ in 1h. Stage 2 safe = mint and freeze revoked, not a honeypot, developer at most 5%, 100+ holders, top 10 at most 30% with pools left out, no copycat symbol. Stage 3 organic = Real Volume rv1 not 'Mostly fake' (and enough trades to tell), not one-sided bot buying, holders up 10%+ in about an hour. Stage 4 = fixed weights, top 8. Missing data at a stage = not checked, never passed. The p4 lane now takes the funnel's top 4 and the Guardian list's top 4. Each stage logs samples of the tokens it dropped and kept; a stage that does not drop more rugs than it keeps (Wilson intervals apart, 30+ each) is reported as not earning its place. Thresholds come from the research note (published studies and trading-tool presets), set before any Guardian funnel data existed.",
+    "p4-v2 (2026-12-05), funnel organic stage only, from the funnel's own log: holders growth was read for about 3 pairs per cycle (3 holders-chart calls), and the chart has fewer than 2 points for most pools under a few hours old, so the +10% gate dropped young pools it could measure and let through, as 'not checked', the ones it could not. Holder growth is no longer a gate (minHolderGrowthPct null) and no longer a score part (weight 0; the other weights are scaled by 1/0.85 and rounded to sum to 1, so a token's score matches what p4-v1 gave it when growth was not measured, up to rounding). The 3 chart calls go to trades (maxTradeCalls 4 -> 7, maxChartCalls 3 -> 0), so Real Volume is read for more pairs. The per-cycle cap (20 calls) is unchanged. Every other rule, threshold, preset and the Guardian-list lane is byte-for-byte p4-v1. Test mode, no locked flag or score changes; side-by-side on the same cycles in docs/radar-p4.md."
   ],
   "universe": {
     "guardianListMaxAgeMinutes": 45,
@@ -109,24 +110,24 @@
       ],
       "maxBuyShareH1": 0.9,
       "buyShareMinTraders": 100,
-      "minHolderGrowthPct": 10,
+      "minHolderGrowthPct": null,
       "holderGrowthLookbackMinutes": [
         40,
         120
       ],
-      "maxTradeCalls": 4,
+      "maxTradeCalls": 7,
       "tradesTtlMinutes": 30,
-      "maxChartCalls": 3,
+      "maxChartCalls": 0,
       "chartTtlMinutes": 60
     },
     "weights": {
-      "activity": 0.2,
-      "organic": 0.2,
-      "holderGrowth": 0.15,
-      "buyPressure": 0.15,
-      "depth": 0.15,
-      "momentum": 0.1,
-      "freshness": 0.05
+      "activity": 0.235,
+      "organic": 0.235,
+      "holderGrowth": 0,
+      "buyPressure": 0.176,
+      "depth": 0.177,
+      "momentum": 0.118,
+      "freshness": 0.059
     },
     "shortList": 8,
     "test": {

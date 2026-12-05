@@ -181,9 +181,72 @@
     };
   }
 
+  /**
+   * Lifecycle of a new pair (GMGN-style New / Near-bond / Migrated),
+   * from the radar row's own phase and graduation. Display only.
+   * New = still on a launchpad bonding curve, under 70% (or unknown);
+   * Near-bond = on the curve at 70% or more; Migrated = a real pool,
+   * graduated from a launchpad or launched straight on a DEX.
+   */
+  var NEAR_BOND_PCT = 70;
+  function lifecycle(t) {
+    t = t || {};
+    if (t.phase === 'bonding-curve') {
+      if (num(t.graduationPct) && t.graduationPct >= NEAR_BOND_PCT) return { stage: 'nearBond', label: 'Near-bond', title: 'On the launchpad curve, ' + Math.round(t.graduationPct) + '% of the way to its pool' };
+      return { stage: 'new', label: 'New', title: num(t.graduationPct) ? 'On the launchpad curve, ' + Math.round(t.graduationPct) + '% of the way to its pool' : 'On the launchpad curve' };
+    }
+    return { stage: 'migrated', label: 'Migrated', title: t.phase === 'migrated' ? 'Graduated to a DEX pool' : 'Trades in a DEX pool' };
+  }
+  var LIFECYCLE_STAGES = ['new', 'nearBond', 'migrated'];
+
+  /**
+   * What the new-pair funnel did with this token in its latest cycle,
+   * from latest.json (shortList and the leftOut sample). null when the
+   * funnel did not see it, or it is not in the sample: never guessed.
+   */
+  var FUNNEL_STAGE_NAMES = { alive: 'Alive', safe: 'Safe', organic: 'Organic' };
+  function funnelStatus(mint, F) {
+    if (!F || !mint) return null;
+    var sl = F.shortList || [];
+    for (var i = 0; i < sl.length; i++) {
+      if (sl[i] && sl[i].mint === mint) return { word: 'Shortlisted #' + (i + 1), cls: 'allow', reason: sl[i].path || '' };
+    }
+    var lo = F.leftOut || [];
+    for (var j = 0; j < lo.length; j++) {
+      var x = lo[j];
+      if (!x || x.mint !== mint) continue;
+      if (x.droppedAt) return { word: 'Dropped at ' + (FUNNEL_STAGE_NAMES[x.droppedAt] || x.droppedAt), cls: 'block', reason: (x.reasons && x.reasons[0]) || '' };
+      if (x.notCheckedAt) return { word: 'Not checked at ' + (FUNNEL_STAGE_NAMES[x.notCheckedAt] || x.notCheckedAt), cls: 'unknown', reason: (x.notChecked && x.notChecked[0]) ? 'missing ' + x.notChecked[0] : '' };
+    }
+    return null;
+  }
+
+  /**
+   * The one-tap demo token: from this cycle's rows only (a stale row
+   * would show yesterday's numbers), scored with confidence, verified
+   * name. Prefers a token that passes the chosen preset, so the demo
+   * can show a real Allow; then GeckoTerminal trending order; then the
+   * highest Opportunity. Also picks a fresh token with a danger.
+   */
+  function demoPick(tokens, preset, genMs, cycleMs) {
+    var fresh = (tokens || []).filter(function (t) {
+      var ts = Date.parse(t.ts);
+      return isFinite(ts) && genMs - ts <= cycleMs && !t.lowConfidence && !t.nameUnverified && num(t.safety) && num(t.opportunity);
+    });
+    var passes = function (t) { return !!(t.presets && t.presets[preset] && t.presets[preset].verdict === 'pass') && !(t.dangers && t.dangers.length); };
+    var order = function (a, b) {
+      var ra = num(a.trendingRank) ? a.trendingRank : Infinity, rb = num(b.trendingRank) ? b.trendingRank : Infinity;
+      return ra - rb || b.opportunity - a.opportunity;
+    };
+    var pass = fresh.filter(passes).sort(order);
+    var all = fresh.slice().sort(order);
+    var danger = fresh.filter(function (t) { return t.dangers && t.dangers.length > 0; }).sort(order);
+    return { main: pass[0] || all[0] || null, passes: !!pass[0], danger: danger[0] || null };
+  }
+
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
     rowVerdict: rowVerdict, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
-    signedPct: signedPct, flagCardText: flagCardText };
+    signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;
 })(typeof window !== 'undefined' ? window : this);

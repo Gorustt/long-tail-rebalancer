@@ -28,6 +28,9 @@ const NOW = Date.parse('2026-12-05T12:00:00Z');
 const AT = new Date(NOW).toISOString();
 const { cfg: P4, sha256: P4SHA } = loadP4Config();
 const F = P4.funnel;
+// The anchored p4-v1 rules (holder-growth gate), kept byte-for-byte for its devnet memo.
+const { cfg: P4V1, sha256: P4V1SHA } = loadP4Config(path.join('config', 'radar-p4-v1.json'));
+const F1 = P4V1.funnel;
 const RV = loadRealVolumeConfig().config;
 const tmp = (): string => fs.mkdtempSync(path.join(os.tmpdir(), 'funnel-'));
 
@@ -90,9 +93,32 @@ const info = (o: Partial<TokenInfo> = {}): TokenInfo => ({
 });
 
 test('p4-v1 config carries the funnel: weights sum to 1, revision logged before anchoring', () => {
-  assert.equal(P4.version, 'p4-v1');
+  assert.equal(P4V1.version, 'p4-v1');
+  assert.equal(P4V1SHA, '5653ccac1c91fdcee5bad9f7d2578e1a05a57b38656cc10b2eb7dfb9f8af0132', 'the anchored p4-v1 file must not change');
+  assert.equal(Math.round(FUNNEL_PARTS.reduce((s, p) => s + F1.weights[p], 0) * 1e6) / 1e6, 1);
+  assert.ok(P4V1.changelog.some((l) => l.startsWith('Revision before anchoring') && l.includes('new-pair funnel')));
+  assert.equal(F1.organic.minHolderGrowthPct, 10);
+});
+
+test('p4-v2 config: no holder-growth gate or weight, chart calls moved to trades, the rest is p4-v1', () => {
+  assert.equal(P4.version, 'p4-v2');
+  assert.notEqual(P4SHA, P4V1SHA);
+  assert.ok(P4.changelog[P4.changelog.length - 1].startsWith('p4-v2 (2026-12-05)'));
+  assert.deepEqual(P4.changelog.slice(0, P4V1.changelog.length), P4V1.changelog, 'the p4-v1 changelog is kept as it was');
+  assert.equal(F.organic.minHolderGrowthPct, null);
+  assert.equal(F.weights.holderGrowth, 0);
   assert.equal(Math.round(FUNNEL_PARTS.reduce((s, p) => s + F.weights[p], 0) * 1e6) / 1e6, 1);
-  assert.ok(P4.changelog.some((l) => l.startsWith('Revision before anchoring') && l.includes('new-pair funnel')));
+  // The other weights are p4-v1's scaled by 1/0.85, within rounding.
+  for (const p of FUNNEL_PARTS.filter((x) => x !== 'holderGrowth')) assert.ok(Math.abs(F.weights[p] - F1.weights[p] / 0.85) < 0.001, p);
+  assert.deepEqual([F.organic.maxChartCalls, F.organic.maxTradeCalls], [0, 7]);
+  assert.equal(F.organic.maxTradeCalls + F.organic.maxChartCalls, F1.organic.maxTradeCalls + F1.organic.maxChartCalls);
+  assert.equal(F.maxCallsPerCycle, F1.maxCallsPerCycle);
+  // Everything outside the organic stage and the weights is byte-for-byte p4-v1.
+  const strip = (c: typeof P4) => JSON.stringify({ ...c, version: 0, note: 0, changelog: 0, funnel: { ...c.funnel, organic: 0, weights: 0 } });
+  assert.equal(strip(P4), strip(P4V1));
+  const { maxTradeCalls: _a, maxChartCalls: _b, minHolderGrowthPct: _c, ...o2 } = F.organic;
+  const { maxTradeCalls: _d, maxChartCalls: _e, minHolderGrowthPct: _f, ...o1 } = F1.organic;
+  assert.deepEqual(o2, o1);
   assert.ok(P4.changelog.some((l) => l.includes('Regression on record')));
   assert.equal(P4.universe.funnelTop + P4.universe.guardianListTop, 8);
 });
@@ -152,24 +178,43 @@ test('holder growth: the point closest to 1h earlier inside the lookback, else n
   assert.equal(holderGrowth({ points: [pt(0, 125)] }, [40, 120], AT).why, 'fewer than 2 chart points');
 });
 
-test('Stage 3 organic: wash volume dropped, too few trades not checked, bot buying and flat holders dropped', () => {
+test('Stage 3 organic (p4-v1): wash volume dropped, too few trades not checked, bot buying and flat holders dropped', () => {
   const c = cand({ key: 'a' });
   const rv = { at: AT, verdict: 'low' as const, label: 'Mostly real', washSharePct: 8 };
   const g = { at: AT, growthPct: 20, why: '' };
-  assert.deepEqual(organicCheck(c, rv, g, F.organic).fails, []);
-  assert.match(organicCheck(c, { ...rv, verdict: 'high', label: 'Mostly fake', washSharePct: 70 }, g, F.organic).fails.join(), /Mostly fake \(70% wash\)/);
-  assert.match(organicCheck(c, { ...rv, verdict: 'none', label: 'Not enough trades' }, g, F.organic).missing.join(), /Not enough trades/);
-  assert.deepEqual(organicCheck(c, null, g, F.organic).missing, ['Real Volume']);
-  assert.match(organicCheck(cand({ key: 'a', buyers: 190, sellers: 10 }), rv, g, F.organic).fails.join(), /95% of 1h traders only bought/);
-  assert.match(organicCheck(c, rv, { at: AT, growthPct: 3, why: '' }, F.organic).fails.join(), /holders \+3% in 1h/);
+  assert.deepEqual(organicCheck(c, rv, g, F1.organic).fails, []);
+  assert.match(organicCheck(c, { ...rv, verdict: 'high', label: 'Mostly fake', washSharePct: 70 }, g, F1.organic).fails.join(), /Mostly fake \(70% wash\)/);
+  assert.match(organicCheck(c, { ...rv, verdict: 'none', label: 'Not enough trades' }, g, F1.organic).missing.join(), /Not enough trades/);
+  assert.deepEqual(organicCheck(c, null, g, F1.organic).missing, ['Real Volume']);
+  assert.match(organicCheck(cand({ key: 'a', buyers: 190, sellers: 10 }), rv, g, F1.organic).fails.join(), /95% of 1h traders only bought/);
+  assert.match(organicCheck(c, rv, { at: AT, growthPct: 3, why: '' }, F1.organic).fails.join(), /holders \+3% in 1h/);
   // Unmeasured growth does not block; it is listed and left out of the score.
-  const un = organicCheck(c, rv, { at: AT, growthPct: null, why: 'no point' }, F.organic);
+  const un = organicCheck(c, rv, { at: AT, growthPct: null, why: 'no point' }, F1.organic);
   assert.deepEqual(un.fails, []);
   assert.match(un.notCheckedParts.join(), /holder growth/);
-  const s = funnelScore(c, rv, null, P4.funnel, NOW);
+  const s = funnelScore(c, rv, null, F1, NOW);
   assert.equal(s.parts.holderGrowth, null);
   assert.equal(s.completeness, 85);
   assert.ok(s.score !== null && s.score > 0 && s.score <= 100);
+});
+
+test('Stage 3 organic under p4-v2: holder growth is neither a gate nor "not checked", and scores 0 weight', () => {
+  const c = cand({ key: 'a' });
+  const rv = { at: AT, verdict: 'low' as const, label: 'Mostly real', washSharePct: 8 };
+  for (const g of [null, { at: AT, growthPct: null, why: 'fewer than 2 chart points' }, { at: AT, growthPct: 3, why: '' }, { at: AT, growthPct: -40, why: '' }]) {
+    assert.deepEqual(organicCheck(c, rv, g, F.organic), { fails: [], missing: [], notCheckedParts: [] });
+  }
+  // The other organic checks are unchanged.
+  assert.match(organicCheck(c, { ...rv, verdict: 'high', label: 'Mostly fake', washSharePct: 70 }, null, F.organic).fails.join(), /Mostly fake/);
+  assert.match(organicCheck(cand({ key: 'a', buyers: 190, sellers: 10 }), rv, null, F.organic).fails.join(), /95% of 1h traders only bought/);
+  assert.deepEqual(organicCheck(c, null, null, F.organic).missing, ['Real Volume']);
+  // Same score with or without growth; with growth missing it matches p4-v1 up to rounding.
+  const without = funnelScore(c, rv, null, F, NOW);
+  const withG = funnelScore(c, rv, { at: AT, growthPct: 50, why: '' }, F, NOW);
+  assert.equal(without.score, withG.score);
+  assert.equal(without.completeness, 100);
+  const v1 = funnelScore(c, rv, null, F1, NOW);
+  assert.ok(Math.abs(without.score! - v1.score!) <= 0.2, `${without.score} vs ${v1.score}`);
 });
 
 test('seededShuffle is deterministic per seed and keeps every item', () => {
@@ -235,11 +280,11 @@ function fakeClient(tier: 'pro' | 'demo' = 'pro') {
   return { client, calls };
 }
 
-test('runFunnel: stages, counts, short list with its path, baskets, latest file, cache cuts calls', async () => {
+test('runFunnel (p4-v1): stages, counts, short list with its path, baskets, latest file, cache cuts calls', async () => {
   const dir = tmp();
   const { client, calls } = fakeClient();
   const bodies = new Map<string, unknown>([['5m', listBody([POOLS.g])], ['1h', listBody([POOLS.g])], ['6h', listBody([POOLS.g])]]);
-  const r = await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: F, rv: RV, version: P4.version, sha256: P4SHA, bodies });
+  const r = await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: F1, rv: RV, version: P4V1.version, sha256: P4V1SHA, bodies });
   assert.equal(r.mode, 'full');
   assert.deepEqual(
     { listed: r.counts.listed, universe: r.counts.universe, alive: r.counts.alive, safe: r.counts.safe, organic: r.counts.organic, short: r.counts.short },
@@ -263,22 +308,40 @@ test('runFunnel: stages, counts, short list with its path, baskets, latest file,
   assert.ok(fs.readdirSync(path.join(dir, 'discovery', 'p4', 'funnel')).some((n) => n.endsWith('.jsonl')));
   // Second cycle 10 minutes later: info, holders, trades and chart come from the cache.
   const again = fakeClient();
-  const r2 = await runFunnel({ client: again.client, stateDir: dir, nowMs: NOW + 10 * 60_000, cfg: F, rv: RV, version: P4.version, sha256: P4SHA, bodies: new Map(bodies) });
+  const r2 = await runFunnel({ client: again.client, stateDir: dir, nowMs: NOW + 10 * 60_000, cfg: F1, rv: RV, version: P4V1.version, sha256: P4V1SHA, bodies: new Map(bodies) });
   assert.equal(r2.counts.short, 1);
   assert.ok(again.calls.every((c) => !/info|top_holders|holders_chart|\/trades/.test(c)), again.calls.join());
 });
 
+test('runFunnel (p4-v2): flat holders no longer dropped, no holders-chart call, latest names p4-v2', async () => {
+  const dir = tmp();
+  const { client, calls } = fakeClient();
+  const r = await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: F, rv: RV, version: P4.version, sha256: P4SHA });
+  assert.deepEqual(
+    { universe: r.counts.universe, alive: r.counts.alive, safe: r.counts.safe, organic: r.counts.organic, short: r.counts.short },
+    { universe: 5, alive: 4, safe: 3, organic: 2, short: 2 },
+  );
+  assert.deepEqual(r.baskets.organicDrop.map((e) => e.mint), [mint(POOLS.d)]);
+  assert.deepEqual(r.shortList.map((t) => t.mint).sort(), [mint(POOLS.a), mint(POOLS.e)].sort());
+  assert.equal(r.shortList[0].mint, mint(POOLS.a), 'deeper pool ranks first');
+  assert.ok(r.shortList.every((t) => t.notChecked.length === 0 && !/holder/.test(t.path)), JSON.stringify(r.shortList.map((t) => [t.path, t.notChecked])));
+  assert.match(r.shortList[0].path, /dev 1%, top 10 18%, 100% real volume$/);
+  assert.equal(calls.filter((c) => c.endsWith('/holders_chart')).length, 0);
+  assert.ok(r.calls <= F.maxCallsPerCycle);
+  assert.equal(readFunnelLatest(dir, NOW + 60_000, 45 * 60_000)!.config, 'p4-v2');
+});
+
 test('runFunnel: the per-cycle call cap holds, and Demo runs in limited mode on new pools', async () => {
   const capped = fakeClient();
-  const r = await runFunnel({ client: capped.client, stateDir: tmp(), nowMs: NOW, cfg: { ...F, maxCallsPerCycle: 5 }, rv: RV, version: 'p4-v1', sha256: P4SHA });
+  const r = await runFunnel({ client: capped.client, stateDir: tmp(), nowMs: NOW, cfg: { ...F, maxCallsPerCycle: 5 }, rv: RV, version: P4.version, sha256: P4SHA });
   assert.ok(r.calls <= 5 && capped.calls.length <= 5);
   assert.equal(r.counts.short, 0);
   assert.ok(r.counts.notChecked.safe > 0, 'tokens without data are not checked, never passed');
   const demo = fakeClient('demo');
-  const d = await runFunnel({ client: demo.client, stateDir: tmp(), nowMs: NOW, cfg: F, rv: RV, version: 'p4-v1', sha256: P4SHA });
+  const d = await runFunnel({ client: demo.client, stateDir: tmp(), nowMs: NOW, cfg: F, rv: RV, version: P4.version, sha256: P4SHA });
   assert.equal(d.mode, 'limited');
   assert.ok(demo.calls.every((c) => !c.includes('megafilter')));
-  assert.equal(d.counts.short, 1);
+  assert.equal(d.counts.short, 2); // p4-v2: A and E (flat holders are no longer dropped)
 });
 
 test('runFunnel: a refused floor is retried without it once', async () => {
@@ -294,7 +357,7 @@ test('runFunnel: a refused floor is retried without it once', async () => {
       return client.get(p, q);
     },
   };
-  const r = await runFunnel({ client: strict, stateDir: tmp(), nowMs: NOW, cfg: F, rv: RV, version: 'p4-v1', sha256: P4SHA });
+  const r = await runFunnel({ client: strict, stateDir: tmp(), nowMs: NOW, cfg: F, rv: RV, version: P4.version, sha256: P4SHA });
   assert.ok(r.notes.some((n) => n.includes('retried without holder_count_min')));
   assert.equal(r.counts.universe, 5);
   assert.ok(calls.length > 0);
@@ -326,12 +389,12 @@ test('runDiscoveryShadow logs the funnel baskets (deduped, capped) and the repor
   const dir = tmp();
   const { cfg } = loadDiscoveryConfig();
   const { client } = fakeClient();
-  const r = await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: F, rv: RV, version: 'p4-v1', sha256: P4SHA });
+  const r = await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: F, rv: RV, version: P4.version, sha256: P4SHA });
   await runDiscoveryShadow(client, dir, NOW, { cfg, configSha256: 'x', live: [], funnel: { baskets: r.baskets, caps: { ...r.caps, rnd: 3 } } });
   const rows = readShadowRows(dir);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].baskets.rnd?.length, 3);
-  assert.deepEqual(rows[0].baskets.f2?.map((e) => e.mint), [mint(POOLS.a)]);
+  assert.deepEqual(rows[0].baskets.f2?.map((e) => e.mint), [mint(POOLS.a), mint(POOLS.e)]);
   for (const b of FUNNEL_BASKETS) assert.ok(Array.isArray(rows[0].baskets[b]), b);
   // Next cycle 15 min later: the same tokens are not logged again in the same baskets.
   await runDiscoveryShadow(client, dir, NOW + 15 * 60_000, { cfg, configSha256: 'x', live: [], funnel: { baskets: r.baskets, caps: r.caps } });
@@ -346,16 +409,17 @@ test('runDiscoveryShadow logs the funnel baskets (deduped, capped) and the repor
 test('p4 lane: the funnel top 4 first, then the Guardian list top 4, one per token, sources kept', async () => {
   const dir = tmp();
   const { client } = fakeClient();
-  await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: F, rv: RV, version: 'p4-v1', sha256: P4SHA });
+  await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: F, rv: RV, version: P4.version, sha256: P4SHA });
   const sh = path.join(dir, 'discovery', 'shadow');
   fs.mkdirSync(sh, { recursive: true });
   const tok = (k: string, score: number) => ({ mint: M(k), pool: M(k.toLowerCase()), pass: true, score, sources: [{ tag: 'trend-1h', rank: 1 }] });
   fs.writeFileSync(path.join(sh, 'latest.json'), JSON.stringify({ fetchedAt: AT, tokens: [tok('A', 90), tok('X', 80), tok('Y', 70), tok('V', 60), tok('W', 50), tok('U', 40)] }));
   const l = p4LaneCandidates(dir, P4, NOW + 5 * 60_000);
-  assert.deepEqual(l.candidates.map((c) => c.mint), [M('A'), M('X'), M('Y'), M('V')]);
+  // p4-v2 funnel short list = A and E; the Guardian list's top 4 (A, X, Y, V) follows, A once.
+  assert.deepEqual(l.candidates.map((c) => c.mint), [M('A'), M('E'), M('X'), M('Y'), M('V')]);
   assert.equal(l.sources.get(M('A')), 'funnel');
   assert.equal(l.sources.get(M('X')), 'guardian');
-  assert.match(l.note, /1 from the new-pair funnel; 4 from the Guardian list/);
+  assert.match(l.note, /2 from the new-pair funnel; 4 from the Guardian list/);
   fs.rmSync(funnelLatestPath(dir));
   assert.equal(p4LaneCandidates(dir, P4, NOW).sources.get(M('A')), 'guardian');
 });

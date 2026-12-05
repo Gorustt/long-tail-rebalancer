@@ -378,7 +378,7 @@ written under.
   (holder data missing). The full allow/block flow needs an Analyst key.
 - **Small samples**: when N < 30 the UI shows **"Collecting data ·
   N=…"** and no percentage. No number is typed by hand.
-- **Radar p4-v1 (in test)**: a new versioned config from our own radar
+- **Radar p4 (in test, now `p4-v2`)**: a new versioned config from our own radar
   audit runs beside the locked one and changes none of its flags. It
   takes candidates from Guardian's own list, never flags below 50%
   confidence, adds holder, developer and launch (sniper and bundle)
@@ -389,7 +389,13 @@ written under.
   is anchored on devnet before it writes a flag, and it is compared
   with GeckoTerminal trending after costs. The audit also found an
   ordering regression in the locked flag step, recorded in the
-  changelog. Method: [docs/radar-p4.md](docs/radar-p4.md).
+  changelog. `p4-v2` drops the filter's holder-growth gate: the funnel's
+  own log showed it could only measure older pools, so it dropped those
+  and waved young ones through as "not checked" (side-by-side table in
+  the doc). The New pairs tab groups pairs as **New**, **Near-bond**
+  (70%+ along the launchpad curve) and **Migrated**, and each row says
+  what the filter did with it in its latest cycle. Method:
+  [docs/radar-p4.md](docs/radar-p4.md).
 
 ### Scoreboard (rules `sb2`)
 

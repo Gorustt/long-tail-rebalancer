@@ -580,8 +580,8 @@ export function evaluateShadow(rows: ShadowRow[], marks: Mark[], nowMs: number):
     test,
     stageProof: stageProofs(test),
     method: [
-      'Baskets each cycle: Guardian discovery (d2), GeckoTerminal 1h trending top N (gtH1), the live radar by Opportunity (live), and the new radar p4-v1 flags (p4, test mode, from 5 Dec).',
-      'New-pair funnel (radar p4-v1, test mode): its short list (f2), random pools from its universe (rnd), and for each stage (alive, safe, organic) a sample of the tokens it dropped and of those it kept. A stage earns its place only when its dropped tokens rug more than its kept ones at 24h, with the Wilson intervals apart.',
+      'Baskets each cycle: Guardian discovery (d2), GeckoTerminal 1h trending top N (gtH1), the live radar by Opportunity (live), and the new radar p4 flags (p4, test mode, from 5 Dec: p4-v1, then p4-v2 from its devnet lock).',
+      'New-pair funnel (radar p4, test mode; p4-v2 has no holder-growth gate): its short list (f2), random pools from its universe (rnd), and for each stage (alive, safe, organic) a sample of the tokens it dropped and of those it kept. A stage earns its place only when its dropped tokens rug more than its kept ones at 24h, with the Wilson intervals apart.',
       'Entry at the cycle price of the basket pool; exits read at +1h, +6h and +24h through the CoinGecko API (pools/multi).',
       'Costs on every trade: $100 size, impact size/(reserve/2+size) on entry and exit, 0.25% fee + 0.1% network each way.',
       'Rug and run are spot checks at the marks: rug = price at 20% of entry or less, or reserve down 70%+; run = price 2x or more. A rugged trade exits at the rug mark.',

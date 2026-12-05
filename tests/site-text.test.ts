@@ -14,6 +14,10 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   netBuysText: (m: unknown) => string | null;
   signedPct: (p: number | null) => string | null;
   flagCardText: (c: unknown) => { group: string; cls: string; atFlag: string; sixH: string; sixHCls: string; now: string; nowCls: string };
+  lifecycle: (t: unknown) => { stage: string; label: string; title: string };
+  LIFECYCLE_STAGES: string[];
+  funnelStatus: (mint: string, F: unknown) => { word: string; cls: string; reason: string } | null;
+  demoPick: (tokens: unknown[], preset: string, genMs: number, cycleMs: number) => { main: { mint: string } | null; passes: boolean; danger: { mint: string } | null };
 };
 
 test('presetIn: "safe" as a word is not the Safe preset (judge review bug)', () => {
@@ -116,4 +120,57 @@ test('flagCardText: scores at flag, 6h result after costs, latest close', () => 
   assert.equal(rug.sixH, 'Rugged within 6h, −91% after costs');
   assert.equal(rug.sixHCls, 'down');
   assert.equal(rug.now, 'No later price');
+});
+
+test('lifecycle: New under 70% on the curve, Near-bond at 70%+, Migrated for any real pool', () => {
+  assert.equal(T.lifecycle({ phase: 'bonding-curve', graduationPct: 12 }).stage, 'new');
+  assert.equal(T.lifecycle({ phase: 'bonding-curve' }).stage, 'new');
+  assert.equal(T.lifecycle({ phase: 'bonding-curve', graduationPct: 69.9 }).label, 'New');
+  const nb = T.lifecycle({ phase: 'bonding-curve', graduationPct: 70 });
+  assert.deepEqual([nb.stage, nb.label], ['nearBond', 'Near-bond']);
+  assert.match(nb.title, /70% of the way/);
+  assert.equal(T.lifecycle({ phase: 'migrated', graduationPct: 100 }).stage, 'migrated');
+  assert.equal(T.lifecycle({ phase: 'other' }).label, 'Migrated');
+  assert.equal(T.lifecycle(null).stage, 'migrated');
+  assert.deepEqual(T.LIFECYCLE_STAGES, ['new', 'nearBond', 'migrated']);
+});
+
+test('funnelStatus: shortlisted, dropped or not checked, from the latest cycle only; unknown stays unknown', () => {
+  const F = {
+    shortList: [{ mint: 'A', path: 'alive 1h, dev 0%' }, { mint: 'B', path: 'x' }],
+    leftOut: [
+      { mint: 'C', droppedAt: 'safe', notCheckedAt: null, reasons: ['developer holds 20% (over 5%)'], notChecked: [] },
+      { mint: 'D', droppedAt: null, notCheckedAt: 'organic', reasons: [], notChecked: ['Real Volume'] },
+    ],
+  };
+  assert.deepEqual(T.funnelStatus('B', F), { word: 'Shortlisted #2', cls: 'allow', reason: 'x' });
+  assert.deepEqual(T.funnelStatus('C', F), { word: 'Dropped at Safe', cls: 'block', reason: 'developer holds 20% (over 5%)' });
+  assert.deepEqual(T.funnelStatus('D', F), { word: 'Not checked at Organic', cls: 'unknown', reason: 'missing Real Volume' });
+  assert.equal(T.funnelStatus('Z', F), null);
+  assert.equal(T.funnelStatus('A', null), null);
+});
+
+test('demoPick: this cycle only, a token that passes the preset first, then trending order', () => {
+  const gen = Date.parse('2026-12-05T14:30:00Z');
+  const cyc = 10 * 60_000;
+  const now = '2026-12-05T14:29:00Z';
+  const old = '2026-12-05T12:00:00Z';
+  const tok = (mint: string, o: Record<string, unknown> = {}) => ({ mint, ts: now, safety: 80, opportunity: 60, safetyConfidence: 80, opportunityConfidence: 80, presets: { balanced: { verdict: 'fail' } }, ...o });
+  const pass = { balanced: { verdict: 'pass' } };
+  const rows = [
+    tok('STALE', { ts: old, presets: pass, trendingRank: 1 }),
+    tok('T1', { trendingRank: 1 }),
+    tok('T3', { trendingRank: 3, presets: pass }),
+    tok('LOW', { presets: pass, lowConfidence: true }),
+    tok('P', { presets: pass, opportunity: 90 }),
+    tok('DNG', { trendingRank: 2, dangers: ['mintAuthorityActive'], presets: pass }),
+  ];
+  const p = T.demoPick(rows, 'balanced', gen, cyc);
+  assert.equal(p.main!.mint, 'T3', 'passes Balanced and trending beats a non-trending pass');
+  assert.equal(p.passes, true);
+  assert.equal(p.danger!.mint, 'DNG', 'a token with a danger never counts as a pass');
+  // Nothing passes Safe: the trending top from this cycle, never the stale row.
+  const s = T.demoPick(rows, 'safe', gen, cyc);
+  assert.deepEqual([s.main!.mint, s.passes], ['T1', false]);
+  assert.deepEqual(T.demoPick([tok('X', { ts: old })], 'balanced', gen, cyc), { main: null, passes: false, danger: null });
 });

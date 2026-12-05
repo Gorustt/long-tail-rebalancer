@@ -18,7 +18,7 @@
  * (snapshots/) for the Opportunity trend inputs, and the launch cache.
  * It never touches the locked flag log, Safety scores or decisions.
  * Flags are written only once this exact config is anchored on devnet
- * (rules lock 'p4-v1' with the current sha256).
+ * (rules lock '<version>' with the current sha256: p4-v1, now p4-v2).
  */
 import * as fs from 'fs';
 import * as path from 'path';
