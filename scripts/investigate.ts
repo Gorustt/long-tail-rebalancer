@@ -14,8 +14,11 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { Connection } from '@solana/web3.js';
+import { Connection, PublicKey } from '@solana/web3.js';
 import { CoinGeckoClient } from '../src/coingecko/client';
+import { applyBundles, funderFromTx, mergeByFunder, parseTopHolders, bundleSummary, type BundleConfig, type BundleResult, type Funding } from '../src/agent/bundles';
+import { POOL_PROGRAM_HOLDER_EXCLUSIONS } from '../src/intelligence/safety';
+import { getConnection } from '../src/solana/wallet';
 import { getChatProvider, type ChatProvider } from '../src/chat/provider';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { latestRealVolumeByMint, readRealVolumeRows, type RealVolumeRow } from '../src/intelligence/real-volume';
@@ -73,8 +76,12 @@ export interface ToolContext {
   realVolume: Map<string, RealVolumeRow>;
   radarBy: Map<string, RadarToken>;
   traders: (mint: string) => Promise<unknown>;
+  /** inv2 bundle_check: merged top 10 for a mint, null when it could not be read. */
+  bundles?: (mint: string) => Promise<BundleResult | null>;
   cfg: InvestigatorConfig;
 }
+
+const BUNDLE_SOURCE = 'CoinGecko top_holders + Solana RPC (first SOL funder of each wallet)';
 
 async function runTool(tool: ToolName, t: Target, ctx: ToolContext): Promise<ToolResult> {
   if (tool === 'sell_quote') {
@@ -104,6 +111,14 @@ async function runTool(tool: ToolName, t: Target, ctx: ToolContext): Promise<Too
     if (typeof seen === 'number') parts.push(seen > 1 ? `the same wallet launched ${seen} tokens Guardian read in 48h` : 'Guardian saw no other launch from that wallet in 48h');
     return { tool, ok: true, summary: parts.join('; '), source: 'Token info (developer) from CoinGecko API and the Guardian launch log' };
   }
+  if (tool === 'bundle_check') {
+    try {
+      const r = ctx.bundles && ctx.cfg.bundle ? await ctx.bundles(t.mint) : null;
+      return r ? { tool, ok: true, summary: bundleSummary(r, ctx.cfg.bundle!), source: BUNDLE_SOURCE } : { tool, ok: false, summary: 'Holder funding could not be read this run', source: BUNDLE_SOURCE };
+    } catch {
+      return { tool, ok: false, summary: 'Holder funding could not be read this run', source: BUNDLE_SOURCE };
+    }
+  }
   // top_traders
   try {
     const s = summarizeTraders(await ctx.traders(t.mint), ctx.cfg.topTraders);
@@ -123,7 +138,7 @@ export async function investigate(t: Target, ctx: ToolContext, provider: ChatPro
   let plan: { checks: ToolName[]; why: string } | null = null;
   if (provider) {
     try {
-      plan = parsePlan(await provider.complete(planMessages(t, ctx.cfg)), ctx.cfg);
+      plan = parsePlan(await provider.complete(planMessages(t, ctx.cfg)), ctx.cfg, t);
     } catch {
       plan = null;
     }
@@ -156,6 +171,58 @@ export async function investigate(t: Target, ctx: ToolContext, provider: ChatPro
   );
   steps.push({ ...base, ts: now(), step: 'verdict', actor: 'rules', text: `The locked rules decide, not the AI: ${t.verdict}.` });
   return steps;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** First SOL funder of each wallet, cached for good in state/agent/funders.json. */
+export function makeBundleRunner(
+  conn: Pick<Connection, 'getSignaturesForAddress' | 'getParsedTransaction'>,
+  holdersOf: (mint: string) => Promise<unknown>,
+  cache: Record<string, Funding & { checkedAt?: string }>,
+  cfg: BundleConfig,
+): (mint: string) => Promise<BundleResult | null> {
+  const funder = async (wallet: string): Promise<Funding> => {
+    if (cache[wallet]) return cache[wallet];
+    let before: string | undefined;
+    let oldest: string | null = null;
+    let complete = false;
+    for (let page = 0; page < cfg.maxSigPages; page++) {
+      const sigs = await conn.getSignaturesForAddress(new PublicKey(wallet), { limit: 1000, before });
+      await sleep(cfg.rpcSpacingMs);
+      if (!sigs.length) {
+        complete = true;
+        break;
+      }
+      oldest = sigs[sigs.length - 1].signature;
+      before = oldest;
+      if (sigs.length < 1000) {
+        complete = true;
+        break;
+      }
+    }
+    // Too much history to reach the first transaction: leave the wallet on its own.
+    let f: Funding = { funder: null, at: null };
+    if (complete && oldest) {
+      f = funderFromTx(await conn.getParsedTransaction(oldest, { maxSupportedTransactionVersion: 0 }), wallet);
+      await sleep(cfg.rpcSpacingMs);
+    }
+    cache[wallet] = { ...f, checkedAt: new Date().toISOString() };
+    return f;
+  };
+  return async (mint) => {
+    const holders = parseTopHolders(await holdersOf(mint), POOL_PROGRAM_HOLDER_EXCLUSIONS, cfg.holders);
+    if (holders.length < 2) return null;
+    const funding: Record<string, Funding> = {};
+    for (const h of holders) {
+      try {
+        funding[h.address] = await funder(h.address);
+      } catch {
+        // RPC hiccup: this wallet counts on its own this time and is asked again next time.
+      }
+    }
+    return mergeByFunder(holders, funding, cfg);
+  };
 }
 
 async function main(argv = process.argv.slice(2)): Promise<number> {
@@ -201,12 +268,41 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     traders: (mint) => client.get(`/onchain/networks/solana/tokens/${mint}/top_traders`, { include_address_label: 'false' }),
     cfg,
   };
+  const fundersFile = path.join(dir, 'funders.json');
+  const bundlesFile = path.join(dir, 'bundles.json');
+  const funders = readJson<Record<string, Funding & { checkedAt?: string }>>(fundersFile) ?? {};
+  const bundles = readJson<Record<string, { at: string; result: BundleResult }>>(bundlesFile) ?? {};
+  if (cfg.bundle) {
+    const run = makeBundleRunner(
+      getConnection('mainnet-beta', process.env.SOLANA_MAINNET_RPC_URL || undefined),
+      (mint) => client.get(`/onchain/networks/solana/tokens/${mint}/top_holders`, { holders: String(cfg.bundle!.holders) }),
+      funders,
+      cfg.bundle,
+    );
+    ctx.bundles = async (mint) => {
+      const r = await run(mint);
+      if (r) bundles[mint] = { at: new Date().toISOString(), result: r };
+      return r;
+    };
+  }
   const provider = getChatProvider();
   const runId = `inv-${base.generatedAt}`;
   const now = () => new Date().toISOString();
   const fresh: NewStep[] = [];
   for (const t of targets) fresh.push(...(await investigate(t, ctx, provider, runId, now)));
   const added = appendSteps(dir, rows, fresh, { version: cfg.version, hash: sha256 });
+  if (cfg.bundle) {
+    fs.writeFileSync(fundersFile, JSON.stringify(funders) + '\n');
+    fs.writeFileSync(bundlesFile, JSON.stringify(bundles) + '\n');
+    // Every run: tokens still on the radar get their stored bundle result.
+    const radarFile = path.join(snapDir, 'radar.json');
+    const radarDoc = readJson<{ tokens?: RadarToken[] }>(radarFile);
+    if (radarDoc?.tokens) {
+      const n = applyBundles(radarDoc.tokens as Parameters<typeof applyBundles>[0], bundles, cfg.bundle);
+      fs.writeFileSync(radarFile, JSON.stringify(radarDoc) + '\n');
+      console.log(`investigator: bundle results on ${Object.keys(bundles).length} mints, ${n} radar tokens no longer read as spread out`);
+    }
+  }
   const all = [...rows, ...added];
 
   // Devnet anchor of the log tip, at most hourly, only when the tip moved.

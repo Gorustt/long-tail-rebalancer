@@ -365,13 +365,14 @@ jobs:
           CHAT_API_BASE_URL: ${{ vars.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/' }}
           CHAT_MODEL: ${{ vars.CHAT_MODEL || 'gemini-3.1-flash-lite' }}
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
           SOLANA_RPC_URL: https://api.devnet.solana.com
         run: |
           set -uo pipefail
           KEYFILE="$RUNNER_TEMP/devnet-keypair-agent.json"
           umask 077
           if [ -n "$DEVNET_KEYPAIR_JSON" ]; then printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"; export DEVNET_KEYPAIR_PATH="$KEYFILE"; fi
-          timeout 3m node dist/scripts/investigate.js --stateDir state --snapshot snapshot --out snapshot/agent.json || echo "investigator step failed (retried next run)"
+          timeout 5m node dist/scripts/investigate.js --stateDir state --snapshot snapshot --out snapshot/agent.json || echo "investigator step failed (retried next run)"
           rm -f "$KEYFILE"
           node dist/src/server/mask-names.js --dir snapshot || echo "mask failed"
 

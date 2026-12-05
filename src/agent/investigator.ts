@@ -1,5 +1,5 @@
 /**
- * AI investigator inv1 (P1-13).
+ * AI investigator inv1 (P1-13), inv2 adds bundle_check (P1-15).
  *
  * After a flag (a token that passes a preset) or a Guardian Watch EXIT
  * alert, the chat model picks up to three extra checks from a fixed menu.
@@ -15,15 +15,19 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const INVESTIGATOR_CONFIG_PATH = 'config/investigator.json';
+import { inGreyZone, type BundleConfig } from './bundles';
+
+/** inv2 (P1-15) adds bundle_check; inv1 stays as locked in config/investigator.json. */
+export const INVESTIGATOR_CONFIG_PATH = 'config/investigator-inv2.json';
 export const GENESIS = '0'.repeat(64);
 
-export type ToolName = 'sell_quote' | 'top_traders' | 'real_volume' | 'dev_history';
+export type ToolName = 'sell_quote' | 'top_traders' | 'real_volume' | 'dev_history' | 'bundle_check';
 export const TOOL_TEXT: Record<ToolName, string> = {
   sell_quote: 'Can a holder sell? Jupiter sell quotes into SOL at $100, $1,000 and $10,000 (quote only).',
   top_traders: "Are the biggest traders still holding or already out? CoinGecko top traders for the token.",
   real_volume: 'How much of the trading looks real? Wash-trade patterns in the last 300 trades.',
   dev_history: "What has the creator done? Other launches Guardian saw from the same wallet, and the creator's share.",
+  bundle_check: 'Is "spread out" real? Groups the top 20 wallets by who first sent them SOL and recomputes the top 10 share.',
 };
 
 export interface InvestigatorConfig {
@@ -34,6 +38,13 @@ export interface InvestigatorConfig {
   tools: ToolName[];
   topTraders: { max: number; botTradeCount: number; soldOutShare: number };
   reportMaxChars: number;
+  /** inv2: bundle-aware concentration, offered only in the grey zone. */
+  bundle?: BundleConfig;
+}
+
+/** The menu for one target: bundle_check only when its plain top 10 sits in the grey zone. */
+export function toolsFor(t: Pick<Target, 'top10Pct'>, cfg: InvestigatorConfig): ToolName[] {
+  return cfg.tools.filter((k) => k !== 'bundle_check' || (cfg.bundle !== undefined && inGreyZone(t.top10Pct, cfg.bundle)));
 }
 
 export function loadInvestigatorConfig(file: string): { cfg: InvestigatorConfig; sha256: string } {
@@ -48,6 +59,8 @@ export interface Target {
   why: string;
   verdict: string;
   facts: string[];
+  /** Plain top 10 share without the pool (CoinGecko), for the bundle_check gate. */
+  top10Pct?: number | null;
 }
 
 export interface RadarTokenLike {
@@ -61,6 +74,7 @@ export interface RadarTokenLike {
   trendingRank?: number | null;
   presets?: Record<string, { verdict?: string }>;
   lowConfidence?: boolean;
+  top10Pct?: number | null;
 }
 
 const r0 = (x: number | null | undefined) => (typeof x === 'number' && isFinite(x) ? Math.round(x) : null);
@@ -100,7 +114,7 @@ export function pickTargets(
     if (seen.has(a.mint) || !fresh(a.mint) || nowMs - Date.parse(a.ts) > 2 * 3_600_000) continue;
     const t = byMint.get(a.mint);
     seen.add(a.mint);
-    out.push({ mint: a.mint, symbol: a.symbol ?? t?.symbol ?? null, trigger: 'exit_alert', why: `Guardian Watch said get out${a.detail ? `: ${a.detail}` : ''}`, verdict: t ? presetWord(t) : 'not on the radar now', facts: t ? factsOf(t) : [] });
+    out.push({ mint: a.mint, symbol: a.symbol ?? t?.symbol ?? null, trigger: 'exit_alert', why: `Guardian Watch said get out${a.detail ? `: ${a.detail}` : ''}`, verdict: t ? presetWord(t) : 'not on the radar now', facts: t ? factsOf(t) : [], top10Pct: t?.top10Pct ?? null });
   }
   const flagged = radar
     .filter((t) => !t.lowConfidence && Object.values(t.presets ?? {}).some((p) => p?.verdict === 'pass'))
@@ -108,13 +122,13 @@ export function pickTargets(
   for (const t of flagged) {
     if (seen.has(t.mint) || !fresh(t.mint)) continue;
     seen.add(t.mint);
-    out.push({ mint: t.mint, symbol: t.symbol ?? null, trigger: 'flag', why: `It ${presetWord(t)}`, verdict: presetWord(t), facts: factsOf(t) });
+    out.push({ mint: t.mint, symbol: t.symbol ?? null, trigger: 'flag', why: `It ${presetWord(t)}`, verdict: presetWord(t), facts: factsOf(t), top10Pct: t.top10Pct ?? null });
   }
   return out.slice(0, cfg.maxTargetsPerRun);
 }
 
 export function planMessages(t: Target, cfg: InvestigatorConfig): { role: 'system' | 'user'; content: string }[] {
-  const menu = cfg.tools.map((k) => `- ${k}: ${TOOL_TEXT[k]}`).join('\n');
+  const menu = toolsFor(t, cfg).map((k) => `- ${k}: ${TOOL_TEXT[k]}`).join('\n');
   return [
     {
       role: 'system',
@@ -128,7 +142,8 @@ export function planMessages(t: Target, cfg: InvestigatorConfig): { role: 'syste
 }
 
 /** The model's plan, kept to the menu. null when it is not usable. */
-export function parsePlan(raw: string, cfg: InvestigatorConfig): { checks: ToolName[]; why: string } | null {
+export function parsePlan(raw: string, cfg: InvestigatorConfig, t?: Pick<Target, 'top10Pct'>): { checks: ToolName[]; why: string } | null {
+  const menu: string[] = t ? toolsFor(t, cfg) : cfg.tools;
   const m = /\{[\s\S]*\}/.exec(String(raw ?? ''));
   if (!m) return null;
   let j: { checks?: unknown; why?: unknown };
@@ -138,7 +153,7 @@ export function parsePlan(raw: string, cfg: InvestigatorConfig): { checks: ToolN
     return null;
   }
   if (!Array.isArray(j.checks)) return null;
-  const checks = [...new Set(j.checks.filter((c): c is ToolName => typeof c === 'string' && (cfg.tools as string[]).includes(c)))].slice(0, cfg.maxChecks);
+  const checks = [...new Set(j.checks.filter((c): c is ToolName => typeof c === 'string' && menu.includes(c)))].slice(0, cfg.maxChecks);
   if (!checks.length) return null;
   const why = typeof j.why === 'string' ? j.why.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
   return { checks, why };
@@ -146,8 +161,9 @@ export function parsePlan(raw: string, cfg: InvestigatorConfig): { checks: ToolN
 
 /** Without a usable AI plan: exits look at the sell route and the top traders first. */
 export function fallbackPlan(t: Target, cfg: InvestigatorConfig): ToolName[] {
-  const order: ToolName[] = t.trigger === 'exit_alert' ? ['sell_quote', 'top_traders', 'dev_history', 'real_volume'] : ['sell_quote', 'real_volume', 'dev_history', 'top_traders'];
-  return order.filter((k) => cfg.tools.includes(k)).slice(0, cfg.maxChecks);
+  const order: ToolName[] = t.trigger === 'exit_alert' ? ['sell_quote', 'top_traders', 'dev_history', 'real_volume', 'bundle_check'] : ['sell_quote', 'bundle_check', 'real_volume', 'dev_history', 'top_traders'];
+  const menu = toolsFor(t, cfg);
+  return order.filter((k) => menu.includes(k)).slice(0, cfg.maxChecks);
 }
 
 export interface ToolResult {

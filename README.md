@@ -24,7 +24,8 @@ Safety is a screening signal, not a guarantee. Simulation only, not financial ad
 - Guardian Watch exit alerts in the browser, and on Telegram when a bot token is set. A "Get out" alert links to Guardian's exit page: Jupiter's own swap box with the token preset to sell for SOL, where you connect your wallet and sign yourself.
 - Devnet memo receipts for every decision.
 - Token-2022 trap scan (`t22-v1`): every radar mint is read with Solana RPC. A Token-2022 extension that lets someone take, freeze, block or reroute tokens (permanent delegate, non-transferable, frozen by default, pausable, transfer hook) makes the token Avoid in every preset. A transfer fee is shown with its rate and who can change it.
-- AI investigator (`inv1`): after a flag or a Watch exit alert, the AI picks up to 3 extra checks (sell quote, top traders, real volume, creator wallet), Guardian runs them, and the AI writes a short report. The locked rules keep the verdict. Every step is in a hash-chained log anchored on devnet and shown in the 24-hour Agent log on the Strategy tab. Without an AI key the same checks run and the report is a labelled template.
+- AI investigator (`inv2`): after a flag or a Watch exit alert, the AI picks up to 3 extra checks (sell quote, top traders, real volume, creator wallet, and, when the top 10 hold 10% to 30%, a bundle check), Guardian runs them, and the AI writes a short report. The locked rules keep the verdict. Every step is in a hash-chained log anchored on devnet and shown in the 24-hour Agent log on the Strategy tab. Without an AI key the same checks run and the report is a labelled template.
+- Bundle check (`inv2`): the top 20 holders without the pool are grouped by the wallet that first sent each of them SOL (Solana RPC, cached per wallet). If wallets funded by one source within 2 hours push the top 10 above 30%, the token page says "Not spread out" instead of "Spread out". A screening signal, not a guarantee.
 
 **Simulated (real prices, no real money):**
 - Scoreboard: $100 paper buys of every flag, sold after 6 hours, with 3% costs.
@@ -326,6 +327,10 @@ check actually ran on. Data by CoinGecko API.
   `SOLANA_MAINNET_RPC_URL` (default: the public mainnet endpoint).
   These feed the Safety score; missing data lowers confidence, never
   the score.
+- **Bundle check (investigator `inv2`).** For tokens whose top 10 hold
+  10% to 30%, `getSignaturesForAddress` and `getParsedTransaction` find the
+  wallet that first sent SOL to each of the top 20 holders, so wallets run
+  by one owner count as one holder. Read-only, cached per wallet.
 - **Token-2022 trap scan `t22-v1`.** Every collector run reads every
   radar mint with `getMultipleAccounts` (jsonParsed, read-only). For a
   Token-2022 mint it reads the extensions: a permanent delegate,
