@@ -187,8 +187,12 @@ test('no provider configured + token question -> message + engine verdict + pend
   // The message comes first, then the engine-rendered verdict.
   // d1-v2: every Safety/Opportunity number carries its confidence.
   assert.ok(result.answer.startsWith('Chat needs a Gemini API key (free at Google AI Studio).'));
-  assert.match(result.answer, /Safe: fail, Safety 80 \(confidence 83\.3\) < 85/);
-  assert.match(result.answer, /Balanced: pass, Safety 80 \(confidence 83\.3\) >= 70, Opportunity 74\.2 \(confidence 65\) >= 60/);
+  // The data answer (owner 2026-12-05): one row per preset, the
+  // fail reason copied from the engine's own verdict.
+  assert.match(result.answer, /\*\*BB84\*\* · Safety 80 \(confidence 83\.3\) · Opportunity 74\.2 \(confidence 65\)/);
+  assert.match(result.answer, /\| Safe \| Fails · Safety 80 \(confidence 83\.3\) < 85 \|/);
+  assert.match(result.answer, /\| Balanced \| Passes \|/);
+  assert.match(result.answer, /Not checked: LP lock\/burn state/);
   // No decision service was injected, so the card stays pending —
   // the verdict is shown, but no decision is claimed.
   assert.equal(result.decisionCard?.verdict, 'pending');

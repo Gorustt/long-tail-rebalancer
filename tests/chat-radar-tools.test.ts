@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import bs58 from 'bs58';
-import { answerQuestion, CHAT_BUSY_MESSAGE, CHAT_FOOTER, SYSTEM_PROMPT, type ChatTools } from '../src/chat/engine';
+import { AnswerCache, answerQuestion, CHAT_BUSY_MESSAGE, CHAT_FOOTER, ProviderCooldown, SYSTEM_PROMPT, type ChatTools } from '../src/chat/engine';
 import { ChatProviderError, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from '../src/chat/provider';
 import { CoinGeckoClient, CoinGeckoError, type CoinGeckoTransport } from '../src/intelligence/coingecko';
 import { loadRadarConfig } from '../src/intelligence/radar-scores';
@@ -991,17 +991,66 @@ test('engine: the footer is appended once, never duplicated', async () => {
   assert.equal(result.answer, `Short answer.\n\n${CHAT_FOOTER}`);
 });
 
-test('engine: a rate-limited provider answers "Chat is busy, try again in a minute" (tool loop)', async () => {
+test('engine: a rate-limited provider still answers a token question from radar data (tool loop)', async () => {
   const fx = fixture();
   const seen: Seen = { calls: 0, messages: null, tools: null };
   const provider = scriptedProvider(
     [{ error: new ChatProviderError('rate_limited', 'chat provider quota exhausted (HTTP 429)', 429) }],
     seen,
   );
-  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  const cooldown = new ProviderCooldown(60_000);
+  const result = await answerQuestion('Is BB84 safe?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true, cooldown });
+  // Owner 2026-12-05: the chat must not die when the quota is gone.
+  assert.notEqual(result.answer, CHAT_BUSY_MESSAGE);
+  assert.match(result.answer, /^\*\*BB84\*\* · Safety/);
+  assert.match(result.answer, /\| Preset \| Verdict \|/);
+  assert.match(result.answer, /Last (flagged|blocked): /);
+  assert.match(result.answer, /Answered from radar data \(AI summary unavailable right now\)\./);
+  assert.ok(result.answer.endsWith(CHAT_FOOTER));
+  assert.equal(result.engine, 'rules');
+  assert.deepEqual(result.decisionCard?.verdict, 'pending');
+  // The 429 started the cooldown: the next question skips the provider.
+  assert.equal(cooldown.active(), true);
+  const callsBefore = seen.calls;
+  const again = await answerQuestion('What about BB84?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true, cooldown });
+  assert.equal(seen.calls, callsBefore);
+  assert.match(again.answer, /^\*\*BB84\*\*/);
+});
+
+test('engine: a rate-limited provider with nothing to answer from keeps the busy message', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider(
+    [{ error: new ChatProviderError('rate_limited', 'chat provider quota exhausted (HTTP 429)', 429) }],
+    seen,
+  );
+  const result = await answerQuestion('Hello?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
   assert.equal(result.answer, CHAT_BUSY_MESSAGE);
   assert.match(result.note ?? '', /AI provider quota exhausted \(rate_limited\)/);
-  assert.deepEqual(result.decisionCard?.verdict, 'pending');
+});
+
+test('engine: a trending question answers with the engine list when the provider fails', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ error: new ChatProviderError('http', 'boom', 503) }, { error: new ChatProviderError('http', 'boom', 503) }], seen);
+  const result = await answerQuestion("What's trending on Solana right now?", fx.stateDir, { provider, tools: radarTools(fx), demoMode: true });
+  assert.match(result.answer, /BB84/);
+  assert.match(result.answer, /Answered from radar data/);
+  assert.doesNotMatch(result.answer, /safeguards/i);
+});
+
+test('engine: the answer cache serves the same question once per radar snapshot', async () => {
+  const fx = fixture();
+  const seen: Seen = { calls: 0, messages: null, tools: null };
+  const provider = scriptedProvider([{ text: 'First answer.' }, { text: 'Second answer.' }], seen);
+  const answerCache = new AnswerCache(60_000);
+  const a = await answerQuestion('Hello there?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true, answerCache });
+  const b = await answerQuestion('  hello   THERE? ', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true, answerCache });
+  assert.equal(seen.calls, 1);
+  assert.equal(b.answer, a.answer);
+  // A different time zone is a different answer (times are local).
+  await answerQuestion('Hello there?', fx.stateDir, { provider, tools: radarTools(fx), demoMode: true, answerCache, timeZone: 'Europe/Berlin' });
+  assert.equal(seen.calls, 2);
 });
 
 test('engine: a rate-limited provider answers "Chat is busy, try again in a minute" (text path)', async () => {
