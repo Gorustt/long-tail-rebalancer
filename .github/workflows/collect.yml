@@ -297,6 +297,7 @@ jobs:
           node dist/scripts/export-snapshot.js --stateDir state --out snapshot
           node dist/src/watch/export.js --stateDir state --out snapshot
           node dist/src/scoreboard/export.js --stateDir state --out snapshot
+          node dist/src/activity/summary.js --stateDir state --watch snapshot/watch.json --out snapshot/activity.json || echo "activity count failed"
           node dist/src/server/mask-names.js --dir snapshot
 
       - name: Strategy (Buy now, wait or skip; verdicts only after the devnet rules lock)

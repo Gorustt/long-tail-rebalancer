@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -393,6 +393,7 @@
     var hero = $('hero');
     get('backtest').then(function (bt) { hero.innerHTML = heroHtml(bt); }, function () { hero.innerHTML = '<p class="muted small" style="margin:0">Track record unavailable right now.</p>'; });
     renderScoreboard();
+    renderActivity();
     renderChips();
     $('try').hidden = true;
     get('run').then(function (run) { RUN.data = run && run.steps ? run : null; if (RUN.data) renderRun('init'); else $('run').hidden = true; }, function () { RUN.data = null; $('run').hidden = true; });
@@ -727,6 +728,20 @@
       '<button type="button" class="linkbtn" id="sb-more">See the full Scoreboard</button>';
     el.hidden = false;
     $('sb-more').addEventListener('click', function () { var f = $('scoreboard'); if (f) f.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  }
+  /* What Guardian did in the last 24 hours (act1), counted from its own logs. */
+  function renderActivity() {
+    var el = $('act24');
+    if (!el) return;
+    get('activity').then(function (a) {
+      if (!a || a.version !== 'act1') { el.hidden = true; return; }
+      var box = function (n, label) { return '<div class="a24"><b class="num">' + int(n) + '</b><small>' + esc(label) + '</small></div>'; };
+      el.innerHTML = '<h3>What Guardian did in the last 24 hours</h3><div class="a24s">' +
+        box(a.pools, 'pools read') + box(a.tokens, 'tokens scored') + box(a.flagged, 'tokens flagged') + box(a.blocked, 'tokens blocked') +
+        box(a.anchors, 'devnet receipts') + box(a.alerts, 'Watch alerts') + '</div>' +
+        '<p class="srcline">' + int(a.cycles) + ' radar cycles' + (a.failedCycles ? ', ' + int(a.failedCycles) + ' failed and logged' : '') + ' · counted from Guardian\'s own logs ' + esc(ago(a.to)) + ' · Data by CoinGecko API</p>';
+      el.hidden = false;
+    }, function () { el.hidden = true; });
   }
   function renderScoreboard() {
     var el = $('scoreboard');
