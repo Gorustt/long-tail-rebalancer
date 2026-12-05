@@ -1,0 +1,192 @@
+# Guardian data collector — runs the radar + outcome checker on a
+# schedule in GitHub Actions, so the data pipeline no longer needs a
+# private machine (owner 2026-12-05).
+#
+# What it does every ~15 minutes:
+#   1. Restores the state from the `guardian-data` branch (flags,
+#      outcomes, universe, snapshots, history, flag anchors, quota
+#      counter). The flag log stays ONE append-only hash chain.
+#   2. Runs one radar cycle under the cycle lock
+#      (scripts/run-radar-locked.sh). The radar's own quota guard
+#      slows down above 70% of the monthly CoinGecko credit and
+#      hard-stops at 80%. The outcome checker runs inside the cycle.
+#   3. About once an hour, anchors the flag-log tip on Solana DEVNET
+#      (a memo only, ~5,000 lamports of free devnet SOL; no transfer,
+#      never mainnet). Skipped when the devnet keypair secret is unset.
+#   4. Exports the judge Snapshot (scripts/export-snapshot.ts) and
+#      commits state + snapshot back to `guardian-data`. Never force-
+#      pushes: a rejected push fails the run and changes nothing.
+#
+# Secrets (Settings -> Secrets and variables -> Actions), added by the
+# repo owner only — never committed, never printed (GitHub masks them):
+#   COINGECKO_API_KEY      required. Without it every run skips.
+#   DEVNET_KEYPAIR_JSON    optional. The devnet keypair file's content
+#                          (JSON array of 64 numbers). Devnet only.
+#   SOLANA_MAINNET_RPC_URL optional. A read-only mainnet RPC URL for
+#                          the Safety reads; default is the public one.
+# Variable (optional): COINGECKO_API_TIER = pro | demo (unset = auto).
+#
+# The data branch must exist before scheduled runs collect anything
+# (so a fresh chain never starts by accident on top of older data).
+# To start a brand-new chain instead, run this workflow by hand with
+# "start_fresh" ticked.
+name: Data collector
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+    inputs:
+      start_fresh:
+        description: 'Create the guardian-data branch with an empty state if it does not exist yet'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: guardian-collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 14
+    env:
+      DATA_BRANCH: guardian-data
+      NODE_OPTIONS: '--no-warnings'
+    steps:
+      - name: Check the CoinGecko secret
+        id: gate
+        env:
+          CG_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: |
+          if [ -z "$CG_KEY" ]; then
+            echo "::notice::COINGECKO_API_KEY secret is not set — nothing collected this run."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout code
+        if: steps.gate.outputs.ok == 'true'
+        uses: actions/checkout@v4
+
+      - name: Restore state from the data branch
+        if: steps.gate.outputs.ok == 'true'
+        id: data
+        env:
+          START_FRESH: ${{ github.event_name == 'workflow_dispatch' && inputs.start_fresh }}
+        run: |
+          set -euo pipefail
+          git config --global user.name 'guardian-collector[bot]'
+          git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if git ls-remote --exit-code --heads origin "$DATA_BRANCH" >/dev/null; then
+            git fetch --depth 1 origin "$DATA_BRANCH"
+            git worktree add _data FETCH_HEAD
+            git -C _data switch -C "$DATA_BRANCH"
+          elif [ "$START_FRESH" = 'true' ]; then
+            echo "::warning::Creating $DATA_BRANCH with an empty state (a new flag chain starts here)."
+            git worktree add --detach _data HEAD
+            git -C _data checkout -q --orphan "$DATA_BRANCH"
+            git -C _data rm -rq --cached .
+            find _data -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+            mkdir -p _data/state
+            printf '# Guardian data\n\nAppend-only radar state written by the Data collector workflow. Do not edit by hand.\n' > _data/README.md
+          else
+            echo "::notice::$DATA_BRANCH does not exist yet — seed it with the existing state first, or run this workflow by hand with start_fresh."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          mkdir -p _data/state
+          rm -rf state
+          cp -a _data/state state
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+          echo "flag files restored: $(ls state/flags 2>/dev/null | wc -l)"
+
+      - uses: actions/setup-node@v4
+        if: steps.data.outputs.ok == 'true'
+        with:
+          node-version: '20'
+          cache: npm
+
+      - name: Build
+        if: steps.data.outputs.ok == 'true'
+        run: |
+          npm ci
+          npm run build
+
+      - name: Radar cycle + outcome check
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+        run: |
+          set +e
+          timeout 11m bash scripts/run-radar-locked.sh
+          rc=$?
+          set -e
+          # A failed cycle is recorded by the radar itself; keep going
+          # so whatever it wrote is still saved.
+          echo "radar exit code: $rc"
+
+      - name: Hourly devnet anchor of the flag log
+        if: steps.data.outputs.ok == 'true'
+        env:
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -euo pipefail
+          if [ -z "$DEVNET_KEYPAIR_JSON" ]; then
+            echo "::notice::DEVNET_KEYPAIR_JSON is not set — no devnet anchor this run."
+            exit 0
+          fi
+          due=$(node -e '
+            const fs=require("fs"),p=require("path");
+            const d="state/flag-anchors";
+            let last=0;
+            if (fs.existsSync(d)) for (const f of fs.readdirSync(d)) for (const l of fs.readFileSync(p.join(d,f),"utf8").split("\n")) {
+              try { const r=JSON.parse(l); const t=Date.parse(r.anchoredAt); if (t>last) last=t; } catch {}
+            }
+            console.log(Date.now()-last >= 55*60*1000 ? "yes" : "no");')
+          if [ "$due" != 'yes' ]; then echo "last anchor < 55 min ago — skipping"; exit 0; fi
+          KEYFILE="$RUNNER_TEMP/devnet-keypair.json"
+          umask 077
+          printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"
+          DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 3m node dist/src/decision/anchor-cli.js state || echo "anchor failed (queued for the next run)"
+          rm -f "$KEYFILE"
+
+      - name: Export the judge Snapshot
+        if: steps.data.outputs.ok == 'true'
+        run: node dist/scripts/export-snapshot.js --stateDir state --out snapshot
+
+      - name: Commit state + snapshot to the data branch
+        if: steps.data.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          # Allowlist only: the radar's data logs, never anything else.
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery; do
+            if [ -d "state/$d" ]; then
+              rm -rf "_data/state/$d"
+              cp -a "state/$d" "_data/state/$d"
+            fi
+          done
+          for f in intelligence.json quota-counter.json; do
+            if [ -f "state/$f" ]; then cp "state/$f" "_data/state/$f"; fi
+          done
+          rm -rf _data/state/history/.staging
+          find _data/state \( -name .lock -o -name .maintenance-lock \) -delete
+          rm -rf _data/snapshot && cp -a snapshot _data/snapshot
+          bash scripts/check-no-secrets.sh _data
+          cd _data
+          git add -A state snapshot README.md 2>/dev/null || git add -A state snapshot
+          if git diff --cached --quiet; then echo "no data changes"; exit 0; fi
+          git commit -q -m "data: radar cycle $(date -u +%Y-%m-%dT%H:%MZ)"
+          for i in 1 2 3; do
+            if git push origin "HEAD:$DATA_BRANCH"; then exit 0; fi
+            echo "push attempt $i failed — retrying"; sleep 5
+          done
+          echo "::error::push to $DATA_BRANCH failed (never force-pushed)"
+          exit 1

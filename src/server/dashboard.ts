@@ -42,6 +42,12 @@ export interface RadarToken {
   flags?: string[];
   /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
   ageHours: number | null;
+  /** Safety danger signals from the latest full radar snapshot (intelligence.json); [] when none or unknown. */
+  dangers?: string[];
+  /** Safety reasons (plain words) from the latest full radar snapshot; [] when unknown. */
+  safetyReasons?: string[];
+  /** Signals that could not be checked (lower confidence, never Safety). */
+  notChecked?: string[];
   ts: string;
 }
 
@@ -187,6 +193,7 @@ export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarDa
     const prev = universeByMint.get(u.mint);
     if (prev === undefined || u.ts >= prev.ts) universeByMint.set(u.mint, u);
   }
+  const detail = readTokenDetail(stateDir);
   const tokens: RadarToken[] = [...byMint.values()]
     .map((r) => ({
       mint: r.mint,
@@ -206,6 +213,9 @@ export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarDa
       trendingRank: r.trendingRank ?? null,
       flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
+      dangers: detail.get(r.mint)?.dangers ?? [],
+      safetyReasons: detail.get(r.mint)?.reasons ?? [],
+      notChecked: detail.get(r.mint)?.unavailable ?? [],
       ts: r.ts,
     }))
     .sort((a, b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
@@ -351,4 +361,98 @@ export function readRadarConfig(configPath: string): RadarConfigData {
     },
     priceImpactLimitsPct: { ...cfg.decision.priceImpactLimitsPct },
   };
+}
+
+/** Safety detail for one mint, from the latest full radar snapshot. */
+export interface TokenDetail {
+  dangers: string[];
+  reasons: string[];
+  unavailable: string[];
+}
+
+function stringArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/**
+ * Safety detail (dangers, reasons, unavailable signals) per mint
+ * from <stateDir>/intelligence.json — the latest full radar
+ * snapshot. The compact snapshot rows carry only the scores; the
+ * Radar screen needs the reasons too ("why is this dangerous").
+ * Missing or malformed file: an empty map (the UI then shows the
+ * scores without reasons, never invented ones).
+ */
+export function readTokenDetail(stateDir: string): Map<string, TokenDetail> {
+  const out = new Map<string, TokenDetail>();
+  const file = path.join(stateDir, 'intelligence.json');
+  if (!fs.existsSync(file)) return out;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return out;
+  }
+  const tokens = (parsed as { tokens?: unknown }).tokens;
+  if (!Array.isArray(tokens)) return out;
+  for (const t of tokens) {
+    if (typeof t !== 'object' || t === null) continue;
+    const mint = (t as { mint?: unknown }).mint;
+    const safety = (t as { safety?: unknown }).safety;
+    const opp = (t as { opportunity?: unknown }).opportunity;
+    if (typeof mint !== 'string') continue;
+    const s = (typeof safety === 'object' && safety !== null ? safety : {}) as Record<string, unknown>;
+    const o = (typeof opp === 'object' && opp !== null ? opp : {}) as Record<string, unknown>;
+    out.set(mint, {
+      dangers: stringArray(s.dangers),
+      reasons: stringArray(s.reasons),
+      unavailable: [...new Set([...stringArray(s.unavailable), ...stringArray(o.unavailable)])],
+    });
+  }
+  return out;
+}
+
+/** One price point for a token's 24h sparkline: [unix ms, priceUsd]. */
+export type PricePoint = [number, number];
+
+/**
+ * 24h price history per mint from the snapshot rows (today +
+ * yesterday, rows newer than nowMs - 24h), oldest first, at most
+ * `maxPoints` per mint (evenly thinned, the newest always kept).
+ * Only the radar's own recorded prices — 0 API calls.
+ */
+export function readPriceHistory(
+  stateDir: string,
+  nowMs: number = Date.now(),
+  maxPoints = 48,
+): Record<string, PricePoint[]> {
+  const today = utcDay(new Date(nowMs));
+  const rows = [
+    ...readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), prevDay(today))),
+    ...readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), today)),
+  ];
+  const byMint = new Map<string, PricePoint[]>();
+  const cutoff = nowMs - 24 * 3_600_000;
+  for (const r of rows) {
+    const ms = Date.parse(r.ts);
+    if (!Number.isFinite(ms) || ms < cutoff || ms > nowMs) continue;
+    if (typeof r.priceUsd !== 'number' || !Number.isFinite(r.priceUsd) || r.priceUsd <= 0) continue;
+    const list = byMint.get(r.mint) ?? [];
+    list.push([ms, r.priceUsd]);
+    byMint.set(r.mint, list);
+  }
+  const out: Record<string, PricePoint[]> = {};
+  for (const [mint, list] of byMint) {
+    list.sort((a, b) => a[0] - b[0]);
+    // One point per timestamp (a mint scored twice in one cycle).
+    const dedup = list.filter((p, i) => i === 0 || p[0] !== list[i - 1][0]);
+    if (dedup.length <= maxPoints) {
+      out[mint] = dedup;
+      continue;
+    }
+    const step = (dedup.length - 1) / (maxPoints - 1);
+    const thinned: PricePoint[] = [];
+    for (let i = 0; i < maxPoints; i += 1) thinned.push(dedup[Math.round(i * step)]);
+    out[mint] = thinned;
+  }
+  return out;
 }
