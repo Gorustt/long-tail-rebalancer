@@ -15,6 +15,7 @@ Radar finds the token, Strategy picks the entry, Watch guards the exit.
 | Demo bag | The newest tokens the radar flagged (last 24 h, up to 6). This is what a trader following Guardian would hold. | Yes: `snapshot/watch.json` and the Wallet screen |
 | Bought | Tokens you hand over after a buy: the Strategy screen's **Watch after buying** link, `/watch <token>` to your bot, or `npm run watch -- --add <token> --usd 250` locally | No |
 | Wallet | The SPL tokens in `WATCH_WALLET` (read-only; up to 6, worth at least $1) | No |
+| Your list | Tokens you add with **Watch** on the Radar (up to 10). Kept in your browser only and checked against Guardian's 15-min radar data with the w1 price and liquidity rules while Guardian is open. **Send to my bot** moves one to the full 24/7 watch. | No (browser only) |
 
 The private lists never go to the data branch, the snapshot or the
 Actions log (the log prints counts only). In GitHub Actions they are
@@ -120,6 +121,14 @@ with its real N, 95% intervals and "too early to call" label; and the
 devnet proof. The dashboard mounts it with
 `window.GuardianWallet.mount(rootEl, get)`. Your bought tokens and your
 wallet never appear there.
+
+**Watch from the Radar.** The Radar's Watch button calls
+`window.GuardianWallet.watchToken(mint, { symbol, priceUsd, liquidityUsd, sizeUsd })`
+(`isWatched(mint)` and `unwatchToken(mint)` too). Those tokens get the
+two rules that the 15-min radar data supports (1-hour price crash,
+15-min price drop, price-adjusted liquidity pull); the Wallet screen
+lists what is not checked there. The 5-minute crash rule needs minute
+data, so it runs only in the collector and the local loop.
 
 **Pop-up alerts.** When a watched token goes to WARN or EXIT, a small
 alert pops up in the corner of any Guardian screen (above the bottom

@@ -77,6 +77,8 @@ export function buildWatchSnapshot(stateDir: string, configPath: string, nowMs: 
   return {
     rulesVersion: cfg.config.version,
     rulesHash: cfg.hash,
+    /** The w1 thresholds the Wallet screen applies to tokens a viewer adds from Radar (price and liquidity only). */
+    rules: { priceCrash: cfg.config.rules.priceCrash, liquidityPulled: cfg.config.rules.liquidityPulled },
     exportedAt: new Date(nowMs).toISOString(),
     updatedAt: state.updatedAt,
     chainOk: verifyWatchLog(log),

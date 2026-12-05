@@ -99,3 +99,52 @@ test('pop-up: toast text is escaped', () => {
   assert.ok(!html.includes('<script>'));
   assert.ok(!html.includes('<i>y'));
 });
+
+type Ev = { level: string; signals: { code: string; level: string; detail: string }[]; notChecked: string[] };
+const W2 = W as unknown as {
+  evalMine: (h: (number | null)[][], rules?: unknown) => Ev;
+  watchToken: (mint: string, meta?: unknown) => { ok: boolean; reason?: string; count?: number };
+  unwatchToken: (mint: string) => number;
+  isWatched: (mint: string) => boolean;
+  updateMine: (radar: unknown, rules?: unknown) => { level: string; why: string; label: string }[];
+  _reset: () => void;
+};
+const T0 = Date.parse('2026-12-05T10:00:00Z');
+const M = (min: number) => T0 + min * 60000;
+
+test('your list: w1 price and liquidity rules on radar history', () => {
+  assert.equal(W2.evalMine([]).level, 'NO_DATA');
+  assert.equal(W2.evalMine([[M(0), 1, 1000], [M(15), 0.95, 975]]).level, 'HOLD');
+  const warn = W2.evalMine([[M(0), 1, 1000], [M(15), 0.8, 900]]);
+  assert.equal(warn.level, 'WARN');
+  assert.equal(warn.signals[0].code, 'PRICE_CRASH');
+  const crash = W2.evalMine([[M(0), 1, null], [M(30), 0.8, null], [M(60), 0.5, null]]);
+  assert.equal(crash.level, 'EXIT');
+  assert.ok(crash.notChecked.includes('liquidity'));
+  // Liquidity halves while the price is flat: pulled.
+  const pulled = W2.evalMine([[M(0), 1, 10000], [M(15), 1, 5000]]);
+  assert.equal(pulled.level, 'EXIT');
+  assert.equal(pulled.signals[0].code, 'LIQUIDITY_PULLED');
+  // Price halves, liquidity falls only as much as the price explains (sqrt): not pulled.
+  const dip = W2.evalMine([[M(0), 1, 10000], [M(90), 0.5, 7072]]);
+  assert.ok(!dip.signals.some((s) => s.code === 'LIQUIDITY_PULLED'));
+  assert.ok(warn.notChecked.includes('5-min crash'));
+});
+
+test('your list: add from Radar, alert once when the level rises, remove', () => {
+  W2._reset();
+  assert.equal(W2.watchToken('bad').ok, false);
+  const r = W2.watchToken(MINT, { symbol: 'WIF', priceUsd: 1, liquidityUsd: 10000 });
+  assert.equal(r.ok, true);
+  assert.ok(W2.isWatched(MINT));
+  const radar = (min: number, p: number, l: number) => ({ generatedAt: new Date(M(min)).toISOString(), tokens: [{ mint: MINT, symbol: 'WIF', priceUsd: p, liquidityUsd: l }] });
+  W2.watchToken(MINT); // second add is a no-op
+  assert.equal(W2.updateMine(radar(0, 1, 10000)).length, 0);
+  const t = W2.updateMine(radar(15, 1, 5000));
+  assert.equal(t.length, 1);
+  assert.equal(t[0].level, 'EXIT');
+  assert.ok(t[0].label.startsWith('Your list'));
+  assert.equal(W2.updateMine(radar(30, 1, 5000)).length, 0);
+  assert.equal(W2.unwatchToken(MINT), 0);
+  assert.ok(!W2.isWatched(MINT));
+});
