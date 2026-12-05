@@ -244,6 +244,27 @@ cycle, and is also Analyst-only. The legacy rebalancer agent
 (`npm start`) uses only free Demo endpoints (`GET /simple/price`,
 `GET /coins/markets`) and runs without any key.
 
+### Why the CoinGecko API
+
+Guardian is built on what the CoinGecko onchain (GeckoTerminal) API
+returns, and each plan unlocks concrete checks. Plan access below is
+from CoinGecko's endpoint overview (docs.coingecko.com, read
+2026-12-05); every endpoint was also called live with our Analyst
+key the same day (`scripts/api-probe.ts`, 21 of 21 answered).
+
+| Plan | What Guardian can do with it |
+|---|---|
+| **Demo (free key)** | The radar itself: trending and new Solana pools, price, liquidity, volume, launchpad progress, the last hour's buyers vs sellers, 5m / 1h / 24h change, token logos, and the CoinGecko check (GT score, mint and freeze authority, developer holding, honeypot flag, socials). Pool trades and pool candles for outcome checks. The collector runs every 6 hours to stay inside the free credits. |
+| **Analyst and up** | Who holds the token: top holders (concentration, a Safety input), the 7-day holder chart (holder growth, an Opportunity input), early trades by time range (early-buyer concentration), top traders, megafilter and onchain categories. With these, fewer tokens end at "Not enough data". |
+
+Why it matters for a safety tool: one source covers discovery,
+market data and holder data for the same pool, so a decision is
+never stitched together from mismatched feeds (the same-pool rule).
+CoinGecko states its data is aggregated across hundreds of
+exchanges, with 10+ years of history (coingecko.com/en/api). The
+Settings page shows, for today's radar, how many tokens each kind of
+check actually ran on. Data by CoinGecko API.
+
 ## How Solana is used
 
 - **Mainnet RPC reads (read-only, never a transaction).** The radar

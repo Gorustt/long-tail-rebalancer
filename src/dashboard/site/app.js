@@ -754,6 +754,7 @@
       el.innerHTML = row('Mode', 'Snapshot (read-only)') + row('Exported', esc(fmtTime(m.exportedAt))) + row('Radar scored', esc(fmtTime(m.radarAt))) +
         row('Flags in the log', esc(m.flagRows)) + row('Flag hash chain', m.chainOk ? 'verified' : 'NOT verified') +
         row('Source', S.base === RAW ? 'guardian-data branch (updated by the collector)' : 'copy bundled with this page') + row('Your time zone', esc(TZ));
+      appendPlanCard(el);
       return;
     }
     if (S.mode !== 'live') { el.innerHTML = '<p class="muted">No data source reached.</p>'; return; }
@@ -764,7 +765,33 @@
         row('Gemini key (AI chat)', yn(s.keys.gemini)) + row('Chat model', esc(s.chatModel || 'none: answers come from radar data')) +
         row('Devnet receipt wallet', esc(w.address ? shortMint(w.address) : 'not set')) + row('Devnet balance', isNum(w.balanceSol) ? n1(w.balanceSol) + ' SOL' : '—') +
         row('Your time zone', esc(TZ)) + '<p class="small muted">Key values are never sent to the browser. No mainnet transactions, ever.</p>';
+      appendPlanCard(el);
     }, function () { el.innerHTML = errBox('Could not load settings.'); });
+  }
+
+  // Which checks ran on which CoinGecko data, read from today's radar.
+  // "Ran" means today's rows carry that data; nothing here is assumed.
+  var CHECKS = [
+    ['Discovery: trending and new Solana pools', 'Demo', function (t) { return true; }],
+    ['Price, liquidity, volume, launchpad progress', 'Demo', function (t) { return isNum(t.priceUsd); }],
+    ['Last hour buyers vs sellers, 5m / 1h / 24h change', 'Demo', function (t) { return !!t.market; }],
+    ['GT score, mint / freeze authority, dev holding, socials', 'Demo', function (t) { return !!t.info; }],
+    ['Holder count and top-holder concentration (Safety)', 'Analyst', function (t) { return isNum(t.holders); }],
+    ['Holder growth over 7 days (Opportunity)', 'Analyst', function (t) { return t.scoring === 'full' && isNum(t.holders); }]
+  ];
+  function appendPlanCard(el) {
+    var draw = function (rd) {
+      var toks = (rd && rd.tokens) || [];
+      var rows = CHECKS.map(function (c) {
+        var n = toks.filter(c[2]).length;
+        return '<div class="kvrow"><span>' + esc(c[0]) + ' <small class="muted">· ' + esc(c[1]) + (c[1] === 'Demo' ? ' (free) and up' : ' plan and up') + '</small></span><b>' + (toks.length ? n + ' of ' + toks.length : '—') + '</b></div>';
+      }).join('');
+      var box = document.createElement('div');
+      box.innerHTML = '<h3 style="margin-top:14px">Which checks ran today</h3><div class="card" style="padding:4px 12px">' + rows +
+        '<p class="small muted" style="margin:6px 0">Tokens in today\'s radar that carry each kind of data. Without the Analyst-plan holder data Guardian answers Not enough data more often; it never guesses. Data by CoinGecko API.</p></div>';
+      el.appendChild(box);
+    };
+    if (S.radar) draw(S.radar); else get('radar').then(function (rd) { S.radar = rd; draw(rd); }, function () { draw(null); });
   }
 
   /* ---------- boot ---------- */
