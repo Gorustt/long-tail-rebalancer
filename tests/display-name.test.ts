@@ -29,7 +29,7 @@ test('display-name: bidi overrides and zero-width characters are removed and fla
 test('display-name: abusive words are masked, real tickers that contain similar letters are kept', () => {
   const bad = ['f', 'u', 'c', 'k'].join('');
   const r = displayName(`${bad.toUpperCase()}COIN`, MINT);
-  assert.equal(r.name, 'F***COIN');
+  assert.equal(r.name, 'F***COIN · AbCd');
   assert.equal(r.nameUnverified, true);
   assert.deepEqual(displayName('GRAPE', MINT), { name: 'GRAPE', nameUnverified: false });
   assert.deepEqual(displayName('PEACOCK', MINT), { name: 'PEACOCK', nameUnverified: false });
@@ -50,9 +50,9 @@ test('display-name: very long names are cut to the display limit', () => {
 
 test('display-name: names disguised with look-alike characters are masked whole', () => {
   const r1 = displayName('P=NIS', MINT);
-  assert.equal(r1.name, 'P****');
+  assert.equal(r1.name, 'P**** · AbCd');
   assert.equal(r1.nameUnverified, true);
-  assert.equal(displayName('F=NTANYL', MINT).name, 'F*******');
+  assert.equal(displayName('F=NTANYL', MINT).name, 'F******* · AbCd');
   assert.equal(displayName('8========D', MINT).nameUnverified, true);
   // Ordinary tickers with digits or symbols are left alone.
   assert.deepEqual(displayName('B0NKER', MINT), { name: 'B0NKER', nameUnverified: false });

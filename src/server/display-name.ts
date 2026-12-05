@@ -89,17 +89,21 @@ export function displayName(symbol: string | null | undefined, mint: string): { 
   const raw = typeof symbol === 'string' ? symbol : '';
   let clean = raw.replace(UNSAFE, '').normalize('NFKC').replace(/\s+/g, ' ').trim();
   let changed = clean !== raw.trim();
+  let masked = false;
   if (MASK_TEST.test(clean)) {
     clean = clean.replace(MASK_RE, (m) => `${m[0]}${'*'.repeat(m.length - 1)}`);
-    changed = true;
+    changed = masked = true;
   } else if (isDisguisedAbuse(clean)) {
     const chars = [...clean];
     clean = `${chars[0]}${'*'.repeat(Math.min(chars.length - 1, 7))}`;
-    changed = true;
+    changed = masked = true;
   }
   if ([...clean].length > MAX_NAME_CHARS) {
     clean = `${[...clean].slice(0, MAX_NAME_CHARS - 1).join('')}…`;
   }
   if (clean === '') return { name: shortMint(mint), nameUnverified: true };
+  // A masked name gets the mint's first characters, so two masked tokens
+  // ("P****") stay told apart (review 2026-12-05).
+  if (masked) clean = `${clean} · ${mint.slice(0, 4)}`;
   return { name: clean, nameUnverified: changed || isTickerCopy(clean, mint) };
 }
