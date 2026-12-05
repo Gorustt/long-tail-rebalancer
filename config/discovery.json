@@ -1,0 +1,33 @@
+{
+  "version": "dsc-v1",
+  "status": "shadow",
+  "note": "Discovery v2 runs beside the live radar selection and changes no flag or decision. It is promoted only after its test (docs/radar-discovery.md) beats both baselines on the later half of the shadow log, with costs, N and Wilson 95% intervals.",
+  "megafilter": [
+    {
+      "name": "runners-1h",
+      "params": { "networks": "solana", "sort": "h1_trending", "reserve_in_usd_min": "20000", "tx_count_min": "150", "tx_count_duration": "1h", "pool_created_hour_max": "168", "include": "base_token,dex" }
+    },
+    {
+      "name": "fresh-5m",
+      "params": { "networks": "solana", "sort": "m5_trending", "reserve_in_usd_min": "8000", "buys_min": "40", "buys_duration": "1h", "pool_created_hour_max": "12", "include": "base_token,dex" }
+    }
+  ],
+  "trendingDurations": ["5m", "1h", "6h", "24h"],
+  "gates": {
+    "minReserveUsd": 10000,
+    "minTradersH1": 30,
+    "minAgeMinutes": 10,
+    "maxChangeH1Pct": 400
+  },
+  "weights": {
+    "activity": 0.30,
+    "buyPressure": 0.20,
+    "depth": 0.20,
+    "momentum": 0.20,
+    "freshness": 0.10
+  },
+  "picks": 8,
+  "changelog": [
+    "dsc-v1 (2026-12-05): first version, fixed before any shadow result was looked at. Universe: GeckoTerminal trending pools at 5m, 1h, 6h and 24h plus two megafilter queries. Gates and weights are fixed here; nothing is tuned until the tuning half of the shadow log exists."
+  ]
+}

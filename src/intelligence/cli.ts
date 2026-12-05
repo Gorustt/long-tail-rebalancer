@@ -53,6 +53,7 @@ import { envString } from '../util/env';
 import { runRadar, buildCyclePayload, MAX_TOKENS, RadarRun } from './radar';
 import { readCheckpoint, CheckpointCorruptError } from './discovery-checkpoint';
 import { refreshTokenInfo, refreshTrendingWindows } from './token-info';
+import { loadDiscoveryConfig, runDiscoveryShadow } from './discovery-v2';
 import { refreshTokenPages } from './token-page';
 import { appendSnapshotRows } from './snapshots';
 import { appendUniverseRows } from './universe';
@@ -540,8 +541,32 @@ export async function runRadarCommand(
         console.log(`Token info: ${ti.updated} refreshed with ${ti.calls} call(s)`);
         // GeckoTerminal's trending lists for 5m, 1h and 6h (3 calls),
         // shown on the Radar as GeckoTerminal ranks them.
-        const tw = await refreshTrendingWindows(client, stateDir, nowMs);
+        const trendBodies = new Map<string, unknown>();
+        const tw = await refreshTrendingWindows(client, stateDir, nowMs, (d, b) => trendBodies.set(d, b));
         console.log(`Trending 5m/1h/6h: ${tw.lists} list(s) with ${tw.calls} call(s)`);
+        // Discovery v2 (dsc-v1, SHADOW, owner 2026-12-05 "a precise,
+        // solid radar"): wider universe (trending 5m/1h/6h/24h +
+        // megafilter), a transparent pre-rank, and three baskets logged
+        // for the test against GeckoTerminal trending and the live
+        // radar. About 4-8 calls a cycle. Changes no flag or decision.
+        try {
+          const dc = loadDiscoveryConfig(path.join(process.cwd(), 'config', 'discovery.json'));
+          const ds = await runDiscoveryShadow(client, stateDir, nowMs, {
+            cfg: dc.cfg,
+            configSha256: dc.sha256,
+            bodies: trendBodies,
+            live: run.scored.map((t) => ({
+              mint: t.mint,
+              pool: t.primaryPool,
+              symbol: t.symbol,
+              opportunity: t.opportunity?.score ?? null,
+              confidence: t.opportunity?.confidence ?? null,
+            })),
+          });
+          console.log(`Discovery ${dc.cfg.version} (shadow): ${ds.universe} tokens, ${ds.passed} pass, ${ds.picks} picks, ${ds.marks} marks, ${ds.calls} call(s)${ds.skipped.length ? `; skipped: ${ds.skipped.join('; ')}` : ''}`);
+        } catch (err) {
+          console.warn(`WARNING: discovery shadow failed: ${(err as Error).message}`);
+        }
         // Token pages (owner 2026-12-05: details at GeckoTerminal's
         // standard): primary-pool stats for every shown token in one
         // pools/multi call per 30, plus capped top-holder and hourly

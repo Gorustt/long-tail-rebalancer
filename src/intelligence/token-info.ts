@@ -303,7 +303,13 @@ export function parseTrendList(body: unknown, fetchedAt: string): TrendList {
   return { fetchedAt, items: items.slice(0, 20) };
 }
 
-export async function refreshTrendingWindows(client: CoinGeckoClient, stateDir: string, nowMs: number): Promise<{ calls: number; lists: number }> {
+export async function refreshTrendingWindows(
+  client: CoinGeckoClient,
+  stateDir: string,
+  nowMs: number,
+  /** Receives each list body as read ('5m', '1h', '6h'), so discovery can reuse it at no extra call. */
+  onBody?: (duration: string, body: unknown) => void,
+): Promise<{ calls: number; lists: number }> {
   const at = new Date(nowMs).toISOString();
   const out: Partial<Record<TrendWindow, TrendList>> = readTrendingWindows(stateDir);
   let calls = 0;
@@ -311,7 +317,8 @@ export async function refreshTrendingWindows(client: CoinGeckoClient, stateDir: 
   for (const w of TREND_WINDOWS) {
     calls += 1;
     try {
-      const body = await client.get('/onchain/networks/solana/trending_pools', { duration: w.duration, page: '1', include: 'base_token' });
+      const body = await client.get('/onchain/networks/solana/trending_pools', { duration: w.duration, page: '1', include: 'base_token,dex' });
+      onBody?.(w.duration, body);
       out[w.key] = parseTrendList(body, at);
       lists += 1;
       if (w.key === 'm5') {
