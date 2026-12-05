@@ -78,6 +78,9 @@ test('findToken, verdictWord and tokenFacts use Guardian words, never recompute'
   assert.match(f, /Mint: revoked · Freeze: revoked/);
   assert.match(f, /Top 10: 26\.6%/);
   assert.doesNotMatch(f, /Opportunity/);
+  const tr = (await W()).trendingFacts({ generatedAt: 'x', tokens: radar.tokens.map((t: any, i: number) => ({ ...t, trendingRank: i + 1 })) });
+  assert.match(tr, /Safety 86 \(confidence 90%\)/);
+  assert.match((await W()).SYSTEM_PROMPT, /names no token/);
   assert.equal(withFooter('Hi'), `Hi\n\n${FOOTER}`);
   assert.equal(withFooter(`Hi\n${FOOTER}`), `Hi\n${FOOTER}`);
 });

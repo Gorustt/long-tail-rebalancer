@@ -1094,7 +1094,8 @@
           'Not checked yet: who can print or freeze coins, holders, pool lock, honeypot. Guardian gives no answer until it checks it, usually within 15 minutes.' + foot);
       }
       var ca = q.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
-      if (ca && S.bridge && S.bridge.coingecko) return liveTokenHtml(ca[0]).then(function (h) { return h + md(foot); }, function () { return md('Guardian hasn\'t checked this token yet, and the live CoinGecko read did not answer just now. Try again in a minute.' + foot); });
+      var liveFoot = '\nSimulation only · not financial advice · Data by CoinGecko API';
+      if (ca && S.bridge && S.bridge.coingecko) return liveTokenHtml(ca[0]).then(function (h) { return h + md(liveFoot); }, function () { return md('Guardian hasn\'t checked this token yet, and the live CoinGecko read did not answer just now. Try again in a minute.' + foot); });
       var preset = TXT.presetIn(q, null);
       var list = null, title = '';
       if (/trending/i.test(q)) {
