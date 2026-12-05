@@ -274,7 +274,7 @@
   /* ---------- chat ---------- */
   var AI_HEAD = '<div class="ai-head"><svg class="mark"><use href="#logo"/></svg>Guardian</div>';
   /* ---------- recorded Guardian run (scripts/record-run.ts) ---------- */
-  var RUN = { data: null, timer: null, i: 0 };
+  var RUN = { data: null, timer: null, i: 0, io: null };
   // Runs recorded before P1-18 carry the old words; show today's words.
   var VWORD = { 'Risky': 'Avoid', 'Skip for now': 'Wait', 'Worth watching': 'Pass' };
   function vword(w) { return VWORD[w] || w; }
@@ -361,43 +361,122 @@
     var t = run.token || {};
     var v = run.verdict || {};
     var cls = VCLS[v.word] || 'mid';
-    return '<div class="rsum"><div>' + avatar({ mint: t.mint, symbol: t.symbol, imageUrl: t.imageUrl }) + '<div><b>' + esc(t.name && t.name !== t.symbol ? t.name : (t.symbol || shortMint(t.mint))) + '</b><small>' + esc(t.symbol ? '$' + t.symbol : '') + ' · checked ' + esc(ago(run.recordedAt)) + '</small></div></div>' +
+    var why = '<p class="vreason">' + runParts(run, v.reason) + '</p>', danger = vword(v.word) === 'Avoid';
+    return (danger ? why : '') + '<div class="rsum"><div>' + avatar({ mint: t.mint, symbol: t.symbol, imageUrl: t.imageUrl }) + '<div><b>' + esc(t.name && t.name !== t.symbol ? t.name : (t.symbol || shortMint(t.mint))) + '</b><small>' + esc(t.symbol ? '$' + t.symbol : '') + ' · checked ' + esc(ago(run.recordedAt)) + '</small></div></div>' +
       '<div class="vside"><span class="vpill big ' + cls + '">' + esc(vword(v.word) || '\u2014') + '</span><small>Simulation only, not advice</small></div></div>' +
-      '<p class="vreason">' + runParts(run, v.reason) + '</p>' + (t.mint ? entrySlot(t.mint) + aiSlot(t.mint) : '') +
+      (danger ? '' : why) + (t.mint ? entrySlot(t.mint) + aiSlot(t.mint) : '') +
       '<div class="mboxes">' + metricBox(run, 'pool.chg24h', '24h %') + metricBox(run, 'pool.reserve', 'Liquidity') + metricBox(run, 'pool.fdv', 'MC') + metricBox(run, 'pool.age', 'Age') + '</div>' +
       bsBar(runRaw(run, 'trades.buys'), runRaw(run, 'trades.sells'), 'last ' + (runRaw(run, 'trades.n') || '') + ' trades');
   }
-  function renderRun(all) {
+  /* ---------- P1-20: answer animation (transform/opacity only, 3 s max, Skip, reduced motion) ---------- */
+  function reduceMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function chkHtml(items, head) {
+    return '<div class="achk-wrap"><div class="achk-hd"><small>' + esc(head) + '</small><button type="button" class="linkbtn askip" hidden>Skip to answer</button></div><ol class="achk">' +
+      items.map(function (x) { return '<li><span class="ck" aria-hidden="true"></span><span class="al">' + esc(x[0]) + '</span><b class="num">' + esc(x[1]) + '</b></li>'; }).join('') + '</ol></div>';
+  }
+  /** tx: a devnet signature, or an explorer.solana.com link from Guardian's own decision file. */
+  function receiptHtml(tx) {
+    if (!tx) return '';
+    var url = /^https:\/\/explorer\.solana\.com\//.test(tx) ? tx : 'https://explorer.solana.com/tx/' + encodeURIComponent(tx) + '?cluster=devnet';
+    return '<p class="receipt">Decision receipt written to Solana devnet \u2713 · <a href="' + esc(url) + '" target="_blank" rel="noopener">View on Explorer \u2197</a></p>';
+  }
+  function countUp(b, ms, root) {
+    var full = b.getAttribute('data-full');
+    if (full === null) { full = b.textContent; b.setAttribute('data-full', full); }
+    var t0 = null;
+    var step = function (ts) {
+      if (!root.classList.contains('anim')) { b.textContent = full; return; }
+      if (t0 === null) t0 = ts;
+      var k = Math.min(1, (ts - t0) / ms);
+      b.textContent = TXT.countFrame(full, k);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    b.textContent = TXT.countFrame(full, 0);
+    requestAnimationFrame(step);
+  }
+  /** Play an answer: checklist steps tick in order, then the verdict stamps, tiles count up, pills slide in, the receipt line shows. */
+  function animAnswer(root) {
+    if (!root) return;
+    (root._t || []).forEach(clearTimeout);
+    root._t = [];
+    var sk = root.querySelector('.askip');
+    var finish = function () {
+      (root._t || []).forEach(clearTimeout);
+      root._t = [];
+      root.classList.remove('anim', 'go');
+      root.querySelectorAll('[data-full]').forEach(function (b) { b.textContent = b.getAttribute('data-full'); });
+      if (sk) sk.hidden = true;
+    };
+    if (sk) sk.onclick = finish;
+    if (reduceMotion()) { finish(); return; }
+    root.querySelectorAll('.on,.done').forEach(function (x) { x.classList.remove('on', 'done'); });
+    root.classList.remove('go');
+    void root.offsetWidth;
+    root.classList.add('anim');
+    if (sk) sk.hidden = false;
+    var at = function (ms, fn) { root._t.push(setTimeout(fn, ms)); };
+    var lis = root.querySelectorAll('.achk li'), pills = root.querySelectorAll('.acard .pills .pill');
+    var plan = TXT.animPlan(lis.length, pills.length);
+    lis.forEach(function (li, i) { at(plan.steps[i].on, function () { li.classList.add('on'); }); at(plan.steps[i].done, function () { li.classList.add('done'); }); });
+    at(plan.card, function () { root.classList.add('go'); });
+    at(plan.count, function () { root.querySelectorAll('.acard .mboxes .mbox b').forEach(function (b) { countUp(b, plan.countMs, root); }); });
+    pills.forEach(function (p, i) { at(plan.pills[i], function () { p.classList.add('on'); }); });
+    at(plan.receipt, function () { root.querySelectorAll('.receipt').forEach(function (r) { r.classList.add('on'); }); });
+    at(plan.end, finish);
+  }
+  /** Play when the answer first scrolls into view (the home card), else now. */
+  function animWhenSeen(root) {
+    if (!root) return;
+    if (!('IntersectionObserver' in window)) { animAnswer(root); return; }
+    if (RUN.io) RUN.io.disconnect();
+    RUN.io = new IntersectionObserver(function (es) {
+      if (es.some(function (e) { return e.isIntersecting; })) { RUN.io.disconnect(); RUN.io = null; animAnswer(root); }
+    }, { threshold: 0.3 });
+    RUN.io.observe(root);
+  }
+  function runChecklist(run) {
+    var d = function (ref) { var h = runField(run, ref); return h ? h.field.display : '\u2014'; };
+    var whole = function (ref) { var x = Number(runRaw(run, ref)); return isFinite(x) ? String(Math.round(x)) : '\u2014'; };
+    var nums = {
+      trending: d('trending.rank'),
+      pool: 'Liquidity ' + d('pool.reserve'),
+      info: 'Top 10 ' + d('info.top10'),
+      holders: 'Top holder ' + d('holders.largest'),
+      trades: d('trades.buys') + ' buys · ' + d('trades.sells') + ' sells',
+      guardian: 'Upside ' + whole('guardian.opp') + ' · Safety ' + whole('guardian.safety')
+    };
+    return (run.steps || []).map(function (s) {
+      var c = (run.calls || []).filter(function (x) { return x.id === s.call; })[0] || {};
+      var label = c.source === 'guardian' ? 'Guardian\'s scores' : String(c.summary || s.call || '');
+      return [label.charAt(0).toUpperCase() + label.slice(1), nums[s.call] || ''];
+    });
+  }
+  function runPills(run) {
+    var mint = run.token && run.token.mint;
+    var rt = S.radar && S.radar.tokens ? S.radar.tokens.filter(function (x) { return x.mint === mint; })[0] : null;
+    var num = function (ref) { var x = runRaw(run, ref); return x === null || x === undefined || x === '' || !isFinite(Number(x)) ? null : Number(x); };
+    return pillsHtml(rt || { top10Pct: num('info.top10'), info: { devHoldingPct: num('info.dev') } });
+  }
+  /** mode: 'init' plays when first seen, false plays now, true shows the answer at once. */
+  function renderRun(mode) {
     var el = $('run');
     var run = RUN.data;
     if (!el || !run) return;
     if (RUN.timer) { clearTimeout(RUN.timer); RUN.timer = null; }
     var steps = run.steps || [];
+    var danger = vword((run.verdict || {}).word) === 'Avoid';
     el.hidden = false;
-    el.innerHTML = runSummary(run) +
-      '<details class="rhow" id="run-how"' + (all !== 'init' ? ' open' : '') + '><summary>How Guardian checked (' + (run.calls || []).filter(function (c) { return c.source === 'coingecko'; }).length + ' CoinGecko calls)</summary>' +
-      '<div class="rbar"><button type="button" class="btn" id="run-replay">Replay</button><button type="button" class="btn" id="run-skip">Skip to verdict</button></div>' +
-      '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps"></div></div></details>' +
+    el.innerHTML = '<div class="ans' + (danger ? ' danger' : '') + '" id="run-ans">' + chkHtml(runChecklist(run), 'Replaying Guardian\'s saved check') +
+      '<div class="acard">' + runSummary(run) + runPills(run) + '</div>' + receiptHtml(run.memo && run.memo.tx) + '</div>' +
+      '<details class="rhow" id="run-how"><summary>How Guardian checked (' + (run.calls || []).filter(function (c) { return c.source === 'coingecko'; }).length + ' CoinGecko calls)</summary>' +
+      '<div class="rbar"><button type="button" class="btn" id="run-replay">Replay</button></div>' +
+      '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps">' + steps.map(function (s, n) { return stepHtml(run, s, n); }).join('') + verdictHtml(run) + '</div></div></details>' +
       '<p class="rhonest">Real CoinGecko answers, saved at the time shown. Tap any number to see where it came from. Scores and answers are Guardian\'s own, not CoinGecko\'s. Simulation only, not advice. Data by CoinGecko API.</p>';
     fillEntry(el); fillExit(el); fillAi(el); fillInv(el);
-    var box = $('run-steps');
-    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    RUN.i = 0;
-    var next = function () {
-      if (RUN.i < steps.length) {
-        box.insertAdjacentHTML('beforeend', stepHtml(run, steps[RUN.i], RUN.i));
-        RUN.i += 1;
-        RUN.timer = setTimeout(next, 900);
-      } else {
-        box.insertAdjacentHTML('beforeend', verdictHtml(run));
-        $('run-skip').hidden = true;
-        RUN.timer = null;
-      }
-    };
-    if (all || reduce) { RUN.i = steps.length; box.innerHTML = steps.map(function (s, n) { return stepHtml(run, s, n); }).join('') + verdictHtml(run); $('run-skip').hidden = true; }
-    else next();
+    var ans = $('run-ans');
+    if (mode === 'init') animWhenSeen(ans);
+    else if (!mode) animAnswer(ans);
     $('run-replay').addEventListener('click', function () { renderRun(false); el.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
-    $('run-skip').addEventListener('click', function () { renderRun(true); });
   }
   function openCite(ref) {
     var id = String(ref).split('.')[0];
@@ -493,6 +572,7 @@
     if (S.view !== 'chat') show('chat');
     closeDrawer();
     var hero = $('hero');
+    if (RUN.io) { RUN.io.disconnect(); RUN.io = null; }
     if ($('run') && RUN.data) { if (RUN.timer) { clearTimeout(RUN.timer); RUN.timer = null; } $('run').innerHTML = runSummary(RUN.data) + '<div class="rbar"><button type="button" class="btn" data-go="run">Replay Guardian\'s check</button></div>'; }
     if (hero) hero.hidden = true;
     if ($('scoreboard')) $('scoreboard').hidden = true;
@@ -507,7 +587,7 @@
     a.innerHTML = AI_HEAD + sk(2);
     th.appendChild(a);
     a.scrollIntoView({ block: 'end', behavior: 'smooth' });
-    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); fillInv(a); fillEntry(a); fillExit(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
+    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); fillInv(a); fillEntry(a); fillExit(a); animAnswer(a.querySelector('.ans')); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
     if (S.mode !== 'live') {
       snapshotAnswer(q).then(function (html) {
         var generic = html.indexOf('<!--generic-->') === 0;
@@ -611,13 +691,31 @@
    * facts; "Show more" opens the rest in place (what would change it,
    * trending peers, what Guardian would watch after a buy).
    */
-  function briefHtml(t, preset) {
+  /** The checks behind a radar token's answer, one line each, with the number each read gave. */
+  function briefChecklist(t) {
+    var i = t.info || {}, rs = t.safetyReasons || [], dg = t.dangers || [], m = t.market || {};
+    var au = function (key, re, cg) { return dg.indexOf(key) >= 0 ? 'active' : rs.some(function (r) { return re.test(r); }) ? 'revoked' : cg === true ? 'active' : cg === false ? 'revoked' : '\u2014'; };
+    var sc = function (name, v, c) { return isNum(c) && c < 50 ? name + ' \u2014' : name + ' ' + (isNum(v) ? Math.round(v) : '\u2014'); };
+    return [
+      ['Trending pools', isNum(t.trendingRank) ? '#' + t.trendingRank : 'Not trending'],
+      ['Pool price and liquidity', 'Liquidity ' + usd(t.liquidityUsd)],
+      ['Mint and freeze', 'Mint: ' + au('mintAuthorityActive', /^Mint authority revoked/, i.mintAuthority) + ' · Freeze: ' + au('freezeAuthorityActive', /^Freeze authority revoked/, i.freezeAuthority)],
+      ['Holders', 'Top 10 ' + (isNum(t.top10Pct) ? n1(t.top10Pct) + '%' : '\u2014')],
+      ['Buys vs sells, last hour', isNum(m.buysH1) && isNum(m.sellsH1) ? m.buysH1 + ' buys · ' + m.sellsH1 + ' sells' : '\u2014'],
+      ['Guardian\'s scores', sc('Upside', t.opportunity, t.opportunityConfidence) + ' · ' + sc('Safety', t.safety, t.safetyConfidence)]
+    ];
+  }
+  function briefHtml(t, preset, receiptTx) {
     var b = t.brief || { reds: [], greens: [], changes: [], peers: [], watch: [], details: [], notChecked: t.notChecked || [] };
     var v = verdictLine(t, preset);
+    var rv = TXT.rowVerdict(t, preset);
     var chg = t.market ? t.market.chg24h : null;
-    var h = '<div class="brief"><p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p><p class="small muted" style="margin:-4px 0 8px">' + esc(v.scores) + '</p>' +
+    var h = '<div class="brief"><div class="ans' + (rv.word === 'Avoid' ? ' danger' : '') + '">' + chkHtml(briefChecklist(t), S.mode === 'live' ? 'Guardian\'s check' : 'Replaying Guardian\'s saved check') +
+      '<div class="acard"><p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p><p class="small muted" style="margin:-4px 0 8px">' + esc(v.scores) + '</p>' +
+      '<p style="margin:0 0 8px"><span class="vpill big ' + (VCLS[rv.word] || 'mid') + '">' + esc(rv.word) + '</span></p>' +
       '<div class="mboxes">' + boxHtml('24h %', pctTxt(chg), TXT.riskCue('chg24h', chg)) + boxHtml('Liquidity', usd(t.liquidityUsd), TXT.riskCue('liquidity', t.liquidityUsd)) +
       boxHtml('Holders', isNum(t.holders) ? Math.round(t.holders).toLocaleString('en-US') : '\u2014', '') + boxHtml('Age', fmtAge(t.ageHours), '') + '</div>' +
+      pillsHtml(t) + '</div>' + receiptHtml(receiptTx) + '</div>' +
       entrySlot(t.mint) + aiSlot(t.mint);
     if (b.reds.length) h += '<h4>Why to be careful</h4>' + lineList(b.reds.slice(0, 3), 'red');
     if (b.greens.length) h += '<h4>What looks good</h4>' + lineList(b.greens.slice(0, 3), 'green');
@@ -972,7 +1070,8 @@
           var mine = (dd.decisions || []).filter(function (d) { return d.mint === t.mint; });
           // Only a decision for the preset asked about, newest first (never another preset's card).
           var rec = mine.filter(function (d) { return d.preset === want; }).sort(function (a, b) { return String(b.decidedAt).localeCompare(String(a.decidedAt)); })[0] || null;
-          return briefHtml(t, want) + (rec ? recordedDecisionHtml(rec) : '') + md(foot);
+          var fresh = rec && rec.explorerUrl && !TXT.decisionAge(rec.decidedAt, Date.now(), 60).stale ? rec.explorerUrl : null;
+          return briefHtml(t, want, fresh) + (rec ? recordedDecisionHtml(rec) : '') + md(foot);
         });
       }
       var lists = rd.trending || {}, hit = null, win = '';

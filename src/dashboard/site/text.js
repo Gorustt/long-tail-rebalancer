@@ -358,7 +358,33 @@
     if (!under) return 'Even a $' + Number(Math.min.apply(null, ok.map(function (q) { return q.usd; }))).toLocaleString('en-US') + ' sell loses 5% or more';
     return 'Can exit up to ~$' + Number(under.usd).toLocaleString('en-US') + ' with under 5% loss';
   }
-  var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
+  /**
+   * Answer animation (P1-20). countFrame: the shown text of a tile number
+   * at progress k (0..1), keeping its prefix, suffix, decimals and commas;
+   * text with no number stays as it is. animPlan: when each part appears,
+   * in ms; everything ends within 3 seconds.
+   */
+  function countFrame(full, k) {
+    var m = String(full).match(/^([^0-9]*)([0-9][0-9,]*(?:\.[0-9]+)?)([\s\S]*)$/);
+    if (!m || k >= 1) return String(full);
+    var target = Number(m[2].replace(/,/g, '')), dec = (m[2].split('.')[1] || '').length;
+    var e = 1 - Math.pow(1 - Math.max(0, k), 3);
+    var v = target * e;
+    var s = m[2].indexOf(',') >= 0 ? v.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : v.toFixed(dec);
+    return m[1] + s + m[3];
+  }
+  function animPlan(nSteps, nPills) {
+    var T = nSteps ? Math.min(260, 1400 / nSteps) : 0;
+    var steps = [];
+    for (var i = 0; i < nSteps; i++) steps.push({ on: Math.round(i * T), done: Math.round(i * T + T * 0.85) });
+    var card = Math.round(nSteps * T + 120);
+    var count = card + 150;
+    var pills = [];
+    for (var j = 0; j < nPills; j++) pills.push(Math.min(2800, count + 700 + j * 70));
+    var receipt = Math.min(2900, (pills.length ? pills[pills.length - 1] : count + 700) + 120);
+    return { steps: steps, card: card, count: count, countMs: 700, pills: pills, receipt: receipt, end: 3000 };
+  }
+  var api = { countFrame: countFrame, animPlan: animPlan, presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
     rowVerdict: rowVerdict, presetGap: presetGap, scoreWords: scoreWords, scoreBreakdown: scoreBreakdown, UPSIDE_WEIGHTS: UPSIDE_WEIGHTS, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick, plainReason: plainReason, exitCap: exitCap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
