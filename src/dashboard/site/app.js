@@ -701,6 +701,33 @@
       '<div><small>6 hours later</small><span class="' + w.sixHCls + '">' + esc(w.sixH) + '</span></div>' +
       '<div><small>' + esc(w.nowLabel) + (w.nowAt ? ' (' + esc(fmtTime(w.nowAt)) + ')' : '') + '</small><span class="' + w.nowCls + '">' + esc(w.now) + '</span></div></div></div>';
   }
+  /**
+   * The compact Scoreboard near the top of Chat: raw rug counts out of N
+   * per group, N always stated, no win rate or money headline while
+   * fewer than 30 of Guardian's own picks have finished.
+   */
+  function sbMiniRow(name, g) {
+    var n = g && g.rugs && isNum(g.rugs.n) ? g.rugs.n : g && isNum(g.done) ? g.done : 0;
+    var k = g && g.rugs && isNum(g.rugs.k) ? g.rugs.k : null;
+    return '<div class="sbm-row"><span>' + esc(name) + '</span><b class="num">' + (n ? (k === null ? '—' : int(k)) + ' of ' + int(n) : 'none yet') + '</b></div>';
+  }
+  function renderSbMini(p, hz, sb, min) {
+    var el = $('sb-mini');
+    if (!el) return;
+    var P = NAMES[p.preset] || p.preset;
+    var early = p.allowed.done < min;
+    el.innerHTML = '<h3>Does Guardian help? <small class="muted">rugs within 6 hours of being seen</small></h3>' +
+      '<div class="sbm">' + sbMiniRow('Guardian said yes (' + P + ')', p.allowed) +
+      (p.notEnough ? sbMiniRow('Not enough data, so no yes', p.notEnough) : '') +
+      sbMiniRow('Guardian said no', p.refused) +
+      sbMiniRow('Buy everything it checked', hz.buyAll) +
+      sbMiniRow('CoinGecko trending', hz.trending) + '</div>' +
+      '<p class="small ' + (early ? 'muted' : '') + '">' + (early ? 'Too early to tell: ' + int(p.allowed.done) + ' of the ' + min + ' finished picks needed. Counts only, no win rate yet.' : 'Full numbers below in the Scoreboard.') +
+      (sb.lockedAt ? ' Rules locked on devnet before counting.' : '') + '</p>' +
+      '<button type="button" class="linkbtn" id="sb-more">See the full Scoreboard</button>';
+    el.hidden = false;
+    $('sb-more').addEventListener('click', function () { var f = $('scoreboard'); if (f) f.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  }
   function renderScoreboard() {
     var el = $('scoreboard');
     if (!el) return;
@@ -735,6 +762,7 @@
       var cards = split && p.cards && p.cards.length ? '<h4 class="fc-h">Each pick: price when picked, 6 hours later, and now</h4>' + p.cards.map(flagCardHtml).join('') : '';
       var lock = sb.lockedAt ? '<span title="Rules ' + esc(sb.rulesVersion) + '">Rules locked on devnet ' + esc(fmtTime(sb.lockedAt)) + '</span>' + (sb.lockTx ? ' · <a href="https://explorer.solana.com/tx/' + encodeURIComponent(sb.lockTx) + '?cluster=devnet" target="_blank" rel="noopener">receipt ↗</a>' : '') : 'Rules not yet locked on devnet';
       var live = p.split && p.split.live ? ' · ' + p.split.live.done + ' finished since the lock' : '';
+      renderSbMini(p, hz, sb, min);
       el.innerHTML = '<h3>Scoreboard</h3><p class="muted small" style="margin:0 0 6px">If you had put $100 into each token when Guardian saw it and sold 6 hours later, 3% trading costs included:</p>' +
         '<p class="verdict-line ' + (p.allowed.done < min ? 'unknown' : p.vsBuyAll === 'better' ? 'allow' : p.vsBuyAll === 'worse' ? 'block' : '') + '">' + esc(verdict) + '</p>' + tbl + sb1Line + rvLine + cards +
         '<p class="srcline">' + lock + live + ' · updated ' + esc(ago(sb.generatedAt)) + ' · prices: CoinGecko 15-minute candles · Data by CoinGecko API</p>';
