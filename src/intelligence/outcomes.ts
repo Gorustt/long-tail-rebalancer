@@ -593,7 +593,13 @@ export interface PresetMetrics {
   rugsAvoided: number;
   falseBlocks: number;
   /** precision split by safety-confidence bucket (high >=80, mid 50-80, low <50). */
-  byConfidence: { bucket: string; n: number; precision: number | null }[];
+  byConfidence: { bucket: string; n: number; nResolved: number; runs: number; precision: number | null }[];
+  /** Flags that resolved as RUN (the k in "k of nResolved"). Display only. */
+  runs: number;
+  /** Flags with no outcome yet or still PENDING. Display only. */
+  nOpen: number;
+  /** When the earliest open flag's 24h window closes (ISO), or null. Display only. */
+  nextResolveAt: string | null;
 }
 
 export interface RecallMetrics {
@@ -659,8 +665,25 @@ export function computePresetMetrics(
   const byConfidence = ['high', 'mid', 'low', 'unknown'].map((b) => {
     const subset = presetFlags.filter((f) => bucket(f.safetyConfidence) === b);
     const subOutcomes = subset.map((f) => outcomesByFlagId.get(f.flagId)).filter((o): o is OutcomeResult => o !== undefined);
-    return { bucket: b, n: subset.length, precision: precisionOf(subOutcomes) };
+    const subResolved = subOutcomes.filter((o) => o.status !== 'PENDING');
+    return {
+      bucket: b,
+      n: subset.length,
+      nResolved: subResolved.length,
+      runs: subResolved.filter((o) => o.status === 'RUN').length,
+      precision: precisionOf(subOutcomes),
+    };
   });
+  // Open = no outcome yet, or still PENDING. Its window closes 24h
+  // after the flag (the last checkpoint); a RUG can close it sooner.
+  const openFlags = presetFlags.filter((f) => {
+    const o = outcomesByFlagId.get(f.flagId);
+    return o === undefined || o.status === 'PENDING';
+  });
+  const nextResolveMs = openFlags.reduce((m, f) => {
+    const t = Date.parse(f.ts);
+    return Number.isFinite(t) && t < m ? t : m;
+  }, Number.POSITIVE_INFINITY);
   return {
     preset,
     nFlags: presetFlags.length,
@@ -671,6 +694,9 @@ export function computePresetMetrics(
     rugsAvoided,
     falseBlocks,
     byConfidence,
+    runs: resolved.filter((o) => o.status === 'RUN').length,
+    nOpen: openFlags.length,
+    nextResolveAt: Number.isFinite(nextResolveMs) ? new Date(nextResolveMs + 24 * 3_600_000).toISOString() : null,
   };
 }
 

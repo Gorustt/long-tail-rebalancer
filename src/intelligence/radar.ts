@@ -21,6 +21,8 @@
  * still fresh (pool age < 10 min), one trades/range call for those
  * first 5 minutes (arXiv 2608.20271).
  */
+import { applySafetyScreen, screenContextFor } from './safety-screen';
+import { readTokenInfo } from './token-info';
 import { CoinGeckoClient, CoinGeckoError } from './coingecko';
 import { QuotaGuard, QuotaCheck } from '../analysis/quota';
 import {
@@ -1386,6 +1388,19 @@ export async function runRadar(
     const err = new Error('Meme Radar v0: no token could be scored (all screened out or failed).');
     (err as Error & { discoveryWarnings?: string[] }).discoveryWarnings = discoveryWarnings;
     throw err;
+  }
+
+  // p3-v1 Safety screen (owner 2026-12-05): caps and market checks
+  // on top of the p2-v2 Safety checks, before any flag is written.
+  // CoinGecko token info comes from the cache the previous cycles
+  // wrote (state/token-info.json, refreshed hourly); a token without
+  // a fresh entry simply has those checks "not run" (confidence down).
+  if (radarConfig.safetyScreen) {
+    const infoByMint = opts.stateDir ? readTokenInfo(opts.stateDir) : {};
+    for (const t of scored) {
+      if (!t.safety) continue;
+      t.safety = applySafetyScreen(t.safety, screenContextFor(t, infoByMint[t.mint], nowMs), radarConfig.safetyScreen);
+    }
   }
 
   // Second pass: symbol duplicates affect advice (same inputs, only

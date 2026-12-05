@@ -644,7 +644,7 @@ test('get_radar balanced reads thresholds from the locked config and splits pass
   const thresholds = out.thresholds as Record<string, unknown>;
   assert.equal(thresholds.opportunityMin, 60);
   assert.equal(thresholds.safetyMin, 70);
-  assert.equal(out.configVersion, 'p2-v2');
+  assert.equal(out.configVersion, 'p3-v1');
   const passing = (out.passing as Record<string, unknown>[]).map((t) => t.symbol);
   assert.ok(passing.includes('BB84'));
   assert.ok(passing.includes('QI'));
@@ -682,9 +682,9 @@ test('get_radar dedupes by mint: the same mint scored twice in one snapshot appe
   assert.equal(passing.filter((t) => t.mint === MINT_BB84).length, 1);
 });
 
-test('the real locked config carries the p2-v2 presets (drift guard)', () => {
+test('the real config carries the locked preset thresholds (drift guard; p3-v1 changed Safety only)', () => {
   const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
-  assert.equal(cfg.version, 'p2-v2');
+  assert.equal(cfg.version, 'p3-v1');
   assert.deepEqual(
     { opportunityMin: cfg.presets.safe.opportunityMin, safetyMin: cfg.presets.safe.safetyMin },
     { opportunityMin: 70, safetyMin: 85 },

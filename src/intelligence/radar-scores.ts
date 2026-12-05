@@ -14,6 +14,7 @@
  * the layer's weight whose inputs were available.
  */
 import * as fs from 'fs';
+import { DEFAULT_SAFETY_SCREEN, SafetyScreenConfig } from './safety-screen';
 
 export interface SafetyConfig {
   penalties: {
@@ -69,6 +70,13 @@ export interface OpportunityConfig {
 export interface RadarConfig {
   version: string;
   safety: SafetyConfig;
+  /**
+   * p3-v1 Safety screen (owner 2026-12-05): caps and market checks
+   * applied after the p2-v2 Safety checks (see safety-screen.ts).
+   * null = no screen (the p2-v2 behaviour; a config file without the
+   * section, e.g. config/radar-p2-v2.json, replays p2-v2 exactly).
+   */
+  safetyScreen: SafetyScreenConfig | null;
   opportunity: OpportunityConfig;
   freshness: { staleAfterMinutes: number; ttlMinutes: number };
   holdersChart: { minAgeHours: number; minPoints: number };
@@ -157,7 +165,8 @@ export const SAFETY_VERSION = 'safety-v1';
 export const OPPORTUNITY_VERSION = 'opportunity-v1';
 
 export const DEFAULT_RADAR_CONFIG: RadarConfig = {
-  version: 'p2-v2',
+  version: 'p3-v1',
+  safetyScreen: DEFAULT_SAFETY_SCREEN,
   safety: {
     penalties: {
       mintAuthorityActive: 60,
@@ -177,7 +186,7 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
       top10HighPct: 50,
       earlyBuyerConcentrationHighPct: 60,
     },
-    dangerSignals: ['mintAuthorityActive', 'freezeAuthorityActive', 'lpCreatorHeldUnlocked', 'topHolderPctOver30'],
+    dangerSignals: ['mintAuthorityActive', 'freezeAuthorityActive', 'lpCreatorHeldUnlocked', 'topHolderPctOver30', 'honeypotFlagged'],
     dangerThreshold: 50,
   },
   opportunity: {
@@ -271,6 +280,9 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
   const outcomes = isObject(d.outcomes) ? d.outcomes : {};
   const flags = isObject(d.flags) ? d.flags : {};
   const dec = isObject(d.decision) ? d.decision : {};
+  const scr = isObject(d.safetyScreen) ? d.safetyScreen : null;
+  const scrDef = DEFAULT_SAFETY_SCREEN;
+  const sub = (v: unknown): Record<string, unknown> => (isObject(v) ? v : {});
   const decLim = isObject(dec.priceImpactLimitsPct) ? dec.priceImpactLimitsPct : {};
   const parsePreset = (raw: unknown, fallback: PresetConfig): PresetConfig => {
     const p = isObject(raw) ? raw : {};
@@ -285,6 +297,35 @@ export function parseRadarConfig(raw: unknown): RadarConfig {
   };
   return {
     version: typeof d.version === 'string' ? d.version : def.version,
+    safetyScreen:
+      scr === null
+        ? null
+        : {
+            ceiling: num(scr.ceiling, scrDef.ceiling),
+            confidenceCap: {
+              base: num(sub(scr.confidenceCap).base, scrDef.confidenceCap.base),
+              perPoint: num(sub(scr.confidenceCap).perPoint, scrDef.confidenceCap.perPoint),
+            },
+            onchainWeightPct: num(scr.onchainWeightPct, scrDef.onchainWeightPct),
+            bondingCurveCap: num(scr.bondingCurveCap, scrDef.bondingCurveCap),
+            youngPool: {
+              underHours: num(sub(scr.youngPool).underHours, scrDef.youngPool.underHours),
+              cap: num(sub(scr.youngPool).cap, scrDef.youngPool.cap),
+            },
+            fewHolders: {
+              under: num(sub(scr.fewHolders).under, scrDef.fewHolders.under),
+              penalty: num(sub(scr.fewHolders).penalty, scrDef.fewHolders.penalty),
+            },
+            shallowLiquidity: {
+              underUsd: num(sub(scr.shallowLiquidity).underUsd, scrDef.shallowLiquidity.underUsd),
+              penalty: num(sub(scr.shallowLiquidity).penalty, scrDef.shallowLiquidity.penalty),
+            },
+            devHolding: {
+              overPct: num(sub(scr.devHolding).overPct, scrDef.devHolding.overPct),
+              penalty: num(sub(scr.devHolding).penalty, scrDef.devHolding.penalty),
+            },
+            honeypotPenalty: num(scr.honeypotPenalty, scrDef.honeypotPenalty),
+          },
     safety: {
       penalties: {
         mintAuthorityActive: num(safetyPen.mintAuthorityActive, def.safety.penalties.mintAuthorityActive),
@@ -425,6 +466,12 @@ export interface SafetyResult {
   dangers: string[];
   reasons: string[];
   unavailable: string[];
+  /** Set when the p3 Safety screen ran (e.g. 'screen-v1'); see safety-screen.ts. */
+  screen?: string;
+  /** The p2-v2 score/confidence before the screen (audit). */
+  raw?: { score: number; confidence: number };
+  /** Caps the screen applied, in plain English. */
+  caps?: string[];
 }
 
 const SAFETY_SIGNALS = 6;
