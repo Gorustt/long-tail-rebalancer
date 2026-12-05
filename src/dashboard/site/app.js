@@ -1114,7 +1114,8 @@
         return md('**' + title + '**\n\n| Token | Safety | Upside | |\n|---|---|---|---|\n' + rows.join('\n') + '\n' + foot);
       }
       var g = glossary(q);
-      if (g) return md(g + '\n\nAsk about any token on the radar by name or contract address and I\'ll check it.');
+      // A glossary answer is the fallback; with live AI on, the AI's answer replaces it (one answer, not two).
+      if (g) return '<!--generic-->' + md(g + '\n\nAsk about any token on the radar by name or contract address and I\'ll check it.');
       return '<!--generic-->' + md('Ask about a token by name or contract address, what is trending, a setting (Safe, Balanced, Degen), or a word like rug pull, honeypot, mint authority or price impact.');
     });
   }

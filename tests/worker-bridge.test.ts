@@ -162,6 +162,12 @@ test('worker /api/chat: answers from Guardian facts with the footer; checks inpu
     const msg = JSON.parse(sent.init.body).messages[1].content;
     assert.match(msg, /Verdict Balanced: Wait/);
     assert.ok(!msg.includes(FAKE_CG) && !msg.includes(FAKE_AI));
+    await post({ question: 'Why does low liquidity matter?' });
+    const gen = JSON.parse(sent.init.body).messages[1].content;
+    assert.match(gen, /No token is named/);
+    assert.doesNotMatch(gen, /QI/);
+    await post({ question: "What's trending today?" });
+    assert.match(JSON.parse(sent.init.body).messages[1].content, /Trending tokens/);
     assert.equal((await post({ question: 'x'.repeat(301) })).status, 400);
     assert.equal((await post({ question: 'hi' }, { ...ENV, CHAT_API_KEY: '' })).status, 503);
     assert.equal((await post({ question: 'hi' }, { ...ENV, CHAT_DAILY_LIMIT: '1' })).status, 429);

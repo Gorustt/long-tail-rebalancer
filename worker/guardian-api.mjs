@@ -331,7 +331,9 @@ async function handleChat(req, env, ip, ctx) {
       };
       const [tok, info] = await Promise.all([one(`${NET}/tokens/${m[0]}`, 'include=top_pools'), one(`${NET}/tokens/${m[0]}/info`, '')]).catch(() => [null, null]);
       facts = tok || info ? liveFacts(m[0], tok, info) : `Mint ${m[0].slice(0, 4)}…${m[0].slice(-4)}: no data available right now.`;
-    } else facts = trendingFacts(radar);
+    } else facts = /\b(trend\w*|today|top|best|hot|which|tokens|radar|list)\b/i.test(q)
+      ? trendingFacts(radar)
+      : 'No token is named in this question. Answer the general question only and name no token.';
   }
 
   const base = String(env.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '');
