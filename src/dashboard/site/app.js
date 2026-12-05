@@ -755,9 +755,9 @@
     if (!isNum(s)) return '<span class="muted">n/a</span>';
     // Below 50 confidence the number is not shown: a 100 built on
     // three of seven checks reads as "safe" when it is only "unknown".
-    if (isNum(c) && c < 50) return '<span class="score"><b class="muted">—</b><small>conf ' + Math.round(c) + '</small></span>';
+    if (isNum(c) && c < 50) return '<span class="score" title="Too few checks could run to give a score"><b class="muted">—</b><small>' + Math.round(c) + '% checked</small></span>';
     var cls = danger ? 'down' : '';
-    return '<span class="score"><b class="' + cls + '">' + Math.round(s) + '</b><small>conf ' + (isNum(c) ? Math.round(c) : '?') + '</small></span>';
+    return '<span class="score"><b class="' + cls + '">' + Math.round(s) + '</b><small>' + (isNum(c) ? Math.round(c) + '% checked' : 'checks ?') + '</small></span>';
   }
   function dots(t) {
     if (t.lowConfidence) return '<span class="pill">Not enough data</span>';
@@ -856,29 +856,29 @@
     return list.map(function (t) {
       var danger = t.dangers && t.dangers.length > 0;
       var sub = [];
-      if (opts.gtRank) sub.push('#' + opts.gtRank);
-      if (opts.rank && isNum(t.trendingRank)) sub.push('#' + t.trendingRank);
-      if (isNum(t.hot5mRank)) sub.push('Hot 5m #' + t.hot5mRank);
+      if (opts.gtRank) sub.push('Trending #' + opts.gtRank);
+      if (opts.rank && isNum(t.trendingRank)) sub.push('Trending #' + t.trendingRank);
+      if (isNum(t.hot5mRank)) sub.push('Hot right now #' + t.hot5mRank);
       sub.push(shortMint(t.mint));
       if (opts.life) sub.push(TXT.lifecycle(t).label);
-      else if (t.phase === 'bonding-curve') sub.push('Bonding curve');
-      if (t.scoring === 'light') sub.push('Light scoring');
+      else if (t.phase === 'bonding-curve') sub.push('Still on its launchpad');
+      if (t.scoring === 'light') sub.push('Quick check only');
       var a = ageNow(t);
       if (isNum(a) && a > 24 * 30) sub.push('Older than 30d');
-      if (t.nameUnverified) sub.push('Unverified ticker');
-      if (t.info && t.info.honeypot === 'yes') sub.push('CoinGecko: honeypot');
-      if (t.info && isNum(t.info.devHoldingPct)) sub.push('Dev ' + n1(t.info.devHoldingPct) + '%');
+      if (t.nameUnverified) sub.push('Copies a famous name');
+      if (t.info && t.info.honeypot === 'yes') sub.push('CoinGecko: you may not be able to sell');
+      if (t.info && isNum(t.info.devHoldingPct)) sub.push('Creator holds ' + n1(t.info.devHoldingPct) + '%');
       var rv = TXT.rowVerdict(t, S.preset);
       var alike = twins[t.mint];
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
         '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b>' +
         '<span class="vline ' + rv.cls + '"><b>' + esc(rv.word) + '</b> · ' + esc(rv.reason) + '</span>' +
         '<small>' + esc(sub.join(' · ')) + '</small>' + (alike ? alikeTag(alike) : '') + funnelTag(t.mint) + '</div>' + watchBtn(t.mint) + '</div></td>' +
-        '<td>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
-        '<td>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
-        '<td>' + dots(t) + '</td>' +
-        '<td class="num">' + usd(t.priceUsd) + '</td>' +
-        '<td class="num">' + chgHtml(cgChange(t, 'chg1h') || change(t.mint, 1), 1) + netHtml(t.market) + '</td>' +
+        '<td data-label="Safety">' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
+        '<td data-label="Upside">' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
+        '<td class="hide-m">' + dots(t) + '</td>' +
+        '<td class="num" data-label="Price">' + usd(t.priceUsd) + '</td>' +
+        '<td class="num" data-label="1h">' + chgHtml(cgChange(t, 'chg1h') || change(t.mint, 1), 1) + netHtml(t.market) + '</td>' +
         '<td class="num hide-m">' + chgHtml(cgChange(t, 'chg24h') || change(t.mint, 24), 24) + '</td>' +
         '<td class="num hide-m">' + liqHtml(t) + '</td>' +
         '<td class="num hide-m">' + usd(t.volumeH24Usd) + '</td>' +
@@ -889,24 +889,24 @@
   function funnelTag(mint) {
     var f = TXT.funnelStatus(mint, S.disc && S.disc.funnel);
     if (!f) return '';
-    return '<small class="fstat ' + f.cls + '" title="New-pair filter, latest cycle">Filter: ' + esc(f.word) + (f.reason ? ' · ' + esc(f.reason) : '') + '</small>';
+    return '<small class="fstat ' + f.cls + '" title="New-pair filter, latest cycle">New-pair check: ' + esc(f.word) + (f.reason ? ' · ' + esc(f.reason) : '') + '</small>';
   }
   /** A GeckoTerminal trending row Guardian has not scored yet (GeckoTerminal's own numbers). */
   function gtRow(it) {
     var a = it.createdAt ? (Date.now() - Date.parse(it.createdAt)) / 3600000 : null;
     var img = avatar({ mint: it.mint, name: it.name, symbol: it.symbol, imageUrl: it.imageUrl });
     return '<tr class="row low gtonly" data-q="' + esc('Is ' + it.mint + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">' +
-      '<td class="sticky"><div class="tok">' + img + '<div><b>' + esc(it.name) + '</b><small>' + esc(['#' + it.rank, shortMint(it.mint), it.nameUnverified ? 'Unverified ticker' : null].filter(Boolean).join(' · ')) + '</small></div>' + watchBtn(it.mint) + '</div></td>' +
-      '<td colspan="3"><span class="muted small">Not scored yet</span></td>' +
-      '<td class="num">' + usd(it.priceUsd) + '</td>' +
-      '<td class="num">' + chgHtml(isNum(it.chg1h) ? { pct: it.chg1h } : null) + '</td>' +
+      '<td class="sticky"><div class="tok">' + img + '<div><b>' + esc(it.name) + '</b><small>' + esc(['#' + it.rank, shortMint(it.mint), it.nameUnverified ? 'Copies a famous name' : null].filter(Boolean).join(' · ')) + '</small></div>' + watchBtn(it.mint) + '</div></td>' +
+      '<td colspan="3" class="nsy"><span class="muted small">Guardian hasn\'t checked it yet</span></td>' +
+      '<td class="num" data-label="Price">' + usd(it.priceUsd) + '</td>' +
+      '<td class="num" data-label="1h">' + chgHtml(isNum(it.chg1h) ? { pct: it.chg1h } : null) + '</td>' +
       '<td class="num hide-m">' + chgHtml(isNum(it.chg24h) ? { pct: it.chg24h } : null) + '</td>' +
       '<td class="num hide-m">' + usd(it.reserveUsd) + '</td>' +
       '<td class="num hide-m">' + usd(it.volumeH24Usd) + '</td>' +
       '<td class="num hide-m">' + fmtAge(a) + '</td></tr>';
   }
   function radarTable(rows) {
-    return '<div class="tbl-wrap"><table><thead><tr><th class="sticky">Token</th><th>Safety</th><th>Opportunity</th><th>Presets</th><th class="num">Price</th><th class="num">1h</th><th class="num hide-m">24h</th><th class="num hide-m">Liquidity</th><th class="num hide-m">Vol 24h</th><th class="num hide-m">Age</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    return '<div class="tbl-wrap rtable"><table><thead><tr><th class="sticky">Token</th><th>Safety</th><th>Upside</th><th class="hide-m">Presets</th><th class="num">Price</th><th class="num">1h</th><th class="num hide-m">24h</th><th class="num hide-m">Liquidity</th><th class="num hide-m">Vol 24h</th><th class="num hide-m">Age</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
   function moreBtn(id, open, n, label) {
     return n > 0 ? '<button type="button" class="btn toggle-low" id="' + id + '">' + (open ? 'Hide ' : 'Show ') + label + ' (' + n + ')</button>' : '';
@@ -1041,14 +1041,14 @@
       var pool = S.more ? pairs : recentAll;
       var lifeN = { all: pool.length, new: 0, nearBond: 0, migrated: 0 };
       pool.forEach(function (t) { lifeN[TXT.lifecycle(t).stage] += 1; });
-      var lifeChips = [['all', 'All'], ['new', 'New'], ['nearBond', 'Near-bond'], ['migrated', 'Migrated']].map(function (c) {
+      var lifeChips = [['all', 'All'], ['new', 'New launch'], ['nearBond', 'Almost listed'], ['migrated', 'Listed']].map(function (c) {
         return '<button type="button" class="chip sm' + (life === c[0] ? ' on' : '') + '" data-life="' + c[0] + '">' + esc(c[1]) + ' <small>' + lifeN[c[0]] + '</small></button>';
       }).join('');
       var recent = recentAll.filter(inLife);
       var older = pairs.filter(inLife).length - recent.length;
       var list = S.more ? pairs.filter(inLife) : recent;
       html = funnelHtml() + '<div class="chips life" role="group" aria-label="Lifecycle">' + lifeChips + '</div>' +
-        '<p class="radar-note">Pools minutes old, newest first. <b>New</b> is still on a launchpad curve, <b>Near-bond</b> is 70%+ of the way to its pool, <b>Migrated</b> trades in a real pool (pools under 24h also go through the new-pair filter above). Young pools have little holder data, so Guardian often answers <b>Not enough data</b>. Watch them here; decide on Trending.</p>' +
+        '<p class="radar-note">Brand-new tokens, newest first. <b>New launch</b>: still on a launchpad. <b>Almost listed</b>: 70% of the way to a full trading pool. <b>Listed</b>: has its own trading pool. New tokens have little history, so Guardian often says <b>Not enough data</b>. Watch them here; decide on Trending.</p>' +
         (list.length ? radarTable(radarRows(list, twins, { seen: true, life: true })) : errBox(life === 'all' ? 'No new pairs in the last ' + NEW_RECENT_H + ' hours.' : 'None in this group right now.')) +
         moreBtn('radar-more', S.more, older, 'earlier today');
     } else if (f === 'pass' || f === 'danger') {
@@ -1077,11 +1077,11 @@
           if (t) { scored++; return radarRows([t], twins, { rank: false, gtRank: it.rank }); }
           return gtRow(it);
         }).join('');
-        html = seg + '<p class="radar-note">GeckoTerminal\'s trending Solana pools for the last ' + esc(tw === 'm5' ? '5 minutes' : tw === 'h1' ? 'hour' : tw === 'h6' ? '6 hours' : 'day') + ', in GeckoTerminal\'s order, read ' + esc(ago(l.fetchedAt)) + ', via the CoinGecko API. Guardian checked ' + scored + ' of ' + l.items.length + ' (each cycle it scores the top 10 of the day\'s list first); the rest show GeckoTerminal\'s numbers until a cycle scores them.</p>' +
+        html = seg + '<p class="radar-note">The ' + l.items.length + ' most traded Solana tokens of the last ' + esc(tw === 'm5' ? '5 minutes' : tw === 'h1' ? 'hour' : tw === 'h6' ? '6 hours' : 'day') + ' on GeckoTerminal, updated ' + esc(ago(l.fetchedAt)) + '. Guardian has checked ' + scored + ' of them; the rest get checked in the next rounds.</p>' +
           radarTable(rowsHtml);
       } else {
         html = seg + (trendNow.length
-          ? '<p class="radar-note">GeckoTerminal\'s trending Solana pools (24h), from the latest cycle, ' + esc(fmtTime(rd.generatedAt, { timeOnly: true })) + ', in trending order.</p>' + radarTable(radarRows(trendNow, twins, { rank: true }))
+          ? '<p class="radar-note">The most traded Solana tokens of the day on GeckoTerminal, checked by Guardian at ' + esc(fmtTime(rd.generatedAt, { timeOnly: true })) + '.</p>' + radarTable(radarRows(trendNow, twins, { rank: true }))
           : errBox('Nothing trending in the latest cycle.')) +
           (S.more && trendOld.length ? '<p class="radar-note">Trended earlier today, no longer in the list. Rank and numbers are from when it was last seen.</p>' + radarTable(radarRows(trendOld, twins, { rank: true, seen: true })) : '') +
           moreBtn('radar-more', S.more, trendOld.length, 'trended earlier today');
@@ -1205,6 +1205,28 @@
     renderDrawer(t, null);
     get('pages').then(function (pp) { var pg = pp && pp.pages && pp.pages[mint]; if (pg && $('drawer-root').firstChild) renderDrawer(t, pg); }, function () {});
   }
+  /** The token page's key numbers, each said as what it means for a buyer. Facts only; nothing is re-scored. */
+  function plainFacts(t, pool, age) {
+    var out = [];
+    var liq = pool ? pool.reserveUsd : t.liquidityUsd;
+    var cap = pool && isNum(pool.marketCapUsd) ? pool.marketCapUsd : isNum(t.marketCapUsd) ? t.marketCapUsd : pool ? pool.fdvUsd : null;
+    if (isNum(liq) && isNum(cap) && cap > 0) {
+      var r = liq / cap * 100;
+      out.push(r < 5 ? 'Only ' + n1(r) + '% of the token\'s value sits in its pool, so a few sells could crash the price.'
+        : r < 20 ? n1(r) + '% of the token\'s value sits in its pool: selling a big bag would still move the price.'
+        : n1(r) + '% of the token\'s value sits in its pool, a healthy cushion for selling.');
+    } else if (isNum(liq)) {
+      out.push(usd(liq) + ' sits in the pool' + (liq < 20000 ? ': thin, so small trades move the price a lot.' : '.'));
+    }
+    if (pool && isNum(pool.lockedLiquidityPct)) {
+      out.push(pool.lockedLiquidityPct >= 90 ? 'The pool money is locked, so the creator can\'t pull it out.' : n1(pool.lockedLiquidityPct) + '% of the pool money is locked; the rest could be pulled out.');
+    }
+    if (isNum(age)) out.push(age < 24 ? 'Less than a day old. Most rug pulls happen to tokens this young.' : age < 24 * 7 ? 'About ' + Math.round(age / 24) + ' days old: still young.' : 'Over a week old, so it has a track record.');
+    var top10 = isNum(t.top10Pct) ? t.top10Pct : null;
+    if (top10 !== null) out.push(top10 >= 50 ? 'The 10 biggest wallets hold ' + n1(top10) + '%: if they sell, the price falls hard.' : 'The 10 biggest wallets hold ' + n1(top10) + '%, so it isn\'t in a few hands.');
+    if (!out.length) return '';
+    return '<h3>What this means for you</h3><ul class="plain facts">' + out.slice(0, 4).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+  }
   function renderDrawer(t, pg) {
     var mint = t.mint, pool = pg && pg.pool && pg.pool.windows ? pg.pool : null;
     var series = S.prices ? S.prices[mint] : null;
@@ -1215,15 +1237,15 @@
     var age = pool && pool.createdAt ? (Date.now() - Date.parse(pool.createdAt)) / 3600000 : t.ageHours;
     var html = '<div class="scrim" id="scrim"></div><div class="drawer" role="dialog" aria-modal="true" aria-label="Token details"><button class="close" type="button" id="close" aria-label="Close">✕</button>' +
       '<h2 class="tok" style="gap:10px">' + avatar(t) + '<span>' + esc(tokName(t)) + '</span></h2>' +
-      '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Bonding curve' : t.phase === 'migrated' ? 'Migrated pool' : null, pool && pool.dexId ? pool.dexId : null, t.nameUnverified ? 'Unverified ticker' : null].filter(Boolean).join(' · ')) + '</div>' +
+      '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Still on its launchpad' : t.phase === 'migrated' ? 'Moved to a full trading pool' : null, pool && pool.dexId ? pool.dexId : null, t.nameUnverified ? 'Copies a famous name' : null].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="ca"><span title="' + esc(t.mint) + '">' + esc(shortMint(t.mint)) + '</span><button type="button" id="copy-ca">Copy CA</button></div>' +
       '<div class="pxrow"><b>' + usd(price) + '</b> <span class="' + ((chg24 || 0) >= 0 ? 'up' : 'down') + '">' + pctTxt(chg24) + ' 24h</span></div>' +
       '<p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p>' +
       (pg && pg.chart ? candleChart(pg.chart) : sparkline(series)) +
       '<div class="kv2"><div><small>Liquidity</small>' + usd(pool ? pool.reserveUsd : t.liquidityUsd) + (pool && isNum(pool.lockedLiquidityPct) ? '<em class="small muted"> · ' + n1(pool.lockedLiquidityPct) + '% locked</em>' : '') + '</div>' +
       '<div><small>Market cap</small>' + usd(pool && isNum(pool.marketCapUsd) ? pool.marketCapUsd : t.marketCapUsd) + '</div>' +
-      '<div><small>FDV</small>' + usd(pool ? pool.fdvUsd : null) + '</div><div><small>Pool age</small>' + fmtAge(age) + '</div>' +
-      '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Opportunity</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' +
+      '<div><small>Value if all coins sold (FDV)</small>' + usd(pool ? pool.fdvUsd : null) + '</div><div><small>Pool age</small>' + fmtAge(age) + '</div>' +
+      '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Upside</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' + plainFacts(t, pool, age) +
       (pool ? '' : '<p class="srcline">Price, liquidity and age from the radar snapshot at ' + esc(fmtTime(t.ts)) + ' (GeckoTerminal via CoinGecko API).</p>') +
       (pool ? windowsHtml(pool) : '') +
       securityHtml(t) + holdersHtml(t, pg) + rvSlot(t.mint) + gtHtml(t.info) +
@@ -1235,7 +1257,7 @@
       }).join('') +
       (danger ? '<h3>Danger</h3><ul class="plain">' + t.dangers.map(function (d) { return '<li class="down">' + esc(dangerText(d)) + '</li>'; }).join('') + '</ul>' : '') +
       (t.safetyReasons && t.safetyReasons.length ? '<h3>Why</h3><ul class="plain">' + t.safetyReasons.slice(0, 6).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
-      (t.notChecked && t.notChecked.length ? '<p class="small muted">Not checked: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
+      (t.notChecked && t.notChecked.length ? '<p class="small muted">Guardian couldn\'t check: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
       linksHtml(t) +
       '<p class="small muted">Scored ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API. Safety is a screening signal, not a guarantee.</p>' +
       '<button type="button" class="btn primary" data-q="' + esc('Is ' + (t.nameUnverified ? t.mint : tokName(t)) + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">Ask Guardian</button> ' + watchBtn(t.mint, true) + '</div>';
@@ -1369,7 +1391,7 @@
       '<div class="st-head">' + avatar(t) + '<div><b>' + name + '</b><small class="muted">' + esc((t.presets || []).map(function (p) { return NAMES[p] || p; }).join(', ')) + ' flagged ' + esc(fmtTime(t.flagAt)) + '</small></div></div>' +
       '<div class="st-word ' + cls + '">' + (t.replay ? '<small class="muted">Replay: </small>' : '') + esc(ST_WORD[t.state] || t.state) + '</div>' +
       '<p class="st-line">' + line + '</p>' + stChecksHtml(t) + facts +
-      '<p class="tiny muted">' + (t.replay ? 'Price-only replay of rules ' : 'Guardian\'s decision (rules ') + esc(st.rules.version) + (t.replay ? ',' : ')') + ' on CoinGecko data, not a CoinGecko field. Simulation only, not advice.' + (receipt ? ' ' + receipt : '') + '</p>' +
+      '<p class="tiny muted">' + (t.replay ? 'Replay of Guardian\'s price check' : 'Guardian\'s own call') + ' on CoinGecko data, not a CoinGecko field. Simulation only, not advice.' + (receipt ? ' ' + receipt : '') + '</p>' +
       (links ? '<div class="small">' + links + '</div>' : '') +
       '</div>' +
       '<h3>Price since the flag</h3>' + stChart(t) +
@@ -1470,7 +1492,7 @@
   function renderPreset(cfg) {
     var p = cfg.presets[S.preset];
     var desc = { safe: 'Only tokens with high Safety and a strong run starting.', balanced: 'Young organic runners, clear scams filtered out.', degen: 'The earliest runners. Higher risk; measured dangers are still blocked.' };
-    $('preset-card').innerHTML = '<b>' + NAMES[S.preset] + '</b> <span class="muted small">config ' + esc(cfg.version) + ' / ' + esc(cfg.decisionVersion) + ' (locked)</span><div class="small" style="margin-top:4px">' + desc[S.preset] + '</div>' +
+    $('preset-card').innerHTML = '<b>' + NAMES[S.preset] + '</b> <span class="muted small" title="' + esc(cfg.version + ' / ' + cfg.decisionVersion) + '">rules locked on devnet</span><div class="small" style="margin-top:4px">' + desc[S.preset] + '</div>' +
       '<div class="rules"><span>Min Safety <b>' + p.safetyMin + '</b></span><span>Min Opportunity <b>' + p.opportunityMin + '</b></span><span>Max price impact <b>' + cfg.priceImpactLimitsPct[S.preset] + '%</b></span><span>Confidence below 50 <b>Not enough data</b></span><span>Measured danger <b>Block</b></span></div>';
   }
   /** "k of N" with honest small-sample wording; null k/N reads as Collecting data. */

@@ -66,7 +66,7 @@
     if (f.kind === 'block') return 'Blocked';
     var sc = typeof f.safetyConfidence === 'number' ? f.safetyConfidence : null;
     var oc = typeof f.opportunityConfidence === 'number' ? f.opportunityConfidence : null;
-    if ((sc !== null && sc < 50) || (oc !== null && oc < 50)) return 'Flagged, low data: Not enough data';
+    if ((sc !== null && sc < 50) || (oc !== null && oc < 50)) return 'Flagged on thin data: Not enough data';
     return 'Flagged';
   }
 
@@ -93,11 +93,13 @@
     if (t.lowConfidence || !v || v.verdict === 'unknown') {
       var conf = num(sc) && num(oc) ? Math.min(sc, oc) : num(sc) ? sc : num(oc) ? oc : null;
       var miss = (b.notChecked && b.notChecked[0]) || (t.notChecked && t.notChecked[0]) || null;
-      return { word: 'Not enough data', cls: 'unknown', reason: conf !== null ? 'Only ' + r0(conf) + '% of the checks could run' + (miss ? '; missing ' + miss : '') : 'Too few checks could run' };
+      return { word: 'Not enough data', cls: 'unknown', reason: miss ? 'Missing ' + miss + ', so Guardian won\'t guess' : conf !== null ? 'Only ' + r0(conf) + '% of the checks could run, so Guardian won\'t guess' : 'Too few checks could run, so Guardian won\'t guess' };
     }
-    if (v.verdict === 'pass') return { word: 'Pass ' + P, cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Opportunity ' + r0(t.opportunity) };
+    if (v.verdict === 'pass') return { word: 'Looks OK', cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Opportunity ' + r0(t.opportunity) };
     return { word: 'Skip', cls: 'block', reason: reds.length ? reds[0].text : 'Scores under the ' + P + ' bar' };
   }
+  /** Internal names that leak into reasons, said in plain words. */
+  function plainReason(s) { return String(s || '').replace(/Real Volume/g, 'real trading volume'); }
   function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
 
   /** Names compared for look-alikes: letters and digits only, lower case. */
@@ -164,7 +166,7 @@
     var s = c && c.scores;
     var conf = function (x) { return num(x) ? Math.round(x) : '?'; };
     var atFlag = s && num(s.safety) && num(s.opportunity)
-      ? 'Safety ' + Math.round(s.safety) + ' (conf ' + conf(s.safetyConfidence) + ') · Opportunity ' + Math.round(s.opportunity) + ' (conf ' + conf(s.opportunityConfidence) + ')'
+      ? 'Safety ' + Math.round(s.safety) + ' (' + conf(s.safetyConfidence) + '% checked) · Upside ' + Math.round(s.opportunity) + ' (' + conf(s.opportunityConfidence) + '% checked)'
       : 'Scores not recorded';
     var latestMs = c.latestAt ? Date.parse(c.latestAt) : NaN;
     var flagMs = c.ts ? Date.parse(c.ts) : NaN;
@@ -199,10 +201,10 @@
   function lifecycle(t) {
     t = t || {};
     if (t.phase === 'bonding-curve') {
-      if (num(t.graduationPct) && t.graduationPct >= NEAR_BOND_PCT) return { stage: 'nearBond', label: 'Near-bond', title: 'On the launchpad curve, ' + Math.round(t.graduationPct) + '% of the way to its pool' };
-      return { stage: 'new', label: 'New', title: num(t.graduationPct) ? 'On the launchpad curve, ' + Math.round(t.graduationPct) + '% of the way to its pool' : 'On the launchpad curve' };
+      if (num(t.graduationPct) && t.graduationPct >= NEAR_BOND_PCT) return { stage: 'nearBond', label: 'Almost listed', title: 'On the launchpad curve, ' + Math.round(t.graduationPct) + '% of the way to its pool' };
+      return { stage: 'new', label: 'New launch', title: num(t.graduationPct) ? 'On the launchpad curve, ' + Math.round(t.graduationPct) + '% of the way to its pool' : 'On the launchpad curve' };
     }
-    return { stage: 'migrated', label: 'Migrated', title: t.phase === 'migrated' ? 'Graduated to a DEX pool' : 'Trades in a DEX pool' };
+    return { stage: 'migrated', label: 'Listed', title: t.phase === 'migrated' ? 'Graduated to a DEX pool' : 'Trades in a DEX pool' };
   }
   var LIFECYCLE_STAGES = ['new', 'nearBond', 'migrated'];
 
@@ -211,19 +213,19 @@
    * from latest.json (shortList and the leftOut sample). null when the
    * funnel did not see it, or it is not in the sample: never guessed.
    */
-  var FUNNEL_STAGE_NAMES = { alive: 'Alive', safe: 'Safe', organic: 'Organic' };
+  var FUNNEL_STAGE_NAMES = { alive: 'activity', safe: 'safety', organic: 'real trading' };
   function funnelStatus(mint, F) {
     if (!F || !mint) return null;
     var sl = F.shortList || [];
     for (var i = 0; i < sl.length; i++) {
-      if (sl[i] && sl[i].mint === mint) return { word: 'Shortlisted #' + (i + 1), cls: 'allow', reason: sl[i].path || '' };
+      if (sl[i] && sl[i].mint === mint) return { word: 'Top new pick #' + (i + 1), cls: 'allow', reason: '' };
     }
     var lo = F.leftOut || [];
     for (var j = 0; j < lo.length; j++) {
       var x = lo[j];
       if (!x || x.mint !== mint) continue;
-      if (x.droppedAt) return { word: 'Dropped at ' + (FUNNEL_STAGE_NAMES[x.droppedAt] || x.droppedAt), cls: 'block', reason: (x.reasons && x.reasons[0]) || '' };
-      if (x.notCheckedAt) return { word: 'Not checked at ' + (FUNNEL_STAGE_NAMES[x.notCheckedAt] || x.notCheckedAt), cls: 'unknown', reason: (x.notChecked && x.notChecked[0]) ? 'missing ' + x.notChecked[0] : '' };
+      if (x.droppedAt) return { word: 'Failed the ' + (FUNNEL_STAGE_NAMES[x.droppedAt] || x.droppedAt) + ' check', cls: 'block', reason: plainReason((x.reasons && x.reasons[0]) || '') };
+      if (x.notCheckedAt) return { word: 'Couldn\'t check ' + (FUNNEL_STAGE_NAMES[x.notCheckedAt] || x.notCheckedAt), cls: 'unknown', reason: (x.notChecked && x.notChecked[0]) ? 'missing ' + plainReason(x.notChecked[0]) : '' };
     }
     return null;
   }

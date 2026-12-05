@@ -52,19 +52,19 @@ test('decisionAge: a decision over an hour old is history', () => {
 test('replayLabel: a flag under 50% confidence reads as Not enough data, never a plain flag', () => {
   const R = (T as unknown as { replayLabel: (f: unknown) => string }).replayLabel;
   assert.equal(R({ kind: 'block', safetyConfidence: 90 }), 'Blocked');
-  assert.equal(R({ kind: 'flag', safetyConfidence: 42.9, opportunityConfidence: 80 }), 'Flagged, low data: Not enough data');
-  assert.equal(R({ kind: 'flag', safetyConfidence: 83.3, opportunityConfidence: 45 }), 'Flagged, low data: Not enough data');
+  assert.equal(R({ kind: 'flag', safetyConfidence: 42.9, opportunityConfidence: 80 }), 'Flagged on thin data: Not enough data');
+  assert.equal(R({ kind: 'flag', safetyConfidence: 83.3, opportunityConfidence: 45 }), 'Flagged on thin data: Not enough data');
   assert.equal(R({ kind: 'flag', safetyConfidence: 83.3, opportunityConfidence: 75 }), 'Flagged');
 });
 
 test('rowVerdict: one word and one reason, danger first, then missing data, then the preset (GMGN study item 1)', () => {
   const pass = { safety: 80, opportunity: 70, safetyConfidence: 90, opportunityConfidence: 80, presets: { balanced: { verdict: 'pass' } }, brief: { greens: [{ text: 'Deep liquidity $300K' }], reds: [] } };
-  assert.deepEqual(T.rowVerdict(pass, 'balanced'), { word: 'Pass Balanced', cls: 'allow', reason: 'Deep liquidity $300K' });
+  assert.deepEqual(T.rowVerdict(pass, 'balanced'), { word: 'Looks OK', cls: 'allow', reason: 'Deep liquidity $300K' });
   const fail = { ...pass, presets: { balanced: { verdict: 'fail' } }, brief: { greens: [], reds: [{ text: 'Thin liquidity $3.5K' }] } };
   assert.deepEqual(T.rowVerdict(fail, 'balanced'), { word: 'Skip', cls: 'block', reason: 'Thin liquidity $3.5K' });
   assert.equal(T.rowVerdict({ ...fail, presets: { safe: { verdict: 'fail' } }, brief: {} }, 'safe').reason, 'Scores under the Safe bar');
   const low = { ...pass, lowConfidence: true, safetyConfidence: 28.6, opportunityConfidence: 45, brief: { notChecked: ['top-10 holder share'] } };
-  assert.deepEqual(T.rowVerdict(low, 'balanced'), { word: 'Not enough data', cls: 'unknown', reason: 'Only 29% of the checks could run; missing top-10 holder share' });
+  assert.deepEqual(T.rowVerdict(low, 'balanced'), { word: 'Not enough data', cls: 'unknown', reason: "Missing top-10 holder share, so Guardian won't guess" });
   const bad = { ...pass, dangers: ['mintAuthorityActive', 'topHolderPctOver30'] };
   assert.deepEqual(T.rowVerdict(bad, 'balanced'), { word: 'Avoid', cls: 'block', reason: 'Creator can still mint more, one wallet holds over 30%' });
 });
@@ -109,7 +109,7 @@ test('flagCardText: scores at flag, 6h result after costs, latest close', () => 
     scores: { safety: 81.2, safetyConfidence: 78, opportunity: 53, opportunityConfidence: 100 } });
   assert.equal(won.group, 'Allowed');
   assert.equal(won.cls, 'allow');
-  assert.equal(won.atFlag, 'Safety 81 (conf 78) · Opportunity 53 (conf 100)');
+  assert.equal(won.atFlag, 'Safety 81 (78% checked) · Upside 53 (100% checked)');
   assert.equal(won.sixH, '+45.5% after costs');
   assert.equal(won.sixHCls, 'up');
   assert.equal(won.now, '+80% vs the flag price');
@@ -135,12 +135,12 @@ test('flagCardText: a last candle that started before the flag reads as no trade
 test('lifecycle: New under 70% on the curve, Near-bond at 70%+, Migrated for any real pool', () => {
   assert.equal(T.lifecycle({ phase: 'bonding-curve', graduationPct: 12 }).stage, 'new');
   assert.equal(T.lifecycle({ phase: 'bonding-curve' }).stage, 'new');
-  assert.equal(T.lifecycle({ phase: 'bonding-curve', graduationPct: 69.9 }).label, 'New');
+  assert.equal(T.lifecycle({ phase: 'bonding-curve', graduationPct: 69.9 }).label, 'New launch');
   const nb = T.lifecycle({ phase: 'bonding-curve', graduationPct: 70 });
-  assert.deepEqual([nb.stage, nb.label], ['nearBond', 'Near-bond']);
+  assert.deepEqual([nb.stage, nb.label], ['nearBond', 'Almost listed']);
   assert.match(nb.title, /70% of the way/);
   assert.equal(T.lifecycle({ phase: 'migrated', graduationPct: 100 }).stage, 'migrated');
-  assert.equal(T.lifecycle({ phase: 'other' }).label, 'Migrated');
+  assert.equal(T.lifecycle({ phase: 'other' }).label, 'Listed');
   assert.equal(T.lifecycle(null).stage, 'migrated');
   assert.deepEqual(T.LIFECYCLE_STAGES, ['new', 'nearBond', 'migrated']);
 });
@@ -153,9 +153,9 @@ test('funnelStatus: shortlisted, dropped or not checked, from the latest cycle o
       { mint: 'D', droppedAt: null, notCheckedAt: 'organic', reasons: [], notChecked: ['Real Volume'] },
     ],
   };
-  assert.deepEqual(T.funnelStatus('B', F), { word: 'Shortlisted #2', cls: 'allow', reason: 'x' });
-  assert.deepEqual(T.funnelStatus('C', F), { word: 'Dropped at Safe', cls: 'block', reason: 'developer holds 20% (over 5%)' });
-  assert.deepEqual(T.funnelStatus('D', F), { word: 'Not checked at Organic', cls: 'unknown', reason: 'missing Real Volume' });
+  assert.deepEqual(T.funnelStatus('B', F), { word: 'Top new pick #2', cls: 'allow', reason: '' });
+  assert.deepEqual(T.funnelStatus('C', F), { word: 'Failed the safety check', cls: 'block', reason: 'developer holds 20% (over 5%)' });
+  assert.deepEqual(T.funnelStatus('D', F), { word: "Couldn't check real trading", cls: 'unknown', reason: 'missing real trading volume' });
   assert.equal(T.funnelStatus('Z', F), null);
   assert.equal(T.funnelStatus('A', null), null);
 });

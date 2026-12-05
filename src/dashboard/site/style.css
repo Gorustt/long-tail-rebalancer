@@ -392,3 +392,18 @@ details.st-more > summary { cursor: pointer; font: 600 15px var(--sans); color: 
   .st-box .stats { grid-template-columns: 1fr 1fr; }
   .st-word { font-size: 26px; }
 }
+
+/* Radar on a phone: each token is a card, not a squeezed table row. */
+@media (max-width: 760px) {
+  .rtable { overflow: visible; }
+  .rtable table, .rtable tbody { display: block; width: 100%; }
+  .rtable thead { display: none; }
+  .rtable tr.row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 18px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+  .rtable td { display: block; border: 0; padding: 0; }
+  .rtable td.sticky { position: static; width: 100%; background: none; }
+  .rtable td.nsy { width: 100%; }
+  .rtable .tok { min-width: 0; }
+  .rtable td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--ink3); }
+  .rtable .vline { display: block; margin: 2px 0; }
+}
+ul.facts li { margin: 4px 0; }
