@@ -1074,6 +1074,20 @@
     });
     return TXT.lookalikes(rows);
   }
+  /* Holder pill row: Top 10 · Dev · Snipers · Bundlers · Insiders (% of supply, pool left out). */
+  function pillsHtml(t) {
+    var i = t.info || {}, hp = t.holderPills || {};
+    var pc = function (x) { return isNum(x) ? n1(x) + '%' : '—'; };
+    var devSold = isNum(i.devHoldingPct) && i.devHoldingPct === 0 && i.devAddress;
+    var p = [
+      ['Top 10', pc(t.top10Pct), isNum(t.top10Pct) && t.top10Pct > 30, 'Top 10 wallets, pool left out'],
+      ['Dev', pc(i.devHoldingPct) + (devSold ? ' DS' : ''), isNum(i.devHoldingPct) && i.devHoldingPct > 5, devSold ? 'Creator wallet holds 0% now (sold, or never held)' : 'Creator wallet'],
+      ['Snipers', pc(hp.snipersPct), false, 'Still held by wallets that bought in the first blocks'],
+      ['Bundlers', pc(hp.bundlersPct), false, 'Still held by wallets that bought together in one block'],
+      ['Insiders', pc(t.insidersPct), false, 'Held by top wallets funded by the same source']
+    ];
+    return '<div class="pills">' + p.map(function (x) { return '<span class="pill' + (x[2] ? ' bad' : '') + '" title="' + esc(x[3]) + '">' + x[0] + ' <b>' + esc(x[1]) + '</b></span>'; }).join('') + '</div>';
+  }
   function radarRows(list, twins, opts) {
     return list.map(function (t) {
       var danger = t.dangers && t.dangers.length > 0;
@@ -1089,13 +1103,12 @@
       if (isNum(a) && a > 24 * 30) sub.push('Older than 30d');
       if (t.nameUnverified) sub.push('Copies a famous name');
       if (t.info && t.info.honeypot === 'yes') sub.push('CoinGecko: you may not be able to sell');
-      if (t.info && isNum(t.info.devHoldingPct)) sub.push('Creator holds ' + n1(t.info.devHoldingPct) + '%');
       var rv = TXT.rowVerdict(t, S.preset);
       var alike = twins[t.mint];
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
         '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b>' +
         '<span class="vline ' + rv.cls + '"><b>' + esc(rv.word) + '</b> · ' + esc(rv.reason) + '</span>' +
-        '<small>' + esc(sub.join(' · ')) + '</small>' + (alike ? alikeTag(alike) : '') + funnelTag(t.mint) + '</div>' + watchBtn(t.mint) + '</div></td>' +
+        '<small>' + esc(sub.join(' · ')) + '</small>' + pillsHtml(t) + (alike ? alikeTag(alike) : '') + funnelTag(t.mint) + '</div>' + watchBtn(t.mint) + '</div></td>' +
         '<td data-label="Safety">' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
         '<td data-label="Upside">' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td class="hide-m">' + dots(t) + '</td>' +
@@ -1396,7 +1409,7 @@
     var i = t.info, hd = i && i.holdersDist, list = pg && pg.holders;
     var count = i && isNum(i.holdersCount) ? i.holdersCount : t.holders;
     if (!isNum(count) && !hd && !list) return '<h3>Holders</h3><div class="card muted">Not checked yet.</div>';
-    var h = '<div class="kvrow"><span>Holders</span><b>' + int(count) + '</b></div>';
+    var h = pillsHtml(t) + '<div class="kvrow"><span>Holders</span><b>' + int(count) + '</b></div>';
     if (hd && isNum(hd.top10)) {
       var seg = [['Top 10', hd.top10, 's1'], ['11-20', hd.p11to20, 's2'], ['21-40', hd.p21to40, 's3'], ['Rest', hd.rest, 's4']];
       h += '<div class="dist">' + seg.map(function (x) { return isNum(x[1]) ? '<em class="' + x[2] + '" style="width:' + Math.max(0, x[1]).toFixed(1) + '%" title="' + x[0] + ' ' + n1(x[1]) + '%"></em>' : ''; }).join('') + '</div>' +
