@@ -305,6 +305,14 @@ check actually ran on. Data by CoinGecko API.
   `SOLANA_MAINNET_RPC_URL` (default: the public mainnet endpoint).
   These feed the Safety score; missing data lowers confidence, never
   the score.
+- **Exit check `xc1`: can you get out?** For the tokens Guardian shows
+  first, every collector run asks Jupiter for taker-less, quote-only
+  sells of the token into SOL at $100, $1,000 and $10,000
+  (`config/exit-check.json`). No route for $100 is a honeypot-style
+  danger; losing more than 25% at $1,000 is a thin exit. The rules were
+  locked on devnet before the first result. Test mode: the result is
+  shown beside the verdict and fills the "honeypot flag" gap, but does
+  not change any preset verdict yet.
 - **Jupiter quote-only at decision time.** Each decision takes one
   taker-less `GET /swap/v2/order` (SOL → token, preset size) and
   validates it with the quote-only validator (router in

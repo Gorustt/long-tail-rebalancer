@@ -155,6 +155,8 @@ export async function refreshExplanations(
   const out: Record<string, Explanation> = {};
   let made = 0;
   let note: string | undefined;
+  let rejected = 0;
+  const errors: Record<string, number> = {};
   for (const t of picks) {
     const old = prev?.tokens?.[t.mint];
     const fresh = old && opts.nowMs - Date.parse(old.at) < EXPLAIN_REUSE_MS;
@@ -167,11 +169,20 @@ export async function refreshExplanations(
     try {
       const text = cleanExplanation(await provider.complete(explainMessages(t)));
       if (text) out[t.mint] = { text, at: nowIso, model: provider.model, symbol: t.symbol };
-      else if (old) out[t.mint] = old;
+      else {
+        rejected += 1;
+        if (old) out[t.mint] = old;
+      }
     } catch (e) {
       if (old) out[t.mint] = old;
+      const kind = e instanceof ChatProviderError ? `${e.kind}${e.status && e.kind !== 'rate_limited' ? ` ${e.status}` : ''}` : 'error';
+      errors[kind] = (errors[kind] ?? 0) + 1;
       if (e instanceof ChatProviderError && (e.kind === 'rate_limited' || e.kind === 'config')) note = `stopped early: ${e.kind}`;
+      // A 4xx other than 429 (wrong model name, bad key) will not fix itself this cycle.
+      else if (e instanceof ChatProviderError && e.kind === 'http' && e.status && e.status >= 400 && e.status < 500) note = `stopped early: http ${e.status}`;
     }
   }
+  const failed = Object.entries(errors).map(([k, n]) => `${k} x${n}`);
+  if (!note && (failed.length || rejected)) note = [...failed, ...(rejected ? [`rejected x${rejected}`] : [])].join(', ');
   return { version: 'ex1', generatedAt: nowIso, model: provider.model, tokens: out, ...(note ? { note } : {}) };
 }

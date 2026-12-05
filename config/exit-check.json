@@ -1,0 +1,23 @@
+{
+  "version": "xc1",
+  "comment": "Guardian exit check xc1: can you get out? Jupiter quote-only SELL of the token into SOL at three sizes, read every collector run for the tokens Guardian shows first. Quote only: no transaction is ever built for signing, signed or sent, and no key is used (taker-less GET /order). Locked: the sha256 of this file is anchored on Solana devnet before any result is recorded; a change ships as a NEW version with a changelog line. Test mode: the result is shown next to the verdict and fills the 'honeypot' gap, but it does NOT change any preset verdict until a later radar version adopts it after a backtest.",
+  "changelog": [
+    "xc1 (2026-12-05): first version, written before any result was recorded. Sizes $100, $1,000 and $10,000. No route for $100 is the honeypot-style danger (you could not sell even a small bag). Losing more than thinExitLossPct at $1,000 is a thin exit. Round numbers set in advance, not fitted to any outcome."
+  ],
+  "read": {
+    "comment": "Token price and decimals, and the SOL price, from GET /onchain/networks/solana/tokens/multi/{mints} (CoinGecko API). The amount sold is sizeUsd / token price. The SOL received is valued at the SOL price from the same call.",
+    "sizesUsd": [100, 1000, 10000],
+    "outputMint": "So11111111111111111111111111111111111111112",
+    "slippageBps": 300,
+    "maxTokens": 20,
+    "maxNewPerRun": 12,
+    "reuseMinutes": 30,
+    "spacingMs": 1200
+  },
+  "rules": {
+    "comment": "First match wins. A size whose quote failed for a network or server reason is 'not checked', never 'no route'.",
+    "noRouteAtUsd": 100,
+    "thinExitAtUsd": 1000,
+    "thinExitLossPct": 25
+  }
+}
