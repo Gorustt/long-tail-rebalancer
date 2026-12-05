@@ -1,0 +1,31 @@
+# Live dry run of Radar discovery v2 (dsc-v1): about 6 CoinGecko calls,
+# by hand or when the probe script changes. Writes nothing to any branch
+# and never prints the key.
+name: Discovery probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/discovery-probe.ts
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Probe
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: node dist/scripts/discovery-probe.js
