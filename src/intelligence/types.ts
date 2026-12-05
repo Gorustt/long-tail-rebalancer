@@ -108,6 +108,8 @@ export interface ScoredToken {
   trendingRank?: number | null;
   /** Token logo (CoinGecko/GeckoTerminal https URL), display only; never a scoring input. */
   imageUrl?: string | null;
+  /** Primary-pool market pulse (5m/1h/24h change, 1h buyers/sellers), display only. */
+  market?: import('./fetch').MarketPulse;
   /**
    * How the token was scored (owner 2026-12-05, trending coverage):
    * 'light' = the trending-light path (trending_pools response + RPC

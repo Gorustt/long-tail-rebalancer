@@ -204,12 +204,23 @@ accounts) come from Solana RPC, never from a third-party market API.
 | `GET /onchain/networks/solana/pools/{pool}/trades` | **Opportunity**: latest trades (volume, tx trend, buy/sell ratio, unique buyers) | 1 per scored token | Needs a Demo key |
 | `GET /onchain/networks/solana/pools/{pool}/trades/range` | **Safety**: early-buyer concentration (first 5 min) + early price range | 1 per scored token (pool < 10 min old) | Analyst-only |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/{day\|hour\|minute}` | Price history + **outcome checks** (15-min candles, limit 100) | 1 per scored token (day) + 2–3 per flag when an outcome checkpoint is due | Needs a Demo key |
+| `GET /onchain/networks/solana/tokens/{mint}/info` | **Context** in the token drawer: GT score and its five parts, holder count and top-10 share, developer holding, mint / freeze authority, honeypot flag, socials. Display only, not a scoring input under p2-v2 | up to 12 (trending first, then this cycle's flags; cached 1 h per token) | Needs a Demo key |
+| `GET /onchain/networks/solana/trending_pools?duration=5m` | **Context**: "Hot 5m" badge, the tokens rising fastest in the last 5 minutes | 1 | Needs a Demo key |
 | `GET /key` | Quota guard: plan, monthly credit, calls used | 1 | Analyst-only |
 | `GET /ping` | Connectivity + credential check at startup | 1 per run | OK |
 
+Token logos, the 5m / 1h / 24h price change and last hour's buyers
+vs sellers come from fields the discovery and pool answers already
+carry (`image_url`, `price_change_percentage`, `transactions`), so
+they cost no extra calls. Logos load only from CoinGecko and
+GeckoTerminal hosts. `scripts/api-probe.ts` (workflow "CoinGecko API
+probe") checks 21 endpoints with the repo key in one run and prints
+each status and field list, never the key.
+
 Measured 2026-12-05 on the Analyst key (500,000 credits/month):
-**~84 calls per 15-min cycle, ~8,064/day, ~242,000/month — about 48%
-of quota.** A quota guard slows the cycle above 70% of the monthly
+**~84 calls per 15-min cycle before the token-info context, at most
+~97 with it (usually fewer: each token is cached for an hour), about
+48–56% of quota.** A quota guard slows the cycle above 70% of the monthly
 credit and hard-stops it at 80%.
 
 **Demo vs Analyst.** The "Demo" column above is what a free Demo key

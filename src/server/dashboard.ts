@@ -12,6 +12,8 @@
  * UTC day of the caller's nowMs (injectable for tests).
  */
 import { safeImageUrl } from '../intelligence/token-image';
+import { readHot5m, readTokenInfo, type Hot5m, type TokenInfo } from '../intelligence/token-info';
+import type { MarketPulse } from '../intelligence/fetch';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FlagRow } from '../intelligence/flags';
@@ -43,6 +45,12 @@ export interface RadarToken {
   trendingRank: number | null;
   /** Token logo (https, CoinGecko/GeckoTerminal hosts only); null when none. */
   imageUrl: string | null;
+  /** Primary-pool pulse from CoinGecko (5m/1h/24h change, 1h buyers vs sellers). Display only. */
+  market: MarketPulse | null;
+  /** CoinGecko token info (GT score, holders, dev holding, authorities, socials). Display only. */
+  info: TokenInfo | null;
+  /** Position in CoinGecko's 5-minute trending list when read within 30 min of this snapshot; else null. */
+  hot5mRank: number | null;
   /** Score flags (e.g. PRICE_SOURCE_MISMATCH) — shown in Radar's Why column. */
   flags?: string[];
   /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
@@ -205,6 +213,13 @@ function loadConfigOrDefault(configPath?: string): RadarConfig {
   return DEFAULT_RADAR_CONFIG;
 }
 
+function hotRank(hot: Hot5m | null, mint: string, ts: string): number | null {
+  if (hot === null) return null;
+  if (Math.abs(Date.parse(hot.fetchedAt) - Date.parse(ts)) > 30 * 60_000) return null;
+  const i = hot.mints.indexOf(mint);
+  return i === -1 ? null : i + 1;
+}
+
 export function readRadar(stateDir: string, nowMs: number = Date.now(), configPath?: string): RadarData {
   const cfg = loadConfigOrDefault(configPath);
   const today = utcDay(new Date(nowMs));
@@ -233,6 +248,8 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
     if (prev === undefined || u.ts >= prev.ts) universeByMint.set(u.mint, u);
   }
   const detail = readTokenDetail(stateDir);
+  const infoByMint = readTokenInfo(stateDir);
+  const hot = readHot5m(stateDir);
   const tokens: RadarToken[] = [...byMint.values()]
     .map((r) => ({
       mint: r.mint,
@@ -250,7 +267,10 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
       opportunityConfidence: r.opportunityConfidence,
       scoring: (r as { scoring?: 'full' | 'light' }).scoring ?? 'full',
       trendingRank: r.trendingRank ?? null,
-      imageUrl: imgByMint.get(r.mint)?.url ?? null,
+      imageUrl: imgByMint.get(r.mint)?.url ?? infoByMint[r.mint]?.imageUrl ?? null,
+      market: (r as { market?: MarketPulse }).market ?? null,
+      info: infoByMint[r.mint] ?? null,
+      hot5mRank: hotRank(hot, r.mint, r.ts),
       flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
       dangers: detail.get(r.mint)?.dangers ?? [],

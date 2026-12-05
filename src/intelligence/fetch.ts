@@ -41,6 +41,45 @@ export interface PoolData {
   uniqueTradersH24: number | null;
   buysH24: number | null;
   sellsH24: number | null;
+  /** Short-window pulse (same pool object, 0 extra calls). Optional so older literals typecheck. */
+  priceChangeM5?: number | null;
+  buysH1?: number | null;
+  sellsH1?: number | null;
+  buyersH1?: number | null;
+  sellersH1?: number | null;
+}
+
+/**
+ * Market pulse of ONE pool (the token's primary pool, same-pool rule):
+ * price change 5m/1h/24h and the last hour's buys, sells, buyers and
+ * sellers, as CoinGecko reports them on the pool object. Display and
+ * explanation only, never a scoring input under p2-v2.
+ */
+export interface MarketPulse {
+  pool: string;
+  chg5m: number | null;
+  chg1h: number | null;
+  chg24h: number | null;
+  buysH1: number | null;
+  sellsH1: number | null;
+  buyersH1: number | null;
+  sellersH1: number | null;
+}
+
+export function marketPulse(pool: PoolData | null | undefined): MarketPulse | undefined {
+  if (!pool || !pool.address) return undefined;
+  const m: MarketPulse = {
+    pool: pool.address,
+    chg5m: pool.priceChangeM5 ?? null,
+    chg1h: pool.priceChangeH1 ?? null,
+    chg24h: pool.priceChangeH24 ?? null,
+    buysH1: pool.buysH1 ?? null,
+    sellsH1: pool.sellsH1 ?? null,
+    buyersH1: pool.buyersH1 ?? null,
+    sellersH1: pool.sellersH1 ?? null,
+  };
+  const any = Object.entries(m).some(([k, v]) => k !== 'pool' && v !== null);
+  return any ? m : undefined;
 }
 
 /**
@@ -185,6 +224,7 @@ export function parsePoolAttributes(a: unknown): PoolData {
   const pc = asRecord(r.price_change_percentage) ?? {};
   const tx = asRecord(r.transactions) ?? {};
   const h24 = asRecord(tx.h24) ?? {};
+  const h1 = asRecord(tx.h1) ?? {};
   const vol = asRecord(r.volume_usd) ?? {};
   return {
     address: str(r.address),
@@ -201,6 +241,11 @@ export function parsePoolAttributes(a: unknown): PoolData {
     uniqueTradersH24: num(h24.unique_traders),
     buysH24: num(h24.buys),
     sellsH24: num(h24.sells),
+    priceChangeM5: num(pc.m5),
+    buysH1: num(h1.buys),
+    sellsH1: num(h1.sells),
+    buyersH1: num(h1.buyers),
+    sellersH1: num(h1.sellers),
   };
 }
 

@@ -43,8 +43,7 @@ import {
   toRangeMinute,
   Fetched,
   PoolData,
-  TrendingCandidate,
-} from './fetch';
+  TrendingCandidate, marketPulse } from './fetch';
 import { computeTradeFeatures, TradeFeatures } from './trades';
 import { readSnapshotHistory, SnapshotRow } from './snapshots';
 import { evaluateFlagsForToken, EarlyTradeSummary, FlagRow } from './flags';
@@ -1031,6 +1030,8 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
     trendingRank: candidate.trendingRank ?? null,
   };
   if (candidate.imageUrl) scored.imageUrl = candidate.imageUrl;
+  const pulse = marketPulse(primary);
+  if (pulse) scored.market = pulse;
   // P2 two-score layer: only when the data was gathered, so v0-only
   // runs keep the exact old snapshot shape.
   if (launchpad !== null) {

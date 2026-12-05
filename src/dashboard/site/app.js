@@ -447,6 +447,36 @@
     var cls = c.pct >= 0 ? 'up' : 'down';
     return '<span class="' + cls + '">' + (c.pct >= 0 ? '+' : '') + n1(c.pct) + '%</span>' + (full && c.hours < full * 0.8 ? '<small class="muted"> ' + Math.max(1, Math.round(c.hours)) + 'h</small>' : '');
   }
+  // CoinGecko's own % change on the token's primary pool, when the
+  // snapshot carries it (full window by definition).
+  function cgChange(t, k) {
+    var m = t && t.market;
+    return m && isNum(m[k]) ? { pct: m[k], hours: k === 'chg1h' ? 1 : 24 } : null;
+  }
+  function int(x) { return isNum(x) ? Math.round(x).toLocaleString('en-US') : '—'; }
+  // CoinGecko check in the token drawer: shown for context; the locked
+  // scoring config p2-v2 does not use these numbers.
+  function cgHtml(t) {
+    var i = t.info, m = t.market, rows = [];
+    if (i) {
+      if (isNum(i.gtScore)) {
+        var p = i.gtParts;
+        rows.push(['GT score', Math.round(i.gtScore) + '/100' + (i.gtVerified ? ' · verified' : '') + (p ? '<small class="muted"> pool ' + n1(p.pool) + ' · transactions ' + n1(p.transaction) + ' · creation ' + n1(p.creation) + ' · info ' + n1(p.info) + ' · holders ' + n1(p.holders) + '</small>' : '')]);
+      } else rows.push(['GT score', '<span class="muted">Not rated yet</span>']);
+      if (isNum(i.holdersCount)) rows.push(['Holders', int(i.holdersCount) + (isNum(i.top10Pct) ? ' · top 10 hold ' + n1(i.top10Pct) + '%' : '')]);
+      if (isNum(i.devHoldingPct)) rows.push(['Developer holds', n1(i.devHoldingPct) + '%']);
+      var auth = function (v) { return v === true ? '<span class="down">Active</span>' : v === false ? 'Revoked' : '<span class="muted">Unknown</span>'; };
+      rows.push(['Mint / freeze authority', auth(i.mintAuthority) + ' / ' + auth(i.freezeAuthority)]);
+      rows.push(['Honeypot check', i.honeypot === 'yes' ? '<span class="down">Flagged as honeypot</span>' : i.honeypot === 'no' ? 'Not flagged' : '<span class="muted">Unknown</span>']);
+      rows.push(['Socials', i.hasSocials ? 'Listed' : '<span class="muted">None listed</span>']);
+    }
+    if (m && (isNum(m.buyersH1) || isNum(m.sellersH1))) rows.push(['Last hour', int(m.buyersH1) + ' buyers vs ' + int(m.sellersH1) + ' sellers <small class="muted">(' + int(m.buysH1) + ' buys / ' + int(m.sellsH1) + ' sells)</small>']);
+    if (m && isNum(m.chg5m)) rows.push(['Price 5m / 1h / 24h', chgHtml({ pct: m.chg5m }) + ' / ' + chgHtml(isNum(m.chg1h) ? { pct: m.chg1h } : null) + ' / ' + chgHtml(isNum(m.chg24h) ? { pct: m.chg24h } : null)]);
+    if (!rows.length) return '';
+    return '<h3 style="margin-top:6px">CoinGecko check</h3><div class="card" style="padding:4px 12px">' +
+      rows.map(function (r) { return '<div class="kvrow"><span>' + esc(r[0]) + '</span><b>' + r[1] + '</b></div>'; }).join('') +
+      '<p class="small muted" style="margin:6px 0">' + (i ? 'Read ' + esc(ago(i.fetchedAt)) + '. ' : '') + 'Shown for context. Guardian\'s scores (config p2-v2) do not use these yet.</p></div>';
+  }
   function scoreHtml(s, c, danger) {
     if (!isNum(s)) return '<span class="muted">n/a</span>';
     // Below 50 confidence the number is not shown: a 100 built on
@@ -480,12 +510,14 @@
       var danger = t.dangers && t.dangers.length > 0;
       var sub = [];
       if (opts.rank && isNum(t.trendingRank)) sub.push('#' + t.trendingRank);
+      if (isNum(t.hot5mRank)) sub.push('Hot 5m #' + t.hot5mRank);
       sub.push(shortMint(t.mint));
       if (t.phase === 'bonding-curve') sub.push('Bonding curve');
       if (t.scoring === 'light') sub.push('Light scoring');
       var a = ageNow(t);
       if (isNum(a) && a > 24 * 30) sub.push('Older than 30d');
       if (t.nameUnverified) sub.push('Unverified ticker');
+      if (t.info && t.info.honeypot === 'yes') sub.push('CoinGecko: honeypot');
       var tw = twins[tokName(t).toLowerCase()];
       if (tw > 1) sub.push((tw - 1) + ' other token' + (tw > 2 ? 's' : '') + ' use this name');
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
@@ -495,8 +527,8 @@
         '<td>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td>' + dots(t) + '</td>' +
         '<td class="num">' + usd(t.priceUsd) + '</td>' +
-        '<td class="num">' + chgHtml(change(t.mint, 1), 1) + '</td>' +
-        '<td class="num hide-m">' + chgHtml(change(t.mint, 24), 24) + '</td>' +
+        '<td class="num">' + chgHtml(cgChange(t, 'chg1h') || change(t.mint, 1), 1) + '</td>' +
+        '<td class="num hide-m">' + chgHtml(cgChange(t, 'chg24h') || change(t.mint, 24), 24) + '</td>' +
         '<td class="num hide-m">' + liqHtml(t) + '</td>' +
         '<td class="num hide-m">' + usd(t.volumeH24Usd) + '</td>' +
         '<td class="num hide-m">' + fmtAge(a) + (opts.seen ? '<small class="muted"> · seen ' + esc(ago(t.ts)) + '</small>' : '') + '</td></tr>';
@@ -578,6 +610,7 @@
       '<div class="kv2"><div><small>Price</small>' + usd(t.priceUsd) + (c ? ' ' + chgHtml(c) : '') + '</div><div><small>Liquidity</small>' + usd(t.liquidityUsd) + '</div>' +
       '<div><small>Volume 24h</small>' + usd(t.volumeH24Usd) + '</div><div><small>Pool age</small>' + fmtAge(t.ageHours) + '</div>' +
       '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Opportunity</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' +
+      cgHtml(t) +
       '<h3 style="margin-top:6px">Presets</h3>' +
       PRESETS.map(function (p) {
         var v = (t.presets || {})[p] || {};
