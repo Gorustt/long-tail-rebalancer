@@ -1023,5 +1023,6 @@
     showMode();
     var start = (location.hash || '').slice(1);
     show(['chat', 'radar', 'strategy', 'wallet', 'docs', 'settings'].indexOf(start) >= 0 ? start : 'chat');
+    if (window.GuardianWallet && typeof window.GuardianWallet.startAlerts === 'function') window.GuardianWallet.startAlerts(get);
   });
 })();
