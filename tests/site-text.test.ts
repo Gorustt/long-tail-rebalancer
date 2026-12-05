@@ -10,6 +10,7 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   ageText: (min: number | null) => string;
   rowVerdict: (t: unknown, preset: string) => { word: string; cls: string; reason: string; gap?: string | null };
   presetGap: (v: unknown) => string | null;
+  scoreWords: (name: string, score: unknown, confidence: unknown) => string;
   lookAgain: (t: unknown, nowMs?: number) => string | null;
   lookalikes: (rows: unknown[]) => Record<string, { mint: string; name: string; others: number }>;
   netBuys: (m: unknown, w: string) => number | null;
@@ -208,4 +209,9 @@ test('riskCue: warning numbers are amber or red, never green', () => {
   assert.equal(T.riskCue('liquidity', 250000), '');
   assert.equal(T.riskCue('largest', 1.81), '');
   assert.equal(T.riskCue('liquidity', null), '');
+});
+
+test('scoreWords: under 50% checked the number is hidden', () => {
+  assert.equal(T.scoreWords('Safety', 100, 42.9), 'Safety: not enough data (43% checked)');
+  assert.equal(T.scoreWords('Upside', 61.4, 80), 'Upside 61 (80% checked)');
 });

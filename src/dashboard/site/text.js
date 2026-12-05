@@ -208,11 +208,20 @@
    * Words for one Scoreboard "at flag → now" card (rules sb2). Every
    * field comes from the card itself; nothing is re-scored here.
    */
+  /**
+   * One score in words. Under 50% checked the number is not shown: a
+   * Safety 100 on 43% of the checks reads as safe when it is unknown.
+   */
+  function scoreWords(name, score, confidence) {
+    if (num(confidence) && confidence < 50) return name + ': not enough data (' + Math.round(confidence) + '% checked)';
+    if (!num(score)) return name + ': n/a';
+    return name + ' ' + Math.round(score) + ' (' + (num(confidence) ? Math.round(confidence) : '?') + '% checked)';
+  }
   function flagCardText(c) {
     var s = c && c.scores;
     var conf = function (x) { return num(x) ? Math.round(x) : '?'; };
     var atFlag = s && num(s.safety) && num(s.opportunity)
-      ? 'Safety ' + Math.round(s.safety) + ' (' + conf(s.safetyConfidence) + '% checked) · Upside ' + Math.round(s.opportunity) + ' (' + conf(s.opportunityConfidence) + '% checked)'
+      ? scoreWords('Safety', s.safety, s.safetyConfidence) + ' · ' + scoreWords('Upside', s.opportunity, s.opportunityConfidence)
       : 'Scores not recorded';
     var latestMs = c.latestAt ? Date.parse(c.latestAt) : NaN;
     var flagMs = c.ts ? Date.parse(c.ts) : NaN;
@@ -300,7 +309,7 @@
   }
 
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
-    rowVerdict: rowVerdict, presetGap: presetGap, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
+    rowVerdict: rowVerdict, presetGap: presetGap, scoreWords: scoreWords, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;

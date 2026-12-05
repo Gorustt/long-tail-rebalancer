@@ -537,7 +537,7 @@
   function verdictLine(t, preset) {
     var nm = tokName(t), P = NAMES[preset];
     var rv = TXT.rowVerdict(t, preset);
-    var sc = 'Safety ' + n1(t.safety) + ' of 100 (' + n1(t.safetyConfidence) + '% checked) · Upside ' + n1(t.opportunity) + ' of 100 (' + n1(t.opportunityConfidence) + '% checked)';
+    var sc = TXT.scoreWords('Safety', t.safety, t.safetyConfidence) + ' · ' + TXT.scoreWords('Upside', t.opportunity, t.opportunityConfidence);
     var head = rv.word === 'Avoid' ? nm + ': Avoid. ' + rv.reason + '.'
       : rv.word === 'Not enough data' || rv.word === 'Too new to check' ? nm + ': ' + rv.word + '. ' + rv.reason + '.'
       : rv.word === 'Looks OK' ? nm + ': ' + P + ' preset: passes.'
@@ -804,7 +804,7 @@
       if (list) {
         if (list.length === 0) return md('No token in this snapshot. ' + foot);
         var rows = list.slice(0, 8).map(function (x) {
-          return '| ' + tokName(x).replace(/\|/g, '/') + ' | ' + n1(x.safety) + ' (' + n1(x.safetyConfidence) + '% checked) | ' + n1(x.opportunity) + ' (' + n1(x.opportunityConfidence) + '% checked) |' + (x.lowConfidence ? ' Not enough data |' : ' |');
+          return '| ' + tokName(x).replace(/\|/g, '/') + ' | ' + TXT.scoreWords('Safety', x.safety, x.safetyConfidence).replace(/^Safety:? /, '') + ' | ' + TXT.scoreWords('Upside', x.opportunity, x.opportunityConfidence).replace(/^Upside:? /, '') + ' |' + (x.lowConfidence ? ' Not enough data |' : ' |');
         });
         return md('**' + title + '**\n\n| Token | Safety | Upside | |\n|---|---|---|---|\n' + rows.join('\n') + '\n' + foot);
       }
@@ -866,7 +866,7 @@
     if (!isNum(s)) return '<span class="muted">n/a</span>';
     // Below 50 confidence the number is not shown: a 100 built on
     // three of seven checks reads as "safe" when it is only "unknown".
-    if (isNum(c) && c < 50) return '<span class="score" title="Too few checks could run to give a score"><b class="muted">—</b><small>' + Math.round(c) + '% checked</small></span>';
+    if (isNum(c) && c < 50) return '<span class="score" title="Too few checks could run to give a score"><b class="muted nd">Not enough data</b><small>' + Math.round(c) + '% checked</small></span>';
     var cls = danger ? 'down' : '';
     return '<span class="score"><b class="' + cls + '">' + Math.round(s) + '</b><small>' + (isNum(c) ? Math.round(c) + '% checked' : 'checks ?') + '</small></span>';
   }
