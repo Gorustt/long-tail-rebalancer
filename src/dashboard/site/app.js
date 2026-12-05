@@ -549,12 +549,13 @@
   }
   /* ---------- Watch (owner 2026-12-05: Radar gets a Watch button; the list lives in Wallet) ----------
      The watch list is kept in this browser under WATCH_KEY. wallet.js (Guardian Watch) reads it and
-     owns the Wallet screen and alerts; when it is loaded, GuardianWallet.add()/remove() are used instead. */
+     owns the Wallet screen and alerts; when it is loaded, its watchToken/unwatchToken/isWatched are used. */
   var WATCH_KEY = 'guardian.watch.v1';
   function watchList() {
     try { var v = JSON.parse(localStorage.getItem(WATCH_KEY) || '[]'); return Array.isArray(v) ? v.filter(function (x) { return x && typeof x.mint === 'string'; }) : []; } catch (e) { return []; }
   }
-  function isWatched(mint) { return watchList().some(function (x) { return x.mint === mint; }); }
+  function gw() { var G = window.GuardianWallet; return G && typeof G.watchToken === 'function' && typeof G.isWatched === 'function' ? G : null; }
+  function isWatched(mint) { var G = gw(); return G ? !!G.isWatched(mint) : watchList().some(function (x) { return x.mint === mint; }); }
   function watchBtn(mint, big) {
     var on = isWatched(mint);
     return '<button type="button" class="' + (big ? 'btn' : 'wbtn') + (on ? ' on' : '') + '" data-watch="' + esc(mint) + '" aria-pressed="' + on + '">' + (on ? 'Watching' : 'Watch') + '</button>';
@@ -571,10 +572,16 @@
   }
   function toggleWatch(mint) {
     var on = isWatched(mint);
-    var GW = window.GuardianWallet;
-    if (!on && GW && typeof GW.add === 'function') { GW.add(watchItem(mint)); }
-    else if (on && GW && typeof GW.remove === 'function') { GW.remove(mint); }
-    else {
+    var G = gw(), note = '';
+    if (G) {
+      if (on) { if (typeof G.unwatchToken === 'function') G.unwatchToken(mint); }
+      else {
+        var it = watchItem(mint);
+        var t = S.radar && S.radar.tokens.filter(function (x) { return x.mint === mint; })[0];
+        var r = G.watchToken(mint, { symbol: it.symbol, priceUsd: it.entryPrice, liquidityUsd: t && isNum(t.liquidityUsd) ? t.liquidityUsd : null, sizeUsd: null }) || {};
+        if (r.ok === false) note = r.reason ? String(r.reason) : 'Could not add';
+      }
+    } else {
       var l = watchList().filter(function (x) { return x.mint !== mint; });
       if (!on) l.unshift(watchItem(mint));
       try { localStorage.setItem(WATCH_KEY, JSON.stringify(l.slice(0, 20))); } catch (e) { /* storage off: nothing kept */ }
@@ -584,6 +591,8 @@
     document.querySelectorAll('[data-watch]').forEach(function (b) {
       if (b.getAttribute('data-watch') !== mint) return;
       b.classList.toggle('on', now); b.setAttribute('aria-pressed', String(now)); b.textContent = now ? 'Watching' : 'Watch';
+      b.title = note;
+      if (note) { b.textContent = 'Not added'; setTimeout(function () { b.textContent = isWatched(mint) ? 'Watching' : 'Watch'; }, 2000); }
     });
   }
   function radarRows(list, twins, opts) {
