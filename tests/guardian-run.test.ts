@@ -129,7 +129,7 @@ test('verdict word maps Guardian outputs: skip, worth watching, risky, not enoug
 test('farm checks (p4-v3, in test): 39 equal balances and a thin pool give Avoid even when the preset passes', () => {
   const r = build({ presets: { balanced: { verdict: 'pass', reason: 'passes' } } }, { farm: true, pool: ok(`/onchain/networks/solana/pools/${POOL}`, poolBody('280000000', '1040000', '2026-12-05T04:00:00Z')) });
   assert.equal(r.verdict.word, 'Avoid');
-  assert.match(r.steps.find((s) => s.call === 'holders')!.brief.join('|'), /too thin to sell into/);
+  assert.match(r.steps.find((s) => s.call === 'holders')!.brief.join('|'), /too little to sell into/);
   // The thin-pool check is for pools under a day old (old tokens spread liquidity over many pools).
   const old = build({ presets: { balanced: { verdict: 'pass', reason: 'passes' } } }, { pool: ok(`/onchain/networks/solana/pools/${POOL}`, poolBody('280000000', '1040000')), holders: ok('/h', { data: { attributes: { holders: [{ address: POOL, label: 'LP', percentage: '0.5' }, ...holdersBody(false).data.attributes.holders.slice(1)] } } }) });
   assert.equal(old.verdict.word, 'Worth watching');
@@ -139,15 +139,15 @@ test('farm checks (p4-v3, in test): 39 equal balances and a thin pool give Avoid
   assert.match(r.steps.find((s) => s.call === 'holders')!.brief.join('|'), /bot farm/);
   assert.equal(r.rules.farm, 'p4-v3 (in test)');
   // An ordinary tail is not a farm.
-  assert.match(build().steps.find((s) => s.call === 'holders')!.brief.join('|'), /do not look like one farm/);
+  assert.match(build().steps.find((s) => s.call === 'holders')!.brief.join('|'), /different, real people/);
 });
 
 test('a failed call is shown as failed, with no invented values', () => {
   const r = build({}, { holders: fail(`/onchain/networks/solana/tokens/${MINT}/top_holders`), trades: fail(`/onchain/networks/solana/pools/${POOL}/trades`) });
   const h = r.calls.find((c) => c.id === 'holders')!;
   assert.deepEqual([h.status, h.error, h.fields.length], [500, 'HTTP 500', 0]);
-  assert.match(r.steps.find((s) => s.call === 'holders')!.brief.join(''), /did not run/);
-  assert.match(r.steps.find((s) => s.call === 'trades')!.brief.join(''), /did not run/);
+  assert.match(r.steps.find((s) => s.call === 'holders')!.brief.join(''), /could not run/);
+  assert.match(r.steps.find((s) => s.call === 'trades')!.brief.join(''), /could not run/);
   assert.deepEqual(uncitedNumbers(r), []);
   assert.deepEqual(runRefs(r).filter((x) => !x.ok), []);
 });
@@ -158,4 +158,15 @@ test('the run hash covers the run and leaves out the hash and the memo', () => {
   assert.equal(runHash({ ...r, memo: { tx: 'x', at: AT } }), r.sha256);
   assert.notEqual(runHash({ ...r, verdict: { ...r.verdict, word: 'Avoid' } }), r.sha256);
   assert.equal(runMemo(r), `guardian-run|v1:${r.sha256}`);
+});
+
+test('Not enough data names the weaker score and how much of it could run, as a cited number', () => {
+  const r = build({ lowConfidence: true, safetyConfidence: 38, opportunityConfidence: 90 });
+  assert.equal(r.verdict.word, 'Not enough data');
+  assert.deepEqual(r.verdict.reason[1], { ref: 'guardian.safetyConf' });
+  assert.match(r.verdict.reason.filter((p) => typeof p === 'string').join(''), /safety checks could run, so Guardian won't guess/);
+  assert.equal(r.calls.find((c) => c.id === 'guardian')!.fields.find((f) => f.key === 'safetyConf')!.display, '38%');
+  assert.deepEqual(uncitedNumbers(r), []);
+  const o = build({ lowConfidence: true, safetyConfidence: 90, opportunityConfidence: 20 });
+  assert.deepEqual(o.verdict.reason[1], { ref: 'guardian.oppConf' });
 });

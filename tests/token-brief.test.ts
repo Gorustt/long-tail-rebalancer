@@ -48,8 +48,8 @@ test('brief: every red, green and detail line names a source; numbers come from 
 
 test('brief: what would change it names the failed preset gap and the cap that would lift', () => {
   const b = buildTokenBrief(base(), [], DEFAULT_RADAR_CONFIG);
-  assert.ok(b.changes.some((c) => c.startsWith('Safe needs Opportunity 70; it is 67.8')));
-  assert.ok(b.changes.some((c) => c.includes('checks that did not run')));
+  assert.ok(b.changes.some((c) => c.startsWith('Safe wants an upside score of 70; it has 67.8')));
+  assert.ok(b.changes.some((c) => c.includes('checks that could not run')));
 });
 
 test('brief: dangers come first among reds; honeypot and creator-held LP are red', () => {
@@ -66,12 +66,12 @@ test('brief: dangers come first among reds; honeypot and creator-held LP are red
 test('brief: peers compare with the median of trending tokens and need at least 3', () => {
   assert.deepEqual(buildTokenBrief(base(), peers(2), DEFAULT_RADAR_CONFIG).peers, []);
   const b = buildTokenBrief(base(), peers(5), DEFAULT_RADAR_CONFIG);
-  assert.ok(b.peers.some((p) => p === 'Liquidity $123.2K vs $70.0K median of 5 trending tokens'));
+  assert.ok(b.peers.some((p) => p === 'Money in the pool: $123.2K; a typical trending token has $70.0K'));
 });
 
 test('brief: watch levels come from the fade config and the token itself', () => {
   const b = buildTokenBrief(base(), [], DEFAULT_RADAR_CONFIG);
-  assert.ok(b.watch.some((w) => w === 'Liquidity falls 30%, below $86.2K'));
+  assert.ok(b.watch.some((w) => w === 'Money in the pool drops 30%, under $86.2K'));
   assert.ok(b.watch.some((w) => w.includes('15%') && w.includes('2.4%')));
 });
 

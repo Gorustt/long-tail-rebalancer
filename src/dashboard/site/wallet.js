@@ -68,13 +68,13 @@
 
   function rate(r) {
     if (!r || !r.n) return '0 of 0';
-    return r.k + ' of ' + r.n + ' (' + r.pct + '%, 95% CI ' + r.lo + '–' + r.hi + '%)';
+    return r.k + ' of ' + r.n + ' (' + r.pct + '%; with this few, the true rate is likely ' + r.lo + '–' + r.hi + '%)';
   }
 
   var LEVEL = {
-    EXIT: { cls: 'gw-exit', label: 'Exit' },
-    WARN: { cls: 'gw-warn', label: 'Warn' },
-    HOLD: { cls: 'gw-hold', label: 'Hold' },
+    EXIT: { cls: 'gw-exit', label: 'Get out' },
+    WARN: { cls: 'gw-warn', label: 'Careful' },
+    HOLD: { cls: 'gw-hold', label: 'OK to hold' },
     NO_DATA: { cls: 'gw-none', label: 'No data' },
     RUGGED: { cls: 'gw-exit', label: 'Rugged' }
   };
@@ -89,7 +89,7 @@
     var ch = t && typeof t.changeSinceFlagPct === 'number' ? t.changeSinceFlagPct : null;
     if (ch !== null && ch <= RUG_DROP_PCT) {
       var late = t.addedAt && t.flag && t.flag.ts && String(t.addedAt) > String(t.flag.ts);
-      return { level: 'RUGGED', note: 'Price is ' + Math.round(-ch) + '% down since the flag' + (late ? '; Watch only started on it at ' + when(t.addedAt) + ', after most of the fall' : '') + '.' };
+      return { level: 'RUGGED', note: 'Price is ' + Math.round(-ch) + '% down since Guardian flagged it' + (late ? '; Watch only started on it at ' + when(t.addedAt) + ', after most of the fall' : '') + '.' };
     }
     return { level: t ? t.level : 'NO_DATA', note: '' };
   }
@@ -157,9 +157,9 @@
   function headerHtml(w) {
     var last = w.updatedAt || w.exportedAt;
     return '<div class="gw-card"><h2>Guardian Watch</h2>' +
-      '<p class="gw-sub">Guards the tokens you hold and tells you to get out before the rug. Checked every 15 minutes; alerts go to your own Telegram bot.</p>' +
-      '<p class="gw-meta">Rules ' + esc(w.rulesVersion || '—') + ' · last check ' + esc(when(last)) +
-      ' · log ' + (w.chainOk ? 'intact' : '<b>chain broken</b>') + '</p></div>';
+      '<p class="gw-sub">Watches the tokens you hold and tells you to get out before the rug. It looks every 15 minutes and can send alerts to your own Telegram bot.</p>' +
+      '<p class="gw-meta" title="Rules ' + esc(w.rulesVersion || '—') + '">Last check ' + esc(when(last)) +
+      ' · ' + (w.chainOk ? 'every check is saved and the record is intact' : '<b>the saved record does not check out</b>') + '</p></div>';
   }
 
   function handoffHtml(w) {
@@ -182,14 +182,13 @@
       return '<li>' + esc(s.detail || s.code) + '</li>';
     }).join('');
     var meta = [];
-    meta.push('since flag ' + pct(t.changeSinceFlagPct));
-    meta.push('liquidity ' + usd(t.liquidityUsd));
+    meta.push(pct(t.changeSinceFlagPct) + ' since Guardian flagged it');
+    meta.push(usd(t.liquidityUsd) + ' in the pool');
     if (t.exitQuote && typeof t.exitQuote.receiveUsd === 'number') {
-      meta.push('exit now: ' + usd(t.exitQuote.receiveUsd) + ' for ' + usd(t.exitQuote.amountUsd) +
-        (typeof t.exitQuote.priceImpactPct === 'number' ? ' (impact ' + t.exitQuote.priceImpactPct.toFixed(1) + '%)' : '') + ', Jupiter quote only');
+      meta.push('selling ' + usd(t.exitQuote.amountUsd) + ' now gets about ' + usd(t.exitQuote.receiveUsd) + ' (test quote, nothing traded)');
     }
     meta.push('checked ' + when(t.lastCheckAt));
-    var not = (t.notChecked || []).length ? '<div class="gw-meta">Not checked: ' + esc(t.notChecked.join(', ')) + '</div>' : '';
+    var not = (t.notChecked || []).length ? '<div class="gw-meta">Couldn\'t check: ' + esc(t.notChecked.join(', ')) + '</div>' : '';
     var st = bagState(t);
     return '<div class="gw-row">' + badge(st.level) + '<div class="gw-main">' +
       '<div class="gw-sym">' + esc(t.symbol || short(t.mint, 4)) + ' <span class="gw-tag">' + esc(t.flag && t.flag.preset ? t.flag.preset : 'radar') + '</span></div>' +
@@ -200,8 +199,8 @@
 
   function bagHtml(w) {
     var ts = w.targets || [];
-    var body = '<div class="gw-card"><h3>Demo bag</h3><p class="gw-sub">The newest tokens the radar flagged, watched as if you held them. When one turns risky, an alert pops up in the corner of any Guardian screen. <a href="#" data-gw="preview">Show an alert</a></p>';
-    if (!ts.length) return body + '<p class="gw-note">Nothing in the bag yet. The radar adds flagged tokens as they come.</p></div>';
+    var body = '<div class="gw-card"><h3>Practice list</h3><p class="gw-sub">The newest tokens the Radar picked, watched as if you held them. When one turns risky, an alert pops up on any Guardian screen. <a href="#" data-gw="preview">Show an alert</a></p>';
+    if (!ts.length) return body + '<p class="gw-note">Nothing here yet. Tokens appear as the Radar picks them.</p></div>';
     return body + ts.map(targetHtml).join('') + '</div>';
   }
 
@@ -218,7 +217,7 @@
   function replayHtml(w) {
     var r = w.replay;
     if (!r || !r.cadences) {
-      return '<div class="gw-card"><h3>Does it work?</h3><p class="gw-note">The replay on past radar flags has not run yet.</p></div>';
+      return '<div class="gw-card"><h3>Does it work?</h3><p class="gw-note">The test on past Radar picks has not run yet.</p></div>';
     }
     var c15 = r.cadences['15'];
     var c1 = r.cadences['1'];
@@ -226,33 +225,33 @@
     var t = c15.rugTiming || {};
     var fast = (t.within5 || 0) + (t.within15 || 0);
     var out = '<div class="gw-card"><h3>Does it work? <span class="gw-tag">' + esc(c15.status === 'reportable' ? 'enough data' : 'too early to call') + '</span></h3>' +
-      '<p class="gw-sub">Replay of the locked ' + esc(r.rulesVersion) + ' price rules on ' + esc(c15.judged) + ' tokens the radar flagged, $100 each, fees and price impact included.</p>' +
+      '<p class="gw-sub" title="Rules ' + esc(r.rulesVersion) + '">We replayed Watch\'s price alarm on ' + esc(c15.judged) + ' past Radar picks, as if $100 went into each, fees included.</p>' +
       '<div class="gw-grid">' +
-      '<div class="gw-num"><b>' + esc(c15.priceRugs) + '</b><span>rugs (price fell 80%)</span></div>' +
-      '<div class="gw-num"><b>' + esc(fast) + '</b><span>of them within 15 min of the flag</span></div>' +
+      '<div class="gw-num"><b>' + esc(c15.priceRugs) + '</b><span>crashed (price fell 80% or more)</span></div>' +
+      '<div class="gw-num"><b>' + esc(fast) + '</b><span>of those crashed within 15 min of the pick</span></div>' +
       '<div class="gw-num"><b>' + esc(t.within5 || 0) + '</b><span>within 5 min</span></div></div>';
-    out += '<p class="gw-note"><b>Every 15 min:</b> caught ' + esc(rate(c15.caught)) + ' of the rugs it could reach; false alarms ' + esc(rate(c15.falseAlarm)) + '.</p>';
-    if (c1) out += '<p class="gw-note"><b>Every 1 min:</b> caught ' + esc(rate(c1.caught)) + '; false alarms ' + esc(rate(c1.falseAlarm)) + '.</p>';
+    out += '<p class="gw-note"><b>Looking every 15 min:</b> warned in time for ' + esc(rate(c15.caught)) + ' of the crashes it could reach. False alarms: ' + esc(rate(c15.falseAlarm)) + '.</p>';
+    if (c1) out += '<p class="gw-note"><b>Looking every minute:</b> warned in time for ' + esc(rate(c1.caught)) + '. False alarms: ' + esc(rate(c1.falseAlarm)) + '.</p>';
     var best = c1 || c15;
     var ret = best.returns || {};
     if (ret.watch && ret.hold) {
       var size = (ret.hold.n || 0) * 100;
       out += '<div class="gw-grid">' +
-        '<div class="gw-num"><b>' + usd(ret.watch.totalUsd) + '</b><span>sell on Watch EXIT (' + esc(best.cadenceMin) + ' min)</span></div>' +
-        '<div class="gw-num"><b>' + usd(ret.hold.totalUsd) + '</b><span>hold 24 h</span></div>' +
-        '<div class="gw-num"><b>' + usd(ret.stopLoss ? ret.stopLoss.totalUsd : null) + '</b><span>plain −30% stop</span></div></div>' +
-        '<p class="gw-meta">Back from ' + usd(size) + ' put in across ' + esc(ret.hold.n) + ' tokens.</p>';
+        '<div class="gw-num"><b>' + usd(ret.watch.totalUsd) + '</b><span>back if you sold when Watch said get out</span></div>' +
+        '<div class="gw-num"><b>' + usd(ret.hold.totalUsd) + '</b><span>back if you held for a day</span></div>' +
+        '<div class="gw-num"><b>' + usd(ret.stopLoss ? ret.stopLoss.totalUsd : null) + '</b><span>back with a simple sell-at-−30% rule</span></div></div>' +
+        '<p class="gw-meta">Out of ' + usd(size) + ' put in across ' + esc(ret.hold.n) + ' tokens (Watch looking every ' + esc(best.cadenceMin) + ' min).</p>';
     }
-    out += '<p class="gw-note">What this means: most rugs on flagged tokens happen minutes after the flag, before any watcher can react, so the first defence is the entry rule. Watch covers the slower ones, and its live liquidity, developer and whale signals are not in this price-only replay.</p>' +
-      '<p class="gw-meta">Rules locked before testing: sha256 ' + esc(short(r.rulesHash, 8)) + ' (memo on Solana devnet). Source: ' + esc(r.source || 'CoinGecko onchain OHLCV') + '.</p></div>';
+    out += '<p class="gw-note">What this means: most crashes happen minutes after a pick, faster than any alarm, so the real protection is not buying them. Watch catches the slower ones. This test uses price only; Watch\'s pool, developer and big-holder alarms are not in it.</p>' +
+      '<p class="gw-meta">The rules were locked on Solana devnet before the test (fingerprint ' + esc(short(r.rulesHash, 8)) + '). Prices: CoinGecko candles.</p></div>';
     return out;
   }
 
   function proofHtml(w) {
     var a = (w.anchors || [])[0];
     var tx = a && /^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(String(a.memoTx || '')) ? a.memoTx : null;
-    return '<div class="gw-card"><h3>Proof</h3><p class="gw-note">Every check is a row in a hash-chained log (' + esc(w.logRows || 0) + ' rows, tip ' + esc(short(w.tip, 6) || '—') + '). ' +
-      (tx ? 'The tip is anchored on Solana devnet: <a href="https://explorer.solana.com/tx/' + esc(tx) + '?cluster=devnet" target="_blank" rel="noopener">latest anchor, ' + esc(when(a.anchoredAt)) + '</a>.' : 'The tip is anchored on Solana devnet every hour once the log has rows.') +
+    return '<div class="gw-card"><h3>Proof</h3><p class="gw-note">Every check is saved in a log where each row seals the one before, so old rows cannot be changed quietly (' + esc(w.logRows || 0) + ' rows so far). ' +
+      (tx ? 'The latest seal is stamped on Solana devnet: <a href="https://explorer.solana.com/tx/' + esc(tx) + '?cluster=devnet" target="_blank" rel="noopener">see the receipt, ' + esc(when(a.anchoredAt)) + '</a>.' : 'The latest seal is stamped on Solana devnet every hour once the log has rows.') +
       '</p></div>';
   }
 
@@ -278,9 +277,9 @@
 
   function quoteLine(q) {
     if (!q || typeof q.receiveUsd !== 'number') return null;
-    return 'Sell ' + usd(q.amountUsd) + ' now: about ' + usd(q.receiveUsd) + ' in USDC' +
-      (typeof q.priceImpactPct === 'number' ? ', price impact ' + q.priceImpactPct.toFixed(1) + '%' : '') +
-      '. Jupiter quote at ' + when(q.quotedAt) + '; nothing is traded.';
+    return 'Selling ' + usd(q.amountUsd) + ' now would get about ' + usd(q.receiveUsd) +
+      (typeof q.priceImpactPct === 'number' ? ' (your sale would move the price ' + q.priceImpactPct.toFixed(1) + '%)' : '') +
+      '. Test quote from Jupiter at ' + when(q.quotedAt) + '; nothing is traded.';
   }
 
   /** A logged alert row as a toast. */
@@ -314,10 +313,10 @@
             key: 'r:' + x.mint + ':' + x.flagTs,
             level: 'EXIT',
             symbol: x.symbol || short(x.mint, 4),
-            why: 'Price rules said EXIT ' + x.exitAtMin + ' min after the radar flag, ' + (x.rugAtMin - x.exitAtMin) + ' min before the price fell 80%.',
+            why: 'Watch said get out ' + x.exitAtMin + ' min after the Radar picked it, ' + (x.rugAtMin - x.exitAtMin) + ' min before the price fell 80%.',
             more: '',
             quote: null,
-            label: 'From the replay (past data, checks every ' + cads[c].cadenceMin + ' min)'
+            label: 'Replay of past data (Watch looking every ' + cads[c].cadenceMin + ' min)'
           };
         }
       }
@@ -572,7 +571,7 @@
       }
       if (peak && peak !== now) {
         var ratio = (now[2] / peak[2]) / Math.sqrt(now[1] / peak[1]);
-        var det = 'Liquidity ' + ratio.toFixed(2) + 'x of its recent peak, after allowing for the price move';
+        var det = 'Money in the pool fell to ' + Math.round(ratio * 100) + '% of its recent high, more than the price drop explains';
         if (ratio < lp.exitRatio) out.signals.push({ code: 'LIQUIDITY_PULLED', level: 'exit', detail: det });
         else if (ratio < lp.warnRatio) out.signals.push({ code: 'LIQUIDITY_PULLED', level: 'warn', detail: det });
       }
@@ -665,6 +664,9 @@
     return toasts;
   }
 
+  var CHECK_WORDS = { '5-min crash': 'a 5-minute crash', developer: 'developer selling', 'top holders': 'big holders selling', 'sell pressure': 'more selling than buying', 'safety flip': 'new honeypot or freeze risk', holders: 'holders leaving', liquidity: 'money in the pool' };
+  function plainCheck(x) { return CHECK_WORDS[x] || x; }
+
   function mineHtml(w, rules) {
     var m = mineLoad();
     var bot = w && BOT_RE.test(String(w.botUsername || '')) ? w.botUsername : null;
@@ -672,8 +674,8 @@
     if (!m.tokens.length) {
       return body + '<p class="gw-note">Tap <b>Watch</b> on any Radar token to add it here. It stays in this browser only.</p></div>';
     }
-    body += '<p class="gw-sub">Checked from Guardian\'s latest data (token pages every 10 min, radar every 15 min) while Guardian is open: price and liquidity rules only. ' +
-      (bot ? 'For all seven signals around the clock, send a token to your Telegram bot.' : 'All seven signals around the clock need your own Telegram bot (see docs).') + '</p>';
+    body += '<p class="gw-sub">While this page is open, Guardian checks the price and the money in the pool every 10 to 15 minutes. ' +
+      (bot ? 'Send a token to your Telegram bot to watch all 7 danger signs around the clock.' : 'Watching all 7 danger signs around the clock needs your own Telegram bot (see docs).') + '</p>';
     body += m.tokens.map(function (tok) {
       var h = m.hist[tok.mint] || [];
       var ev = evalMine(h, rules, m.win[tok.mint]);
@@ -686,7 +688,7 @@
       return '<div class="gw-row">' + badge(ev.level) + '<div class="gw-main">' +
         '<div class="gw-sym">' + esc(tok.symbol || short(tok.mint, 4)) + '</div>' +
         '<div class="gw-meta">' + esc(meta.join(' · ')) + '</div>' +
-        '<div class="gw-meta">Not checked here: ' + esc(ev.notChecked.join(', ')) + '</div>' +
+        '<div class="gw-meta">Not watched here: ' + esc(ev.notChecked.map(plainCheck).join(', ')) + '</div>' +
         (sig ? '<ul class="gw-sig">' + sig + '</ul>' : '') +
         '<div class="gw-meta">' + (tg ? '<a href="' + esc(tg) + '" target="_blank" rel="noopener">Send to my bot</a> · ' : '') +
         '<a href="#" data-gw-remove="' + esc(tok.mint) + '">Remove</a></div></div></div>';

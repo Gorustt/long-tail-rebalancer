@@ -210,11 +210,15 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
     ]),
   );
   const poolBrief: RunPart[] = [];
-  if (has('pool', 'chg24h')) poolBrief.push('Price moved ', ref('pool', 'chg24h'), ' over the last day');
-  if (has('pool', 'reserve')) poolBrief.push(poolBrief.length ? ', and the pool holds ' : 'The pool holds ', ref('pool', 'reserve'));
-  if (has('pool', 'fdv')) poolBrief.push(' against an FDV of ', ref('pool', 'fdv'));
-  if (has('pool', 'age')) poolBrief.push('. The pool is ', ref('pool', 'age'), ' old');
-  poolBrief.push(poolBrief.length ? '.' : 'The pool call returned no price or depth.');
+  if (has('pool', 'chg24h')) poolBrief.push('The price moved ', ref('pool', 'chg24h'), ' in a day. ');
+  if (has('pool', 'reserve')) poolBrief.push('There is ', ref('pool', 'reserve'), ' in the pool to trade against');
+  if (has('pool', 'reserve') && has('pool', 'fdv')) poolBrief.push(', while the whole token is valued at ', ref('pool', 'fdv'));
+  if (has('pool', 'reserve')) poolBrief.push('. ');
+  const fdvN = numOf(pa.fdv_usd);
+  const resN = numOf(pa.reserve_in_usd);
+  if (fdvN !== null && resN !== null && resN > 0 && fdvN / resN >= 20) poolBrief.push('That is a small pool for a token valued this high, so a few sellers can push the price down fast. ');
+  if (has('pool', 'age')) poolBrief.push('It started trading ', ref('pool', 'age'), ' ago.');
+  if (!poolBrief.length) poolBrief.push('The pool lookup returned no price or depth.');
   steps.push({ think: 'First the pool: how deep is it, and how has the price moved?', call: 'pool', brief: poolBrief });
 
   // 2. token info
@@ -232,11 +236,13 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
     ]),
   );
   const infoBrief: RunPart[] = [];
-  if (has('info', 'mintAuth') && has('info', 'freezeAuth')) infoBrief.push('Mint authority is ', ref('info', 'mintAuth'), ' and freeze authority is ', ref('info', 'freezeAuth'), '. ');
-  if (has('info', 'holders')) infoBrief.push(ref('info', 'holders'), ' holders');
-  if (has('info', 'top10')) infoBrief.push(infoBrief.length && has('info', 'holders') ? '; the top ten own ' : 'The top ten holders own ', ref('info', 'top10'));
-  if (has('info', 'dev')) infoBrief.push('. The developer holds ', ref('info', 'dev'));
-  infoBrief.push(infoBrief.length ? '.' : 'The token call returned no holder data.');
+  if (has('info', 'mintAuth')) infoBrief.push(ia.mint_authority === 'no' ? 'Nobody can print more coins (mint authority ' : 'The creator can still print more coins (mint authority ', ref('info', 'mintAuth'), '). ');
+  if (has('info', 'freezeAuth')) infoBrief.push(ia.freeze_authority === 'no' ? 'Nobody can freeze your coins (freeze authority ' : 'Someone can still freeze your coins (freeze authority ', ref('info', 'freezeAuth'), '). ');
+  if (has('info', 'holders')) infoBrief.push(ref('info', 'holders'), ' wallets hold it');
+  if (has('info', 'top10')) infoBrief.push(has('info', 'holders') ? ', and the ten biggest own ' : 'The ten biggest wallets own ', ref('info', 'top10'), ' of all coins');
+  if (has('info', 'holders') || has('info', 'top10')) infoBrief.push('. ');
+  if (has('info', 'dev')) infoBrief.push('The creator holds ', ref('info', 'dev'), '.');
+  if (!infoBrief.length) infoBrief.push('The token lookup returned no holder data.');
   steps.push({ think: 'Who controls the token, and who holds it?', call: 'info', brief: infoBrief });
 
   // 3. top holders (farm check)
@@ -261,13 +267,13 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
   }
   calls.push(callOf('holders', a.holders, `${list.holders.length} largest holders`, hf));
   const hBrief: RunPart[] = [];
-  if (has('holders', 'largest')) hBrief.push('The largest wallet outside the pool holds ', ref('holders', 'largest'), '. ');
+  if (has('holders', 'largest')) hBrief.push('The biggest wallet outside the pool owns ', ref('holders', 'largest'), '. ');
   if (has('holders', 'equal')) {
-    hBrief.push('At most ', ref('holders', 'equal'), ' of ', ref('holders', 'read'), ' wallets share one balance');
-    hBrief.push(farmFails.includes('equal') ? ', which is what a bot farm looks like.' : ', so the holders do not look like one farm.');
+    hBrief.push(ref('holders', 'equal'), ' of the ', ref('holders', 'read'), ' biggest wallets hold the same amount');
+    hBrief.push(farmFails.includes('equal') ? '. Real people rarely do, so this looks like a bot farm.' : ', so the holders look like different, real people.');
   }
-  if (farmFails.includes('thin')) hBrief.push(' The pool holds only ', ref('holders', 'poolShare'), ' of supply, too thin to sell into.');
-  if (!hBrief.length) hBrief.push('The holder list did not come back, so this check did not run.');
+  if (farmFails.includes('thin')) hBrief.push(' The pool holds only ', ref('holders', 'poolShare'), ' of all coins, too little to sell into.');
+  if (!hBrief.length) hBrief.push('The holder list did not come back, so this check could not run.');
   steps.push({ think: 'Are the holders real people, or a farm?', call: 'holders', brief: hBrief });
 
   // 4. trades
@@ -295,18 +301,18 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
   steps.push({
     think: 'Is anyone really trading it?',
     call: 'trades',
-    brief: tr.length > 0 ? ['The last ', ref('trades', 'n'), ' trades were ', ref('trades', 'buys'), ' buys and ', ref('trades', 'sells'), ' sells from ', ref('trades', 'wallets'), ' different wallets.'] : ['The trades call returned nothing, so this check did not run.'],
+    brief: tr.length > 0 ? ['Of the last ', ref('trades', 'n'), ' trades, ', ref('trades', 'buys'), ' were buys and ', ref('trades', 'sells'), ' were sells, from ', ref('trades', 'wallets'), ' different wallets.'] : ['The trades lookup returned nothing, so this check could not run.'],
   });
 
   // 5. Guardian's own scores (not CoinGecko fields)
   const bal = row.presets?.balanced;
   const g: (RunField | null)[] = [
     field('safety', 'Safety (Guardian score)', 'Guardian radar row: safety', row.safety, (n) => String(Math.round(n * 10) / 10)),
-    field('safetyConf', 'Safety confidence', 'Guardian radar row: safetyConfidence', row.safetyConfidence, (n) => String(Math.round(n))),
-    field('opp', 'Opportunity (Guardian score)', 'Guardian radar row: opportunity', row.opportunity, (n) => String(Math.round(n * 10) / 10)),
-    field('oppConf', 'Opportunity confidence', 'Guardian radar row: opportunityConfidence', row.opportunityConfidence, (n) => String(Math.round(n))),
-    field('safetyMin', 'Balanced needs Safety', `${a.radarRules} presets.balanced.safetyMin`, a.mins.safetyMin, (n) => String(n)),
-    field('oppMin', 'Balanced needs Opportunity', `${a.radarRules} presets.balanced.opportunityMin`, a.mins.opportunityMin, (n) => String(n)),
+    field('safetyConf', 'Safety checks that could run', 'Guardian radar row: safetyConfidence', row.safetyConfidence, (n) => `${Math.round(n)}%`),
+    field('opp', 'Upside (Guardian score)', 'Guardian radar row: opportunity', row.opportunity, (n) => String(Math.round(n * 10) / 10)),
+    field('oppConf', 'Upside checks that could run', 'Guardian radar row: opportunityConfidence', row.opportunityConfidence, (n) => `${Math.round(n)}%`),
+    field('safetyMin', 'Balanced needs Safety of at least', `${a.radarRules} presets.balanced.safetyMin`, a.mins.safetyMin, (n) => String(n)),
+    field('oppMin', 'Balanced needs Upside of at least', `${a.radarRules} presets.balanced.opportunityMin`, a.mins.opportunityMin, (n) => String(n)),
     bal?.reason ? { key: 'reason', label: "Guardian's reason", path: 'Guardian radar row: presets.balanced.reason', raw: bal.reason, display: bal.reason } : null,
   ];
   const dangers = (row.dangers ?? []).filter((d) => d !== null && d !== undefined);
@@ -330,39 +336,44 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
   });
   const gBrief: RunPart[] = [];
   if (has('guardian', 'safety') && has('guardian', 'opp')) {
-    gBrief.push('Safety ', ref('guardian', 'safety'));
-    if (has('guardian', 'safetyConf')) gBrief.push(' (confidence ', ref('guardian', 'safetyConf'), ')');
-    gBrief.push(' and Opportunity ', ref('guardian', 'opp'));
-    if (has('guardian', 'oppConf')) gBrief.push(' (confidence ', ref('guardian', 'oppConf'), ')');
-    gBrief.push('. Balanced needs Safety ', ref('guardian', 'safetyMin'), ' and Opportunity ', ref('guardian', 'oppMin'), '.');
+    gBrief.push('Guardian scores it ', ref('guardian', 'safety'), ' for safety');
+    if (has('guardian', 'safetyConf')) gBrief.push(' (', ref('guardian', 'safetyConf'), ' of the checks could run)');
+    gBrief.push(' and ', ref('guardian', 'opp'), ' for upside');
+    if (has('guardian', 'oppConf')) gBrief.push(' (', ref('guardian', 'oppConf'), ' checked)');
+    gBrief.push('. The Balanced setting wants at least ', ref('guardian', 'safetyMin'), ' and ', ref('guardian', 'oppMin'), '.');
   } else {
-    gBrief.push('Guardian has no score for this token this cycle.');
+    gBrief.push('Guardian has no score for this token right now.');
   }
-  steps.push({ think: "Now Guardian's own rules, for the Balanced preset.", call: 'guardian', brief: gBrief });
+  steps.push({ think: "Now Guardian's own rules, for the Balanced setting.", call: 'guardian', brief: gBrief });
 
   // Verdict (display mapping of locked outputs; farm checks are p4-v3, in test)
   let word: VerdictWord;
   let reason: RunPart[];
   if (has('guardian', 'danger')) {
     word = 'Avoid';
-    reason = ['Guardian measured a danger: ', ref('guardian', 'danger'), '.'];
+    reason = ['Guardian found a danger sign: ', ref('guardian', 'danger'), '.'];
   } else if (farmFails.length > 0) {
     word = 'Avoid';
     reason = farmFails.includes('equal')
-      ? [ref('holders', 'equal'), ' of ', ref('holders', 'read'), ' wallets hold the same balance: the holders look farmed.']
-      : ['The pool holds only ', ref('holders', 'poolShare'), ' of supply against an FDV of ', ref('pool', 'fdv'), '.'];
+      ? [ref('holders', 'equal'), ' of the ', ref('holders', 'read'), ' biggest wallets hold the same amount, so the holders look like a bot farm.']
+      : ['The pool holds only ', ref('holders', 'poolShare'), ' of all coins while the token is valued at ', ref('pool', 'fdv'), ', too little to sell into.'];
   } else if (row.lowConfidence || !has('guardian', 'safety')) {
     word = 'Not enough data';
-    reason = ['Too few checks ran to judge it, so Guardian does not guess.'];
+    const sc = numOf(row.safetyConfidence);
+    const oc = numOf(row.opportunityConfidence);
+    const low = sc !== null && oc !== null ? (sc <= oc ? 'safetyConf' : 'oppConf') : sc !== null ? 'safetyConf' : oc !== null ? 'oppConf' : null;
+    reason = low && has('guardian', low)
+      ? ['Only ', ref('guardian', low), ' of the ', low === 'safetyConf' ? 'safety' : 'upside', ' checks could run, so Guardian won\'t guess.']
+      : ['Too few checks could run, so Guardian won\'t guess.'];
   } else if (bal?.verdict === 'pass') {
     word = 'Worth watching';
-    reason = ['It passes the Balanced preset. Safety is a screening signal, not a guarantee.'];
+    reason = ['It clears the Balanced setting, and Guardian found no danger sign. Safety is a screening signal, not a guarantee.'];
   } else if (bal?.failedOn === 'safety') {
     word = 'Risky';
-    reason = has('guardian', 'reason') ? ['It fails the safety screen: ', ref('guardian', 'reason'), '.'] : ['It fails the safety screen.'];
+    reason = has('guardian', 'safetyMin') ? ['Its safety score ', ref('guardian', 'safety'), ' is under the ', ref('guardian', 'safetyMin'), ' the Balanced setting wants.'] : ['Its safety score is too low for the Balanced setting.'];
   } else {
     word = 'Skip for now';
-    reason = has('guardian', 'reason') ? ['No red flag, but no strong setup either: ', ref('guardian', 'reason'), '.'] : ['No red flag, but no strong setup either.'];
+    reason = has('guardian', 'oppMin') ? ['No danger sign, but its upside score ', ref('guardian', 'opp'), ' is under the ', ref('guardian', 'oppMin'), ' the Balanced setting wants.'] : ['No danger sign, but no strong setup either.'];
   }
 
   const run: GuardianRun = {

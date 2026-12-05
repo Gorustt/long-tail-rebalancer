@@ -750,12 +750,12 @@ test('dashboard: the Caught-early hero is all-time, newest first, with an extrem
     // No 24h filter on the caught-early rows.
     assert.ok(!js.includes('24 * 3600 * 1000'), 'no 24h window on the hero');
     // All-time, newest first.
-    assert.match(js, /caught early since/, 'the header says since when');
+    assert.match(js, /before they doubled, since/, 'the header says since when');
     assert.match(js, /sort\(function \(a, b\) \{ return Date\.parse\(b\.ts\) - Date\.parse\(a\.ts\); \}\)/, 'newest first');
     assert.match(js, /windowStart/, 'the since-date comes from the backtest window');
     // Extreme peaks get the verify note, never hidden.
     assert.match(js, /peakMultiple > 100/, 'the extreme-peak threshold is 100x');
-    assert.match(js, /verify: extreme move/, 'the extreme-move note');
+    assert.match(js, /unusually big, double-check/, 'the extreme-move note');
   } finally {
     await s.close();
   }
