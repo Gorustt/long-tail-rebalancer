@@ -1,0 +1,77 @@
+# .github/workflows/worker.yml — Deploy the public demo bridge (P0-8):
+# a free Cloudflare Worker that keeps the CoinGecko and AI keys off the
+# browser (worker/guardian-api.mjs).
+#
+# Needs two repo secrets the owner adds once: CLOUDFLARE_API_TOKEN
+# (template "Edit Cloudflare Workers") and CLOUDFLARE_ACCOUNT_ID. Without
+# them this job does nothing. The existing COINGECKO_API_KEY and
+# CHAT_API_KEY repo secrets are copied into the Worker as Worker secrets;
+# they are never printed, never written to a file, never sent anywhere else.
+name: Deploy public demo bridge (Cloudflare Worker)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'worker/**'
+      - '.github/workflows/worker.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      HAS_CF: ${{ secrets.CLOUDFLARE_API_TOKEN != '' && secrets.CLOUDFLARE_ACCOUNT_ID != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Skip when Cloudflare is not set up
+        if: env.HAS_CF != 'true'
+        run: echo "::notice::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID not set, so the bridge was not deployed. The site keeps answering from the snapshot."
+
+      - name: Setup Node
+        if: env.HAS_CF == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Secret scan (must pass before every deploy)
+        if: env.HAS_CF == 'true'
+        run: bash scripts/check-no-secrets.sh .
+
+      - name: Deploy the Worker
+        if: env.HAS_CF == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4.162.0 deploy
+
+      - name: Copy the API keys into Worker secrets
+        if: env.HAS_CF == 'true'
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$COINGECKO_API_KEY" ]; then printf '%s' "$COINGECKO_API_KEY" | npx --yes wrangler@4.162.0 secret put COINGECKO_API_KEY >/dev/null; echo "COINGECKO_API_KEY set"; fi
+          if [ -n "$CHAT_API_KEY" ]; then printf '%s' "$CHAT_API_KEY" | npx --yes wrangler@4.162.0 secret put CHAT_API_KEY >/dev/null; echo "CHAT_API_KEY set"; fi
+
+      - name: Health check
+        if: env.HAS_CF == 'true' && vars.GUARDIAN_API_URL != ''
+        env:
+          GUARDIAN_API_URL: ${{ vars.GUARDIAN_API_URL }}
+        run: |
+          sleep 10
+          curl -fsS "$GUARDIAN_API_URL/api/health" | head -c 400; echo

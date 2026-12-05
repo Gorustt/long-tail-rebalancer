@@ -1,0 +1,32 @@
+# Guardian public demo bridge (P0-8). Deployed by .github/workflows/worker.yml
+# to the repo owner's own free Cloudflare account. Secrets are NOT here:
+# COINGECKO_API_KEY and CHAT_API_KEY are Worker secrets, copied from the
+# GitHub repo secrets by the deploy job. Nothing in this file is secret.
+name = "guardian-api"
+main = "guardian-api.mjs"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+ALLOWED_ORIGINS = "https://gorustt.github.io"
+SNAPSHOT_BASE = "https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/"
+COINGECKO_TIER = "pro"
+CHAT_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+CHAT_MODEL = "gemini-3.1-flash-lite"
+CHAT_DAILY_LIMIT = "300"
+
+# Per-IP limits (Cloudflare's free rate-limit binding). The Worker also
+# keeps a per-isolate fallback, so it still limits if these are missing.
+[[ratelimits]]
+name = "CG_LIMITER"
+namespace_id = "1001"
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
+[[ratelimits]]
+name = "CHAT_LIMITER"
+namespace_id = "1002"
+  [ratelimits.simple]
+  limit = 6
+  period = 60

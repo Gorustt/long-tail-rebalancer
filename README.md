@@ -102,8 +102,11 @@ and shows the export time at the top. Things to try:
 
 Rows whose confidence is below 50 are hidden by default on the Passes
 and Danger lists, and marked "Not enough data" everywhere else:
-Guardian answers "Not enough data" for them instead of guessing. The live AI
-chat and new devnet receipts need the local server below.
+Guardian answers "Not enough data" for them instead of guessing. When the
+public demo bridge is online (a free Cloudflare Worker, see
+[docs/public-demo-bridge.md](docs/public-demo-bridge.md)), the public chat adds
+a live AI explanation and reads a new contract address live from CoinGecko;
+the keys stay on that Worker. New devnet receipts need the local server below.
 
 
 </details>
@@ -614,6 +617,14 @@ the logs:
 Details and the one-time seed step: [docs/data-collector.md](docs/data-collector.md).
 
 ## Safety & keys
+
+The public page never holds a key. Its optional live parts go through a
+small Cloudflare Worker ([docs/public-demo-bridge.md](docs/public-demo-bridge.md))
+that keeps `COINGECKO_API_KEY` and `CHAT_API_KEY` as Worker secrets, allows only
+the Solana onchain endpoints Guardian uses, caches each answer 60 s, limits
+each IP, and stops live CoinGecko reads at 80% of the monthly credit
+(heavy endpoints at 70%). If the Worker is down, the page answers from the
+saved snapshot. `scripts/check-no-secrets.sh` runs before every deploy.
 
 - Keys live only in `.env` (gitignored) and are sent only as headers
   to their own service — CoinGecko as `x-cg-pro-api-key` (Analyst)
