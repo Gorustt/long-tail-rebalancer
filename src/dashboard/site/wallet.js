@@ -75,8 +75,24 @@
     EXIT: { cls: 'gw-exit', label: 'Exit' },
     WARN: { cls: 'gw-warn', label: 'Warn' },
     HOLD: { cls: 'gw-hold', label: 'Hold' },
-    NO_DATA: { cls: 'gw-none', label: 'No data' }
+    NO_DATA: { cls: 'gw-none', label: 'No data' },
+    RUGGED: { cls: 'gw-exit', label: 'Rugged' }
   };
+  var RUG_DROP_PCT = -80; // the locked RUG line: price down 80% or more
+
+  /**
+   * What the demo bag shows for one target. The w1 level is kept as
+   * the engine wrote it; a token already 80%+ down since its flag is
+   * shown as Rugged, never as Hold, with when Watch started on it.
+   */
+  function bagState(t) {
+    var ch = t && typeof t.changeSinceFlagPct === 'number' ? t.changeSinceFlagPct : null;
+    if (ch !== null && ch <= RUG_DROP_PCT) {
+      var late = t.addedAt && t.flag && t.flag.ts && String(t.addedAt) > String(t.flag.ts);
+      return { level: 'RUGGED', note: 'Price is ' + Math.round(-ch) + '% down since the flag' + (late ? '; Watch only started on it at ' + when(t.addedAt) + ', after most of the fall' : '') + '.' };
+    }
+    return { level: t ? t.level : 'NO_DATA', note: '' };
+  }
   function badge(level) {
     var l = LEVEL[level] || LEVEL.NO_DATA;
     return '<span class="gw-badge ' + l.cls + '">' + l.label + '</span>';
@@ -174,9 +190,11 @@
     }
     meta.push('checked ' + when(t.lastCheckAt));
     var not = (t.notChecked || []).length ? '<div class="gw-meta">Not checked: ' + esc(t.notChecked.join(', ')) + '</div>' : '';
-    return '<div class="gw-row">' + badge(t.level) + '<div class="gw-main">' +
+    var st = bagState(t);
+    return '<div class="gw-row">' + badge(st.level) + '<div class="gw-main">' +
       '<div class="gw-sym">' + esc(t.symbol || short(t.mint, 4)) + ' <span class="gw-tag">' + esc(t.flag && t.flag.preset ? t.flag.preset : 'radar') + '</span></div>' +
       '<div class="gw-meta">' + esc(meta.join(' · ')) + '</div>' + not +
+      (st.note ? '<div class="gw-meta">' + esc(st.note) + '</div>' : '') +
       (sig ? '<ul class="gw-sig">' + sig + '</ul>' : '') + '</div></div>';
   }
 
@@ -307,6 +325,8 @@
     return null;
   }
 
+  var LIVE_MS = 30 * 60000;
+
   /** New EXIT/WARN alerts since `lastSeen` (ISO), newest first, at most 3. */
   function newAlerts(w, lastSeen) {
     var as = (w && w.alerts) || [];
@@ -315,13 +335,42 @@
     }).slice(0, 3);
   }
 
-  /** What to pop up for one load of watch.json. Pure, for tests. */
+  /**
+   * What to pop up for one load of watch.json. Pure, for tests.
+   * Only a LIVE alert (under 30 min old) that is new since `lastSeen`
+   * pops up, and at most one, so a first visit never opens on a stack
+   * of old alerts covering the screen. Logged alerts stay in Recent
+   * alerts on the Wallet tab, and "Show an alert" previews one on demand.
+   * `demoShown` is kept for callers; it no longer adds a pop-up.
+   */
   function planToasts(w, lastSeen, demoShown, nowMs) {
-    var fresh = newAlerts(w, lastSeen).map(function (a) { return toastFromAlert(a, nowMs); });
-    if (fresh.length || demoShown) return fresh;
-    var any = ((w && w.alerts) || []).filter(function (a) { return a.level === 'EXIT' || a.level === 'WARN'; })[0];
-    var demo = any ? toastFromAlert(any, nowMs) : toastFromReplay(w);
-    return demo ? [demo] : [];
+    var live = newAlerts(w, lastSeen).filter(function (a) {
+      var age = nowMs - new Date(a.ts).getTime();
+      return isFinite(age) && age >= 0 && age < LIVE_MS;
+    });
+    return live.slice(0, 1).map(function (a) { return toastFromAlert(a, nowMs); });
+  }
+
+  /** Put a small count on the Wallet tab when alerts were logged in the last 24h. */
+  function markWalletTab(n) {
+    var doc = root.document;
+    if (!doc || !doc.querySelectorAll) return;
+    var tabs = doc.querySelectorAll('[data-v="wallet"]');
+    for (var i = 0; i < tabs.length; i++) {
+      var b = tabs[i].querySelector('.gw-tab-badge');
+      if (!n) { if (b) b.remove(); continue; }
+      if (!b) { b = doc.createElement('span'); b.className = 'gw-tab-badge'; tabs[i].appendChild(b); }
+      b.textContent = n > 9 ? '9+' : String(n);
+      b.setAttribute('aria-label', n + ' alert' + (n === 1 ? '' : 's') + ' in the last 24 hours');
+    }
+  }
+
+  /** Alerts logged in the last 24h, for the Wallet tab's badge. Pure. */
+  function recentAlertCount(w, nowMs) {
+    return ((w && w.alerts) || []).filter(function (a) {
+      var age = nowMs - new Date(a.ts).getTime();
+      return (a.level === 'EXIT' || a.level === 'WARN') && isFinite(age) && age >= 0 && age < 24 * 3600000;
+    }).length;
   }
 
   function toastHtml(t) {
@@ -663,6 +712,7 @@
       var plan = planToasts(w, lastSeen, demoShown, Date.now());
       plan.forEach(showToast);
       if (plan.length) store('session', DEMO_KEY, '1');
+      markWalletTab(recentAlertCount(w, Date.now()));
       var newest = (w.alerts || [])[0];
       if (newest && newest.ts && (!lastSeen || String(newest.ts) > String(lastSeen))) store('local', LAST_KEY, String(newest.ts));
       if (!mineLoad().tokens.length) return;
@@ -685,7 +735,8 @@
   /** Show one alert now (the newest logged one, else a caught rug from the replay). */
   function previewAlert() {
     var w = poller.last;
-    var p = w ? planToasts({ alerts: (w.alerts || []).slice(0, 1), replay: w.replay }, '9999', false, Date.now()) : [];
+    var newest = w ? ((w.alerts || []).filter(function (a) { return a.level === 'EXIT' || a.level === 'WARN'; })[0]) : null;
+    var p = newest ? [toastFromAlert(newest, Date.now())] : [];
     if (!p.length && w) { var r = toastFromReplay(w); if (r) p = [r]; }
     p.forEach(function (t) { delete shownKeys[t.key]; showToast(t); });
     return p.length;
@@ -759,7 +810,7 @@
   var api = {
     mount: mount, render: render, startAlerts: startAlerts, previewAlert: previewAlert,
     add: add, remove: remove, watchToken: watchToken, unwatchToken: remove, isWatched: isWatched, myTokens: myTokens,
-    handoffLink: handoffLink, esc: esc, planToasts: planToasts, toastHtml: toastHtml, evalMine: evalMine, updateMine: updateMine,
+    handoffLink: handoffLink, esc: esc, planToasts: planToasts, bagState: bagState, recentAlertCount: recentAlertCount, toastHtml: toastHtml, evalMine: evalMine, updateMine: updateMine,
     _reset: function () { memStore = {}; }
   };
   root.GuardianWallet = api;

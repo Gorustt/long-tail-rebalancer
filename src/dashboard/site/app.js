@@ -25,6 +25,8 @@
 
   /* ---------- helpers ---------- */
   function $(id) { return document.getElementById(id); }
+  var TXT = window.GuardianText;
+  var dangerText = TXT.dangerText;
   function esc(s) {
     return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
@@ -349,8 +351,14 @@
   /** A decision the live Guardian made earlier, as exported (shown in Snapshot mode, labelled as recorded). */
   function recordedDecisionHtml(d) {
     var reason = d.reasons && d.reasons.length ? d.reasons.join('; ') : (d.verdict === 'allow' ? 'Passes the preset, no measured danger, price impact within the limit.' : '');
-    return '<p class="small muted" style="margin:10px 0 0">Latest recorded decision for this token:</p>' +
-      decisionHtml({ verdict: d.verdict, preset: d.preset, reason: reason, quote: d.quote, priceImpactLimitPct: d.priceImpactLimitPct, configVersion: d.configVersion, decidedAt: d.decidedAt, explorerUrl: d.explorerUrl, notChecked: [] });
+    var age = TXT.decisionAge(d.decidedAt, Date.now(), 60);
+    // An old receipt is history, not today's answer: the verdict line above leads.
+    var lead = age.stale
+      ? 'Earlier decision, ' + TXT.ageText(age.min) + '. The market has moved since; the verdict above is from the latest scores. Kept as a timestamped receipt:'
+      : 'Latest recorded decision for this token (' + TXT.ageText(age.min) + '):';
+    return '<p class="small muted" style="margin:10px 0 0">' + esc(lead) + '</p>' +
+      '<div class="' + (age.stale ? 'decision-old' : '') + '">' +
+      decisionHtml({ verdict: d.verdict, preset: d.preset, reason: reason, quote: d.quote, priceImpactLimitPct: d.priceImpactLimitPct, configVersion: d.configVersion, decidedAt: d.decidedAt, explorerUrl: d.explorerUrl, notChecked: [] }) + '</div>';
   }
 
   /* Snapshot-mode chat: answers only from the exported files. */
@@ -368,7 +376,7 @@
     return null;
   }
   /** The preset the question names, else the one picked in the header. */
-  function presetIn(q) { return PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0] || S.preset; }
+  function presetIn(q) { return TXT.presetIn(q, S.preset); }
 
   /** One-line verdict, first thing in every token answer. */
   function verdictLine(t, preset) {
@@ -532,7 +540,8 @@
         return get('decisions').catch(function () { return { decisions: [] }; }).then(function (dd) {
           var want = presetIn(q);
           var mine = (dd.decisions || []).filter(function (d) { return d.mint === t.mint; });
-          var rec = mine.filter(function (d) { return d.preset === want; })[0] || mine[0] || null;
+          // Only a decision for the preset asked about, newest first (never another preset's card).
+          var rec = mine.filter(function (d) { return d.preset === want; }).sort(function (a, b) { return String(b.decidedAt).localeCompare(String(a.decidedAt)); })[0] || null;
           return briefHtml(t, want) + (rec ? recordedDecisionHtml(rec) : '') + md(foot);
         });
       }
@@ -544,7 +553,7 @@
           '- **Liquidity:** ' + usd(hit.reserveUsd) + '\n- **Volume 24h:** ' + usd(hit.volumeH24Usd) + '\n\n' +
           'Not checked: mint and freeze authority, holders, liquidity lock, honeypot flag. Guardian gives no verdict until the next cycle scores it.' + foot);
       }
-      var preset = PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0];
+      var preset = TXT.presetIn(q, null);
       var list = null, title = '';
       if (/trending/i.test(q)) {
         list = tokens.filter(function (x) { return isNum(x.trendingRank); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
@@ -578,10 +587,12 @@
         stat('Tokens tracked', rd.counts.tracked, 'today (UTC)') +
         stat('Flagged', rd.counts.runners, 'passed a preset today') +
         stat('Blocked', rd.counts.blocks, 'measured danger today') +
-        stat('Rugs refused', refused === null ? '—' : refused, 'low-confidence flags that later rugged, refused as Not enough data');
+        stat('Rugs held back', refused === null ? '—' : refused, 'flagged under 50% confidence, later rugged; Guardian answered Not enough data, not Allow');
       renderRadar();
     }, function () { $('radar-body').innerHTML = errBox('Could not load the radar. Try again in a moment.'); });
   }
+  /** Replay label: a radar flag under 50% confidence was never an Allow (d1-v2 answers Not enough data). */
+  function replayLabel(f) { return TXT.replayLabel(f); }
   function stat(label, v, note) { return '<div class="stat"><small>' + esc(label) + '</small><b>' + esc(v) + '</b><em>' + esc(note) + '</em></div>'; }
   function change(mint, hours) {
     var s = S.prices && S.prices[mint];
@@ -701,10 +712,10 @@
       if (t.nameUnverified) sub.push('Unverified ticker');
       if (t.info && t.info.honeypot === 'yes') sub.push('CoinGecko: honeypot');
       var tw = twins[tokName(t).toLowerCase()];
-      if (tw > 1) sub.push((tw - 1) + ' other token' + (tw > 2 ? 's' : '') + ' use this name');
+      if (tw > 1) sub.push((tw - 1) + (tw > 2 ? ' other tokens use' : ' other token uses') + ' this name');
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
         '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b><small>' + esc(sub.join(' · ')) + '</small>' +
-        (danger ? '<span class="danger-line">Danger: ' + esc(t.dangers.join(', ')) + '</span>' : '') + '</div>' + watchBtn(t.mint) + '</div></td>' +
+        (danger ? '<span class="danger-line">Danger: ' + esc(t.dangers.map(dangerText).join(', ')) + '</span>' : '') + '</div>' + watchBtn(t.mint) + '</div></td>' +
         '<td>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
         '<td>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td>' + dots(t) + '</td>' +
@@ -1045,7 +1056,7 @@
         var txt = t.lowConfidence ? 'Not enough data' : pv.verdict === 'pass' ? '<span class="pill g">Passes</span>' : pv.verdict === 'fail' ? '<span class="pill r">Fails</span> ' + esc(pv.reason) : 'Not enough data';
         return '<div class="prow"><span>' + NAMES[p] + '</span><span>' + txt + '</span></div>';
       }).join('') +
-      (danger ? '<h3>Danger</h3><ul class="plain">' + t.dangers.map(function (d) { return '<li class="down">' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
+      (danger ? '<h3>Danger</h3><ul class="plain">' + t.dangers.map(function (d) { return '<li class="down">' + esc(dangerText(d)) + '</li>'; }).join('') + '</ul>' : '') +
       (t.safetyReasons && t.safetyReasons.length ? '<h3>Why</h3><ul class="plain">' + t.safetyReasons.slice(0, 6).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
       (t.notChecked && t.notChecked.length ? '<p class="small muted">Not checked: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
       linksHtml(t) +
@@ -1135,7 +1146,7 @@
       stat('Flags', m.nFlags, m.nResolved + ' resolved · ' + nOpen + ' still open') +
       stat('Ran 2×', hr.big, hr.small) +
       stat('Median lead', lead.big, lead.small) +
-      stat(S.preset === 'degen' ? 'Rugs refused' : 'Rugs avoided', S.preset === 'degen' ? refused : m.rugsAvoided, S.preset === 'degen' ? 'low-confidence flags that rugged; decision was Not enough data' : 'blocked tokens that later rugged') +
+      stat(S.preset === 'degen' ? 'Rugs held back' : 'Blocked, then rugged', S.preset === 'degen' ? refused : m.rugsAvoided, S.preset === 'degen' ? 'flagged under 50% confidence, later rugged; Guardian answered Not enough data' : 'tokens blocked for a measured danger that later rugged') +
       '</div>' +
       '<div class="card small">' +
       kvrow('Baseline: random pick', rnd.big, rnd.small) +
@@ -1172,7 +1183,7 @@
         var cls = st === 'RUN' ? 'g' : st === 'RUG' ? 'r' : 'a';
         var extra = o && st === 'RUN' && isNum(o.peakMultiple) ? ' · peak ' + n1(o.peakMultiple) + '×' + (isNum(o.leadTimeMin) ? ' · lead ' + o.leadTimeMin + ' min' : '') : o && o.late ? ' · late' : '';
         var anchor = f.anchor ? ' · <a href="' + esc(f.anchor.explorerUrl) + '" target="_blank" rel="noopener">anchored ↗</a>' : '';
-        return '<tr class="fade-in"><td>' + esc(fmtTime(f.ts, { timeOnly: true })) + '</td><td><b>' + esc(f.symbol || shortMint(f.mint)) + '</b><br><small class="muted">' + (f.kind === 'block' ? 'Blocked' : 'Flagged') + ' · Safety ' + n1(f.safety) + ' (conf ' + n1(f.safetyConfidence) + ')</small></td>' +
+        return '<tr class="fade-in"><td>' + esc(fmtTime(f.ts, { timeOnly: true })) + '</td><td><b>' + esc(f.symbol || shortMint(f.mint)) + '</b><br><small class="muted">' + replayLabel(f) + ' · Safety ' + n1(f.safety) + ' (conf ' + n1(f.safetyConfidence) + ')</small></td>' +
           '<td><span class="pill ' + cls + '">' + st + '</span><small class="muted">' + extra + '</small>' + anchor + '</td></tr>';
       }).join('');
       $('events').innerHTML = shown.length === 0 ? '<p class="muted small">Press play to watch the day unfold.</p>' :

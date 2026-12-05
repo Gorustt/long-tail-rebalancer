@@ -80,17 +80,12 @@ test('pop-up: new alerts since the last seen one, live label when recent', () =>
   assert.equal(W.planToasts(w, '2026-12-05T10:20:00Z', true, now).length, 0);
 });
 
-test('pop-up: judge mode shows the newest logged alert once, else a caught rug from the replay', () => {
+test('pop-up: logged alerts and replay rugs never pop up by themselves (Show an alert previews them)', () => {
   const now = Date.parse('2026-12-06T10:00:00Z');
   const w = { alerts: [alertRow('2026-12-05T10:20:00Z', 'EXIT')] };
-  const p = W.planToasts(w, '2026-12-05T10:20:00Z', false, now);
-  assert.equal(p.length, 1);
-  assert.ok(p[0].label.startsWith('Logged alert'));
+  assert.equal(W.planToasts(w, '2026-12-05T10:00:00Z', false, now).length, 0);
   const rows = [{ mint: MINT, symbol: 'QEPE', flagTs: 'x', priceRug: true, exitBeforeRug: true, exitAtMin: 124, rugAtMin: 138 }];
-  const r = W.planToasts({ alerts: [], replay: { cadences: { '15': { cadenceMin: 15, rows: [] }, '1': { cadenceMin: 1, rows } } } }, null, false, now);
-  assert.equal(r.length, 1);
-  assert.ok(r[0].why.includes('14 min before'));
-  assert.ok(r[0].label.includes('replay'));
+  assert.equal(W.planToasts({ alerts: [], replay: { cadences: { '15': { cadenceMin: 15, rows: [] }, '1': { cadenceMin: 1, rows } } } }, null, false, now).length, 0);
   assert.equal(W.planToasts({ alerts: [] }, null, false, now).length, 0);
 });
 
@@ -194,4 +189,31 @@ test('your list: reads token-page pool first, then radar market windows, then tr
   (W as unknown as { add: (i: unknown) => unknown }).add({ mint: MINT });
   const r3 = { generatedAt: at(0), tokens: [], trending: { h1: { fetchedAt: at(0), items: [{ mint: MINT, priceUsd: 1, reserveUsd: 5000, chg1h: -50 }] } } };
   assert.equal(W2.updateMine(r3)[0].level, 'EXIT');
+});
+
+test('pop-up: a first visit never opens on a stack of old alerts', () => {
+  const now = Date.parse('2026-12-05T14:00:00Z');
+  const w = { alerts: [alertRow('2026-12-05T12:00:00Z', 'WARN', 'A'), alertRow('2026-12-05T10:44:00Z', 'WARN', 'B'), alertRow('2026-12-05T10:44:00Z', 'EXIT', 'C')] };
+  assert.equal(W.planToasts(w, null, false, now).length, 0);
+  // Live alerts: at most one, the newest.
+  const live = { alerts: [alertRow('2026-12-05T13:55:00Z', 'EXIT', 'NEW'), alertRow('2026-12-05T13:50:00Z', 'WARN', 'OLDER')] };
+  const p = W.planToasts(live, null, false, now);
+  assert.equal(p.length, 1);
+  assert.equal(p[0].symbol, 'NEW');
+  assert.ok(p[0].label.startsWith('Live alert'));
+  const W3 = W as unknown as { recentAlertCount: (w: unknown, nowMs: number) => number };
+  assert.equal(W3.recentAlertCount(w, now), 3);
+  assert.equal(W3.recentAlertCount(w, now + 2 * 24 * 3600000), 0);
+});
+
+test('demo bag: a token 80%+ down since its flag reads Rugged, never Hold', () => {
+  const W4 = W as unknown as { bagState: (t: unknown) => { level: string; note: string } };
+  const t = { level: 'HOLD', changeSinceFlagPct: -99.99, addedAt: '2026-12-05T10:44:05Z', flag: { ts: '2026-12-05T07:10:00Z' } };
+  const st = W4.bagState(t);
+  assert.equal(st.level, 'RUGGED');
+  assert.ok(st.note.includes('100% down'));
+  assert.ok(st.note.includes('after most of the fall'));
+  assert.equal(W4.bagState({ level: 'HOLD', changeSinceFlagPct: -18 }).level, 'HOLD');
+  const html = W.render({ rulesVersion: 'w1', chainOk: true, targets: [{ mint: MINT, symbol: 'KIN', ...t, signals: [], notChecked: [] }], alerts: [], anchors: [] });
+  assert.ok(html.includes('Rugged'));
 });

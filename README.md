@@ -30,8 +30,9 @@ and shows the export time at the top. Things to try:
    to watch every flag and block of the day, with the outcome the
    checker found afterwards and the hourly devnet anchor.
 
-Rows whose confidence is below 50 are hidden by default: Guardian
-answers "Not enough data" for them instead of guessing. The live AI
+Rows whose confidence is below 50 are hidden by default on the Passes
+and Danger lists, and marked "Not enough data" everywhere else:
+Guardian answers "Not enough data" for them instead of guessing. The live AI
 chat and new devnet receipts need the local server below.
 
 ## The one flow
@@ -46,8 +47,8 @@ flowchart LR
 ```
 
 The model never scores or decides. Scores come from the radar,
-verdicts from the engine's locked rules (config `p2-v2`, decision
-`d1-v2`), and the chat only explains them, quoting numbers from tool
+verdicts from the engine's locked rules (radar config `p3-v1`: the
+`p2-v2` thresholds plus the p3-v1 Safety screen; decision `d1-v2`), and the chat only explains them, quoting numbers from tool
 results. When the AI quota runs out, the chat still answers from the
 radar data instead of failing. Safety is a screening signal, not a
 guarantee.
@@ -324,8 +325,11 @@ check actually ran on. Data by CoinGecko API.
 ## How we measure
 
 The radar and the measurement rules are locked (`config/radar.json`,
-version `p2-v2` for the radar thresholds, `d1-v2` for the decision
-limits) and are not changed after seeing data.
+version `p3-v1`: the `p2-v2` thresholds below plus a Safety screen
+that only caps or lowers Safety, see its changelog; `d1-v2` for the
+decision limits). A rule changes only as a new version with a
+changelog and a backtest comparison; flags keep the version they were
+written under.
 
 | Preset | Opportunity ≥ | Safety ≥ | Simulated size | Take profit | Stop loss | Timeout |
 |---|---|---|---|---|---|---|
