@@ -264,3 +264,28 @@ test('copycats: a symbol shared in the universe stays only with the deepest toke
   assert.deepEqual(ranked.map((r) => r.candidate.mint).sort(), [M('B'), M('C')].sort());
   assert.deepEqual(all.find((r) => r.candidate.mint === M('A'))!.rank.gateFails, ['a deeper token also uses the symbol QC']);
 });
+
+test('runDiscoveryShadow: radar p4-v1 flags form their own basket, priced in the same pools/multi call as live', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsc-p4-'));
+  const multi: string[] = [];
+  const client = {
+    tier: 'demo' as const,
+    get: async (p: string, q?: Record<string, string>): Promise<unknown> => {
+      if (p.includes('/pools/multi/')) {
+        multi.push(p);
+        return { data: p.split('/multi/')[1].split(',').map((pool) => item({ pool, mint: M('Q'), price: '0.03' })) };
+      }
+      return body(q?.duration === '1h' ? [{ pool: M('b'), mint: M('B') }] : []);
+    },
+  };
+  const live = [{ mint: M('G'), pool: M('g'), symbol: 'G', opportunity: 70, confidence: 80 }];
+  const p4 = [{ mint: M('K'), pool: M('k'), symbol: 'K', opportunity: 66 }, { mint: M('G'), pool: M('g'), symbol: 'G', opportunity: 70 }];
+  await runDiscoveryShadow(client, dir, NOW, { cfg, configSha256: sha256, live, p4 });
+  assert.equal(multi.length, 1);
+  const row = readShadowRows(dir)[0];
+  assert.deepEqual(row.baskets.p4?.map((e) => e.mint), [M('K'), M('G')]);
+  assert.equal(row.baskets.p4?.[0].priceUsd, 0.03);
+  // A report over rows without a p4 basket still works (0 entries).
+  const rep = evaluateShadow([{ ...row, baskets: { d2: row.baskets.d2, gtH1: row.baskets.gtH1, live: row.baskets.live } }], [], NOW);
+  assert.equal(rep.test.p4.entries + rep.tuning.p4.entries, 0);
+});

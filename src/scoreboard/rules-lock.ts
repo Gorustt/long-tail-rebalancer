@@ -1,5 +1,6 @@
 /**
- * Pre-register the Real Volume (rv1) and Scoreboard (sb1) rules on
+ * Pre-register the Real Volume (rv1), Scoreboard (sb1), Discovery
+ * (dsc-v1) and radar p4 (p4-v1, test mode) rules on
  * Solana DEVNET before their results are read: one memo each,
  * "guardian-real-volume-rules|<version>:<sha256>" and
  * "guardian-scoreboard-rules|<version>:<sha256>". The memo tx and its
@@ -18,6 +19,8 @@ import { Connection } from '@solana/web3.js';
 import { loadDevnetKeypair, sendMemo } from '../decision/memo';
 import { loadRealVolumeConfig } from '../intelligence/real-volume';
 import { loadScoreboardConfig, SCOREBOARD_CONFIG_PATH } from './scoreboard';
+import { loadDiscoveryConfig } from '../intelligence/discovery-v2';
+import { loadP4Config, P4_CONFIG_PATH } from '../intelligence/radar-p4';
 
 export interface LockEntry {
   version: string;
@@ -41,7 +44,7 @@ export function readRulesLock(stateDir: string): RulesLock {
   }
 }
 
-export function memoFor(kind: 'real-volume' | 'scoreboard', version: string, hash: string): string {
+export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar', version: string, hash: string): string {
   return `guardian-${kind}-rules|${version}:${hash}`;
 }
 
@@ -61,9 +64,15 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   }
   const rv = loadRealVolumeConfig(path.join(process.cwd(), 'config', 'real-volume.json'));
   const sb = loadScoreboardConfig(path.join(process.cwd(), SCOREBOARD_CONFIG_PATH));
+  // Discovery dsc-v1 and radar p4-v1 (test mode, 2026-12-05): the p4
+  // lane writes no flag until its exact config hash is recorded here.
+  const dsc = loadDiscoveryConfig(path.join(process.cwd(), 'config', 'discovery.json'));
+  const p4 = loadP4Config(path.join(process.cwd(), P4_CONFIG_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
+    { version: dsc.cfg.version, hash: dsc.sha256, memo: memoFor('discovery', dsc.cfg.version, dsc.sha256) },
+    { version: p4.cfg.version, hash: p4.sha256, memo: memoFor('radar', p4.cfg.version, p4.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   const changed = wanted.filter((w) => lock[w.version] && lock[w.version].hash !== w.hash);

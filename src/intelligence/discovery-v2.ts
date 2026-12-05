@@ -286,8 +286,22 @@ export function rankUniverse(cands: Candidate[], cfg: DiscoveryConfig, nowMs: nu
 
 // ---------------------------------------------------------------- shadow log
 
-export type BasketName = 'd2' | 'gtH1' | 'live';
-export const BASKETS: BasketName[] = ['d2', 'gtH1', 'live'];
+/**
+ * p4 (added with radar p4-v1, 2026-12-05): the new p4-v1 flags of the
+ * cycle (any preset, one entry per token), priced like 'live'. Rows
+ * written before p4 existed simply have no p4 basket (counted as 0).
+ */
+export type BasketName = 'd2' | 'gtH1' | 'live' | 'p4' | FunnelBasketName;
+/**
+ * Funnel baskets (added with the radar p4-v1 new-pair funnel,
+ * 2026-12-05): f2 = the funnel's short list, rnd = random pools from
+ * its Stage 0 universe (the base rate of "a new pair"), and for each
+ * stage a sample of the tokens it dropped and of those it kept, so the
+ * log shows whether a stage removes rugs rather than winners.
+ */
+export type FunnelBasketName = 'f2' | 'rnd' | 'aliveDrop' | 'aliveKeep' | 'safeDrop' | 'safeKeep' | 'organicDrop' | 'organicKeep';
+export const FUNNEL_BASKETS: FunnelBasketName[] = ['f2', 'rnd', 'aliveDrop', 'aliveKeep', 'safeDrop', 'safeKeep', 'organicDrop', 'organicKeep'];
+export const BASKETS: BasketName[] = ['d2', 'gtH1', 'live', 'p4', ...FUNNEL_BASKETS];
 export const HORIZONS = [1, 6, 24] as const;
 export type Horizon = (typeof HORIZONS)[number];
 
@@ -297,7 +311,7 @@ export interface BasketEntry {
   symbol: string | null;
   priceUsd: number | null;
   reserveUsd: number | null;
-  /** d2: pre-rank score; gtH1: GeckoTerminal rank; live: Opportunity score. */
+  /** d2: pre-rank score; gtH1: GeckoTerminal rank; live and p4: Opportunity score. */
   score: number | null;
 }
 
@@ -310,7 +324,7 @@ export interface ShadowRow {
   passed: number;
   /** Lists read this cycle, with how many tokens each gave. */
   lists: { tag: string; n: number }[];
-  baskets: Record<BasketName, BasketEntry[]>;
+  baskets: Partial<Record<BasketName, BasketEntry[]>> & Record<'d2' | 'gtH1' | 'live', BasketEntry[]>;
 }
 
 export interface Mark {
@@ -441,7 +455,31 @@ export interface ShadowReport {
   splitAt: string | null;
   tuning: Record<BasketName, BasketStats>;
   test: Record<BasketName, BasketStats>;
+  /** New-pair funnel: does each stage drop more rugs than it keeps? (test half, 24h) */
+  stageProof: StageProof[];
   method: string[];
+}
+
+export interface StageProof {
+  stage: 'alive' | 'safe' | 'organic';
+  dropped: Rate;
+  kept: Rate;
+  /** 'earns its place' only when the dropped rug rate's interval sits above the kept one's. */
+  verdict: 'too early to call' | 'earns its place' | 'not shown to earn its place';
+}
+
+export function stageProofs(test: Record<BasketName, BasketStats>): StageProof[] {
+  return (['alive', 'safe', 'organic'] as const).map((stage) => {
+    const d = test[`${stage}Drop` as BasketName]?.horizons['24h']?.rug ?? wilson(0, 0);
+    const k = test[`${stage}Keep` as BasketName]?.horizons['24h']?.rug ?? wilson(0, 0);
+    const verdict: StageProof['verdict'] =
+      d.n < TOO_EARLY_N || k.n < TOO_EARLY_N
+        ? 'too early to call'
+        : d.lo !== null && k.hi !== null && d.lo > k.hi
+          ? 'earns its place'
+          : 'not shown to earn its place';
+    return { stage, dropped: d, kept: k, verdict };
+  });
 }
 
 function median(xs: number[]): number | null {
@@ -540,8 +578,10 @@ export function evaluateShadow(rows: ShadowRow[], marks: Mark[], nowMs: number):
     splitAt,
     tuning,
     test,
+    stageProof: stageProofs(test),
     method: [
-      'Three baskets of the same size each cycle: Guardian discovery (d2), GeckoTerminal 1h trending top N (gtH1) and the live radar by Opportunity (live).',
+      'Baskets each cycle: Guardian discovery (d2), GeckoTerminal 1h trending top N (gtH1), the live radar by Opportunity (live), and the new radar p4-v1 flags (p4, test mode, from 5 Dec).',
+      'New-pair funnel (radar p4-v1, test mode): its short list (f2), random pools from its universe (rnd), and for each stage (alive, safe, organic) a sample of the tokens it dropped and of those it kept. A stage earns its place only when its dropped tokens rug more than its kept ones at 24h, with the Wilson intervals apart.',
       'Entry at the cycle price of the basket pool; exits read at +1h, +6h and +24h through the CoinGecko API (pools/multi).',
       'Costs on every trade: $100 size, impact size/(reserve/2+size) on entry and exit, 0.25% fee + 0.1% network each way.',
       'Rug and run are spot checks at the marks: rug = price at 20% of entry or less, or reserve down 70%+; run = price 2x or more. A rugged trade exits at the rug mark.',
@@ -560,8 +600,35 @@ export interface ShadowCycleInput {
   live: { mint: string; pool: string | null; symbol: string | null; opportunity: number | null; confidence: number | null }[];
   /** Trending bodies already read this cycle, by duration ('5m', '1h', ...), reused at no cost. */
   bodies?: Map<string, unknown>;
+  /** Radar p4-v1 (test): this cycle's new p4 flags, one per token. */
+  p4?: { mint: string; pool: string | null; symbol: string | null; opportunity: number | null }[];
+  /** New-pair funnel baskets (entries in sample order) and how many of each to log. */
+  funnel?: { baskets: Partial<Record<FunnelBasketName, BasketEntry[]>>; caps: Partial<Record<FunnelBasketName, number>> };
   /** Cap on pools/multi calls for marks this cycle. */
   maxMarkCalls?: number;
+}
+
+/**
+ * Funnel baskets: drop tokens already in the same basket in the last
+ * 24h (the 24h cooldown, applied at log time so no mark is spent on an
+ * entry the report would skip), then keep the first `cap`.
+ */
+export function freshEntries(rows: ShadowRow[], basket: BasketName, entries: BasketEntry[], cap: number, nowMs: number): BasketEntry[] {
+  const recent = new Set<string>();
+  for (const r of rows) {
+    const t = Date.parse(r.cycleAt);
+    if (!Number.isFinite(t) || nowMs - t >= 24 * 3_600_000) continue;
+    for (const e of r.baskets[basket] ?? []) recent.add(e.mint);
+  }
+  const out: BasketEntry[] = [];
+  const seen = new Set<string>();
+  for (const e of entries) {
+    if (out.length >= cap) break;
+    if (recent.has(e.mint) || seen.has(e.mint)) continue;
+    seen.add(e.mint);
+    out.push(e);
+  }
+  return out;
 }
 
 export interface ShadowCycleResult {
@@ -599,6 +666,7 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
       if (body === undefined) {
         res.calls += 1;
         body = await client.get('/onchain/networks/solana/trending_pools', { duration: d, page: '1', include: 'base_token,dex' });
+        input.bodies?.set(d, body);
       }
       const l = parseCandidateList(body, tag, at);
       lists.push(l);
@@ -644,15 +712,21 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
     .filter((t) => t.pool && t.opportunity !== null && (t.confidence ?? 0) >= 50)
     .sort((a, b) => (b.opportunity ?? 0) - (a.opportunity ?? 0))
     .slice(0, cfg.picks);
+  const p4Sel = (input.p4 ?? []).filter((t) => t.pool).slice(0, 30);
+  const entryPools = [...new Set([...liveSel.map((t) => t.pool!), ...p4Sel.map((t) => t.pool!)])].slice(0, 30);
   const liveStats = new Map<string, PoolStats>();
-  if (liveSel.length > 0) {
+  if (entryPools.length > 0) {
     try {
       res.calls += 1;
-      for (const [k, v] of await poolsMulti(client, liveSel.map((t) => t.pool!), at)) liveStats.set(k, v);
+      for (const [k, v] of await poolsMulti(client, entryPools, at)) liveStats.set(k, v);
     } catch (err) {
       res.skipped.push(`live entry prices: ${(err as Error).message.slice(0, 80)}`);
     }
   }
+  const p4: BasketEntry[] = p4Sel.map((t) => {
+    const p = liveStats.get(t.pool!);
+    return { mint: t.mint, pool: t.pool!, symbol: t.symbol, priceUsd: p?.priceUsd ?? null, reserveUsd: p?.reserveUsd ?? null, score: t.opportunity };
+  });
   const live: BasketEntry[] = liveSel.map((t) => {
     const p = liveStats.get(t.pool!);
     return { mint: t.mint, pool: t.pool!, symbol: t.symbol, priceUsd: p?.priceUsd ?? null, reserveUsd: p?.reserveUsd ?? null, score: t.opportunity };
@@ -668,9 +742,16 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
 
   // 3. Marks for earlier cycles.
   const rows = readShadowRows(stateDir);
+  const funnelBaskets: Partial<Record<FunnelBasketName, BasketEntry[]>> = {};
+  if (input.funnel) {
+    for (const b of FUNNEL_BASKETS) {
+      const list = input.funnel.baskets[b];
+      if (list) funnelBaskets[b] = freshEntries(rows, b, list, input.funnel.caps[b] ?? 8, nowMs);
+    }
+  }
   const due = dueMarks(rows, readMarks(stateDir), nowMs);
   const pools = [...new Set(due.map((d) => d.pool))];
-  const maxCalls = input.maxMarkCalls ?? 4;
+  const maxCalls = input.maxMarkCalls ?? (input.funnel ? 8 : 4);
   const got = new Map<string, PoolStats>();
   const asked = new Set<string>();
   for (let i = 0; i < pools.length && i / 30 < maxCalls; i += 30) {
@@ -704,7 +785,7 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
     universe: universe.length,
     passed: ranked.length,
     lists: res.lists,
-    baskets: { d2, gtH1, live },
+    baskets: { d2, gtH1, live, p4, ...funnelBaskets },
   };
   appendJsonl(stateDir, 'rows-', at, [row]);
 
@@ -751,7 +832,16 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
  * What the Radar and the judge Snapshot read: the latest ranked
  * universe (left out when older than 2h) and the shadow report so far.
  */
-export function readDiscovery(stateDir: string, nowMs: number = Date.now()): { latest: unknown | null; report: ShadowReport } {
+export function readDiscovery(stateDir: string, nowMs: number = Date.now()): { latest: unknown | null; funnel: unknown | null; report: ShadowReport } {
+  // The new-pair funnel's latest cycle (radar p4-v1, test), left out when older than 2h.
+  let funnel: unknown | null = null;
+  try {
+    const f = JSON.parse(fs.readFileSync(path.join(stateDir, 'discovery', 'p4', 'funnel', 'latest.json'), 'utf8')) as { at?: string };
+    const t = f.at ? Date.parse(f.at) : NaN;
+    if (Number.isFinite(t) && nowMs - t <= 2 * 3_600_000) funnel = f;
+  } catch {
+    // none yet
+  }
   let latest: unknown | null = null;
   try {
     const l = JSON.parse(fs.readFileSync(path.join(shadowDir(stateDir), 'latest.json'), 'utf8')) as { fetchedAt?: string };
@@ -760,5 +850,5 @@ export function readDiscovery(stateDir: string, nowMs: number = Date.now()): { l
   } catch {
     // none yet
   }
-  return { latest, report: evaluateShadow(readShadowRows(stateDir), readMarks(stateDir), nowMs) };
+  return { latest, funnel, report: evaluateShadow(readShadowRows(stateDir), readMarks(stateDir), nowMs) };
 }

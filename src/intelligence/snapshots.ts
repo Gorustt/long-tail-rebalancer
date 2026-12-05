@@ -18,6 +18,7 @@ import type { MarketPulse } from './fetch';
 import * as fs from 'fs';
 import * as path from 'path';
 import { RadarRun } from './radar';
+import type { ScoredToken } from './types';
 
 export interface SnapshotRow {
   /** Cycle time (the run's generatedAt, ISO). */
@@ -78,8 +79,13 @@ export interface SnapshotRow {
 }
 
 export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] {
-  return run.scored.map((t) => ({
-    ts: run.generatedAt,
+  return run.scored.map((t) => snapshotRowFor(t, run.generatedAt, runId));
+}
+
+/** One snapshot row for one scored token (also used by the radar p4 test lane for its own log). */
+export function snapshotRowFor(t: ScoredToken, ts: string, runId: string): SnapshotRow {
+  return {
+    ts,
     runId,
     mint: t.mint,
     symbol: t.symbol,
@@ -104,7 +110,7 @@ export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] 
     scoring: t.scoring ?? 'full',
     imageUrl: t.imageUrl ?? undefined,
     market: t.market ?? undefined,
-  }));
+  };
 }
 
 /** One file per UTC day: <stateDir>/snapshots/YYYY-MM-DD.jsonl. */

@@ -271,7 +271,7 @@ export function parseTradeAttributes(a: unknown): TradeData {
   };
 }
 
-function parseTradeItems(body: unknown): TradeData[] {
+export function parseTradeItems(body: unknown): TradeData[] {
   const items = Array.isArray(asRecord(body)?.data) ? (asRecord(body)?.data as unknown[]) : [];
   return items
     .map((it) => parseTradeAttributes(asRecord(it)?.attributes))
@@ -490,6 +490,11 @@ export async function fetchHoldersChart(
   const source = `/onchain/networks/solana/tokens/${mint}/holders_chart`;
   const body = await client.get(source, { days: String(days) });
   const fetchedAt = new Date().toISOString();
+  return { data: parseHoldersChart(body), fetchedAt, source };
+}
+
+/** holders_chart body -> points oldest first (unknown shapes give no points). */
+export function parseHoldersChart(body: unknown): HoldersChartData {
   const attrs = asRecord(asRecord(asRecord(body)?.data)?.attributes) ?? {};
   const raw = Array.isArray(attrs.token_holders_list)
     ? (attrs.token_holders_list as unknown[])
@@ -502,7 +507,7 @@ export async function fetchHoldersChart(
     if (timestamp && count !== null) points.push({ timestamp, count });
   }
   points.sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-  return { data: { points }, fetchedAt, source };
+  return { points };
 }
 
 export async function fetchPoolOhlcv(

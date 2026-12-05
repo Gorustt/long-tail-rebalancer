@@ -252,7 +252,7 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
           rm -f "$KEYFILE"
 
-      - name: Devnet lock of the Real Volume + Scoreboard rules (once per version)
+      - name: Devnet lock of the Real Volume, Scoreboard, Discovery and radar p4 rules (once per version)
         if: steps.data.outputs.ok == 'true'
         env:
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}

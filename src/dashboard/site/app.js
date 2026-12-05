@@ -739,7 +739,55 @@
   /* ---------- Guardian list (discovery v2, shadow) ---------- */
   var SRC_NAMES = { 'trend-5m': 'GT 5m', 'trend-1h': 'GT 1h', 'trend-6h': 'GT 6h', 'trend-24h': 'GT 24h', 'mf-runners-1h': 'Runners', 'mf-fresh-5m': 'Fresh' };
   var PART_NAMES = { activity: 'activity', buyPressure: 'buy pressure', depth: 'depth', momentum: 'momentum', freshness: 'freshness' };
+  function p4Test(rep) {
+    var p = rep && rep.test && rep.test.p4, t = rep && rep.tuning && rep.tuning.p4;
+    var entries = (p ? p.entries : 0) + (t ? t.entries : 0);
+    if (!entries) return '';
+    var h = p && p.horizons['24h'], th = t && t.horizons['24h'];
+    var n = (h ? h.n : 0) + (th ? th.n : 0);
+    if (!h || h.tooEarly) return ' Radar p4-v1 (in test): ' + entries + ' flag' + (entries === 1 ? '' : 's') + ' logged, ' + n + ' resolved at 24h, too early to call.';
+    return ' Radar p4-v1 flags (in test), 24h: median ' + (h.medianNetPct > 0 ? '+' : '') + n1(h.medianNetPct) + '% after costs, ' + h.win.k + ' of ' + h.win.n + ' up (95% CI ' + h.win.lo + '-' + h.win.hi + '%), rugs ' + h.rug.k + '.';
+  }
   function discTest(rep) {
+    return discTest0(rep) + p4Test(rep);
+  }
+  /* ---------- New-pair funnel (radar p4-v1, in test) ---------- */
+  var STAGE_NAMES = { alive: 'Alive', safe: 'Safe', organic: 'Organic' };
+  function funnelProof(rep) {
+    var pr = rep && rep.stageProof;
+    if (!pr || !pr.length) return '';
+    return ' Does each stage drop rugs rather than winners? ' + pr.map(function (x) {
+      return STAGE_NAMES[x.stage] + ': ' + (x.verdict === 'too early to call'
+        ? x.dropped.n + ' dropped and ' + x.kept.n + ' kept resolved at 24h, too early to call'
+        : 'dropped ' + x.dropped.k + ' of ' + x.dropped.n + ' rugged (95% CI ' + x.dropped.lo + '-' + x.dropped.hi + '%), kept ' + x.kept.k + ' of ' + x.kept.n + ' (' + x.kept.lo + '-' + x.kept.hi + '%), ' + x.verdict);
+    }).join('. ') + '.';
+  }
+  function funnelTest(rep) {
+    var f = rep && rep.test && rep.test.f2 && rep.test.f2.horizons['24h'];
+    var t = rep && rep.tuning && rep.tuning.f2 && rep.tuning.f2.horizons['24h'];
+    var n = (f ? f.n : 0) + (t ? t.n : 0);
+    if (!f || f.tooEarly) return 'Short list vs GeckoTerminal trending and random new pools: ' + n + ' trades resolved at 24h, too early to call.';
+    return 'Short list, test half at 24h: median ' + (f.medianNetPct > 0 ? '+' : '') + n1(f.medianNetPct) + '% after costs, rugs ' + f.rug.k + ' of ' + f.rug.n + ' (95% CI ' + f.rug.lo + '-' + f.rug.hi + '%).';
+  }
+  function funnelHtml() {
+    var d = S.disc, F = d && d.funnel;
+    if (!F || !F.counts) return '';
+    var c = F.counts;
+    var line = c.universe + ' new pairs under 24h' + ' → ' + c.alive + ' still trading after 30 min → ' + c.safe + ' pass safety → ' + c.organic + ' look organic → top ' + c.short;
+    var nc = (c.notChecked.alive || 0) + (c.notChecked.safe || 0) + (c.notChecked.organic || 0);
+    var top = (F.reasons && F.reasons.safe && F.reasons.safe[0]) ? ' Most common safety drop: ' + F.reasons.safe[0].reason.replace(/#/g, 'N') + '.' : '';
+    var rows = (F.shortList || []).map(function (t, i) {
+      var img = avatar({ mint: t.mint, name: t.name, symbol: t.symbol, imageUrl: t.imageUrl });
+      return '<li class="tok">' + img + '<div><b>' + esc((i + 1) + '. ' + (t.symbol || t.name || shortMint(t.mint))) + '</b> <small class="muted">' + esc(isNum(t.score) ? 'score ' + Math.round(t.score) : '') + '</small><br><small>' + esc(t.path) + '</small></div></li>';
+    }).join('');
+    return '<div class="card small"><b>New-pair filter (p4-v1, in test)</b><br>This cycle, ' + esc(ago(F.at)) + ': ' + esc(line) + '.' +
+      (nc ? ' ' + nc + ' not checked yet (data not read), so they cannot make the list.' : '') + esc(top) +
+      (F.mode === 'limited' ? ' Limited mode: megafilter needs a paid CoinGecko key.' : '') +
+      (rows ? '<ol class="plain">' + rows + '</ol>' : '<br>No new pair made it through every stage this cycle.') +
+      '<br><span class="muted">' + esc(funnelTest(d.report) + funnelProof(d.report)) + ' Simulation only, not advice. ' +
+      '</span><a href="https://github.com/gorustt/long-tail-rebalancer/blob/main/docs/radar-p4.md" target="_blank" rel="noopener">Method</a></div>';
+  }
+  function discTest0(rep) {
     if (!rep || !rep.cycles) return 'The test starts with the first logged cycle.';
     var b = rep.test && rep.test.d2 && rep.test.d2.horizons['24h'];
     var g = rep.test && rep.test.gtH1 && rep.test.gtH1.horizons['24h'];
@@ -814,7 +862,7 @@
       var recent = pairs.filter(function (t) { return gen - Date.parse(t.ts) <= NEW_RECENT_H * 3600000; });
       var older = pairs.length - recent.length;
       var list = S.more ? pairs : recent;
-      html = '<p class="radar-note">Pools minutes old, newest first. Holder data is not in yet, so their scores are low-confidence and Guardian answers <b>Not enough data</b> until it is. Watch them here; decide on Trending.</p>' +
+      html = funnelHtml() + '<p class="radar-note">Pools minutes old, newest first. Holder data is not in yet, so their scores are low-confidence and Guardian answers <b>Not enough data</b> until it is. Watch them here; decide on Trending.</p>' +
         (list.length ? radarTable(radarRows(list, twins, { seen: true })) : errBox('No new pairs in the last ' + NEW_RECENT_H + ' hours.')) +
         moreBtn('radar-more', S.more, older, 'earlier today');
     } else if (f === 'pass' || f === 'danger') {

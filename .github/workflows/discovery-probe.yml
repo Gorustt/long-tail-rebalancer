@@ -8,6 +8,7 @@ on:
   push:
     paths:
       - scripts/discovery-probe.ts
+      - scripts/launch-probe.ts
 
 permissions:
   contents: read
@@ -24,7 +25,14 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Launch trades probe
+        if: github.event_name == 'push'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: node dist/scripts/launch-probe.js
       - name: Probe
+        if: github.event_name != 'push'
         env:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
           COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
