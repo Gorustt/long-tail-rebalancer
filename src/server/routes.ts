@@ -36,6 +36,8 @@ import { QuotaStore } from '../analysis/quota-store';
 import type { Cluster } from '../analysis/types';
 import { buildWatchSnapshot } from '../watch/export';
 import { buildRealVolumeSnapshot, readScoreboard } from '../scoreboard/export';
+import { HOLDINGS_CONFIG_PATH, SOLANA_ADDRESS_RE, loadHoldingsConfig, readWallet } from '../holdings/status';
+import { lockedAt, readRulesLock } from '../scoreboard/rules-lock';
 
 /** Maximum JSON body size: 64 KiB. Larger bodies get 413. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -309,6 +311,36 @@ async function resolveLiveClient(deps: ServerDeps): Promise<CoinGeckoClient | nu
     }
   }
   return deps.liveClient ?? null;
+}
+
+/**
+ * GET /api/holdings?address=<Solana wallet>: each token the wallet
+ * holds with its h1-v1 status (config/holdings.json). Read-only public
+ * data from the CoinGecko API; the address is not stored or logged.
+ * Shares the chat's per-IP limit, since each read spends API calls.
+ */
+async function handleHoldings(req: http.IncomingMessage, res: http.ServerResponse, deps: ServerDeps, address: string): Promise<void> {
+  if (!SOLANA_ADDRESS_RE.test(address)) {
+    sendError(res, 400, 'BAD_ADDRESS', 'paste a Solana wallet address');
+    return;
+  }
+  if (!deps.chatLimiter.allow(clientIp(req))) {
+    sendError(res, 429, 'RATE_LIMITED', 'too many requests — at most 10 per minute');
+    return;
+  }
+  const client = await resolveLiveClient(deps);
+  if (!client) {
+    sendError(res, 503, 'NO_COINGECKO_KEY', 'reading a wallet needs a CoinGecko API key on the server');
+    return;
+  }
+  const { cfg, sha256 } = loadHoldingsConfig(path.join(process.cwd(), HOLDINGS_CONFIG_PATH));
+  const lock = readRulesLock(deps.stateDir);
+  try {
+    const read = await readWallet(client, address, cfg);
+    sendJson(res, 200, { ...read, lockedAt: lockedAt(lock, cfg.version, sha256), lockTx: lock[cfg.version]?.hash === sha256 ? lock[cfg.version].tx : null });
+  } catch {
+    sendError(res, 502, 'COINGECKO_FAILED', 'CoinGecko did not return this wallet just now');
+  }
 }
 
 async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, deps: ServerDeps): Promise<void> {
@@ -720,6 +752,10 @@ export async function handleRequest(
         return;
       }
       handleAnalysisByRunId(res, deps, runId);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/holdings') {
+      await handleHoldings(req, res, deps, (url.searchParams.get('address') ?? '').trim());
       return;
     }
     if (method === 'GET' && pathname === '/api/radar') {

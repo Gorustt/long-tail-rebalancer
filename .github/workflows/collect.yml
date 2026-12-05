@@ -252,7 +252,7 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
           rm -f "$KEYFILE"
 
-      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4 and Strategy rules (once per version)
+      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy and Holdings rules (once per version)
         if: steps.data.outputs.ok == 'true'
         env:
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
@@ -314,6 +314,13 @@ jobs:
           timeout 3m node dist/scripts/strategy.js --stateDir state --out snapshot/strategy.json || echo "strategy step failed (retried next run)"
           rm -f "$KEYFILE"
 
+      - name: Holdings status (Wallet screen; hourly, only after the devnet rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: timeout 2m node dist/scripts/holdings.js --stateDir state --out snapshot/holdings.json || echo "holdings step failed (retried next run)"
+
       - name: Record a Guardian run for the Chat screen (hourly)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -337,7 +344,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"
