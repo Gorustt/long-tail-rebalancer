@@ -1786,6 +1786,9 @@
       if (r.book === 'guardian') items.push({ ts: r.ts, actor: 'trade', html: 'Guardian ' + (r.kind === 'buy' ? 'entered ' : 'exited ') + nm(r.symbol, r.mint) + pnl + ': ' + esc(r.reason) });
       else if (S.aglAll) items.push({ ts: r.ts, actor: 'base', html: 'The trending book ' + (r.kind === 'buy' ? 'bought ' : 'sold ') + nm(r.symbol, r.mint) + pnl + ': ' + esc(r.reason) });
     });
+    ((p && p.skips) || []).forEach(function (k) {
+      items.push({ ts: k.ts, actor: 'skip', html: 'Guardian skipped ' + nm(k.symbol, k.mint) + ': ' + esc(k.reason) });
+    });
     var rd = S.radar;
     ((rd && rd.tokens) || []).forEach(function (t) {
       if (!t.dangers || !t.dangers.length) return;
@@ -1800,7 +1803,7 @@
     var anchors = [a && a.lastAnchor && a.lastAnchor.tx ? 'investigator log ' + devnetTx(a.lastAnchor.tx, 'devnet memo ↗') : '', p && p.lastAnchor && p.lastAnchor.tx ? 'trade log ' + devnetTx(p.lastAnchor.tx, 'devnet memo ↗') : ''].filter(Boolean).join(' · ');
     el.innerHTML = '<div class="card agl">' + head + '<ul class="agl-list">' + shown.map(row).join('') + '</ul>' +
       '<button type="button" class="linkbtn" id="agl-all">' + (S.aglAll ? 'Show the main steps only' : 'Show every step') + '</button>' +
-      '<p class="srcline">Every step is a row in a hash-chained log' + (anchors ? '; tips anchored on devnet: ' + anchors : '') + '. Skips come from the radar snapshot. Checks use the CoinGecko API and Jupiter quotes; nothing is signed or traded.</p></div>';
+      '<p class="srcline">Every step is a row in a hash-chained log' + (anchors ? '; tips anchored on devnet: ' + anchors : '') + '. Skips come from the radar snapshot and the portfolio rules. Checks use the CoinGecko API and Jupiter quotes; nothing is signed or traded.</p></div>';
     $('agl-all').addEventListener('click', function () { S.aglAll = !S.aglAll; renderAgentLog(); });
   }
 

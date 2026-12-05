@@ -19,6 +19,8 @@ import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import {
   PORTFOLIO_CONFIG_PATH,
+  PORTFOLIO_PREV_CONFIG_PATH,
+  planSkips,
   appendTradeLog,
   loadPortfolioConfig,
   planRun,
@@ -85,8 +87,14 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const snapDir = path.resolve(arg('--snapshot', 'snapshot'));
   const out = path.resolve(arg('--out', path.join(snapDir, 'portfolio.json')));
   const dir = path.join(stateDir, 'portfolio');
-  const { cfg, sha256 } = loadPortfolioConfig(path.join(process.cwd(), PORTFOLIO_CONFIG_PATH));
-  const lockAt = lockedAt(readRulesLock(stateDir), cfg.version, sha256);
+  // pf2 runs once its own hash is locked on devnet; until then the locked pf1 keeps running.
+  const lockFile = readRulesLock(stateDir);
+  const next = loadPortfolioConfig(path.join(process.cwd(), PORTFOLIO_CONFIG_PATH));
+  const prev = loadPortfolioConfig(path.join(process.cwd(), PORTFOLIO_PREV_CONFIG_PATH));
+  const nextAt = lockedAt(lockFile, next.cfg.version, next.sha256);
+  const { cfg, sha256 } = nextAt || !lockedAt(lockFile, prev.cfg.version, prev.sha256) ? next : prev;
+  const lockAt = lockedAt(lockFile, cfg.version, sha256);
+  if (!nextAt && cfg !== next.cfg) console.log(`portfolio: ${next.cfg.version} waits for its devnet lock; ${cfg.version} rules run`);
   const nowMs = Date.now();
   const write = (body: unknown) => {
     fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -120,7 +128,16 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   } catch (e) {
     console.log(`portfolio: price read failed (${e instanceof Error ? e.name : 'error'}); open positions use the radar price`);
   }
-  const planned = planRun(rows, { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt }, cfg);
+  const inp = { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt };
+  const planned = planRun(rows, inp, cfg);
+  // pf2 skips (report only, not trades): first time each token is blocked, kept 48 h.
+  const skipsFile = path.join(dir, 'skips.json');
+  const skips = (readJson<SkipRow[]>(skipsFile) ?? []).filter((x) => nowMs - Date.parse(x.ts) <= 48 * 3_600_000);
+  for (const k of planSkips(rows, inp, cfg)) {
+    if (!skips.some((x) => x.mint === k.mint && x.reason === k.reason)) skips.push({ ts: new Date(nowMs).toISOString(), ...k });
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(skipsFile, JSON.stringify(skips) + '\n');
   const added = appendTradeLog(dir, rows, planned, { version: cfg.version, hash: sha256 });
   const all = [...rows, ...added];
 
@@ -176,11 +193,19 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     chainOk: true,
     lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null,
     day: all.filter((r) => r.ts >= new Date(nowMs - 864e5).toISOString()).slice(-200).reverse().map((r) => ({ ts: r.ts, book: r.book, kind: r.kind, symbol: r.symbol, mint: r.mint, reason: r.reason, ...(r.pnlUsd !== undefined ? { pnlUsd: r.pnlUsd } : {}) })),
+    skips: skips.filter((x) => nowMs - Date.parse(x.ts) <= 864e5).reverse(),
     recent: all.slice(-12).reverse().map((r) => ({ ts: r.ts, book: r.book, kind: r.kind, symbol: r.symbol, mint: r.mint, priceUsd: r.priceUsd, usd: r.usd, reason: r.reason, ...(r.pnlUsd !== undefined ? { pnlUsd: r.pnlUsd } : {}), hash: r.hash })),
     source: 'Prices and pool money: GET /onchain/networks/solana/tokens/multi/{mints} and the radar snapshot, CoinGecko API',
   });
   console.log(`portfolio ${cfg.version}: ${added.length} new trades (${added.filter((r) => r.kind === 'buy').length} buys), ${all.length} rows`);
   return 0;
+}
+
+interface SkipRow {
+  ts: string;
+  mint: string;
+  symbol: string | null;
+  reason: string;
 }
 
 main().then(
