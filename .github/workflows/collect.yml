@@ -290,3 +290,42 @@ jobs:
           done
           echo "::error::push to $DATA_BRANCH failed (never force-pushed)"
           exit 1
+
+  # Keep-alive (2026-12-05): GitHub did not fire this schedule for hours
+  # after the merges. Each run therefore starts the next one itself, 15
+  # minutes after it began, with the free GITHUB_TOKEN (a dispatch is the
+  # one event that token may start). It stands down on its own as soon as
+  # the schedule works (a scheduled run in the last 40 minutes), when
+  # another collector run is already queued or running (so there is only
+  # ever one chain), and on a Demo key (6-hour cadence).
+  next:
+    needs: collect
+    if: always() && vars.COINGECKO_API_TIER != 'demo'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+    steps:
+      - name: Wait for the next 15-minute slot, then start the next run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          started=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.run_started_at' || true)
+          start=$(date -d "$started" +%s 2>/dev/null || date +%s)
+          wait=$(( start + 900 - $(date +%s) ))
+          if [ "$wait" -gt 0 ]; then echo "next run in ${wait}s"; sleep "$wait"; fi
+          api="repos/$REPO/actions/workflows/collect.yml/runs"
+          since=$(date -u -d '-40 min' +%Y-%m-%dT%H:%M:%SZ)
+          sched=$(gh api "$api?event=schedule&created=%3E%3D$since&per_page=1" --jq '.total_count')
+          if [ "${sched:-0}" -gt 0 ]; then echo "The schedule is firing again; the keep-alive stands down."; exit 0; fi
+          busy=0
+          for s in queued in_progress waiting pending requested; do
+            n=$(gh api "$api?status=$s&per_page=20" --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length")
+            busy=$(( busy + ${n:-0} ))
+          done
+          if [ "$busy" -gt 0 ]; then echo "Another collector run is already queued or running; not starting a second one."; exit 0; fi
+          gh api -X POST "repos/$REPO/actions/workflows/collect.yml/dispatches" -f ref=main
+          echo "Next collector run started."
