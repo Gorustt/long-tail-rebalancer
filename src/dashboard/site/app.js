@@ -180,6 +180,8 @@
     window.scrollTo(0, 0);
   }
   document.addEventListener('click', function (e) {
+    var wb = e.target.closest('[data-watch]');
+    if (wb) { e.stopPropagation(); toggleWatch(wb.getAttribute('data-watch')); return; }
     var nav = e.target.closest('[data-v]');
     if (nav) { show(nav.getAttribute('data-v')); return; }
     var tok = e.target.closest('[data-mint]');
@@ -545,6 +547,45 @@
     if (t.phase === 'bonding-curve' && isNum(t.graduationPct)) return '<span class="muted" title="Still on the launchpad bonding curve; no pool liquidity yet">Curve ' + Math.round(t.graduationPct) + '%</span>';
     return '<span class="muted">—</span>';
   }
+  /* ---------- Watch (owner 2026-12-05: Radar gets a Watch button; the list lives in Wallet) ----------
+     The watch list is kept in this browser under WATCH_KEY. wallet.js (Guardian Watch) reads it and
+     owns the Wallet screen and alerts; when it is loaded, GuardianWallet.add()/remove() are used instead. */
+  var WATCH_KEY = 'guardian.watch.v1';
+  function watchList() {
+    try { var v = JSON.parse(localStorage.getItem(WATCH_KEY) || '[]'); return Array.isArray(v) ? v.filter(function (x) { return x && typeof x.mint === 'string'; }) : []; } catch (e) { return []; }
+  }
+  function isWatched(mint) { return watchList().some(function (x) { return x.mint === mint; }); }
+  function watchBtn(mint, big) {
+    var on = isWatched(mint);
+    return '<button type="button" class="' + (big ? 'btn' : 'wbtn') + (on ? ' on' : '') + '" data-watch="' + esc(mint) + '" aria-pressed="' + on + '">' + (on ? 'Watching' : 'Watch') + '</button>';
+  }
+  function watchItem(mint) {
+    var t = S.radar && S.radar.tokens.filter(function (x) { return x.mint === mint; })[0];
+    var tw = null;
+    if (!t && S.radar && S.radar.trending) {
+      ['m5', 'h1', 'h6'].forEach(function (w) { var l = S.radar.trending[w]; if (!tw && l) tw = l.items.filter(function (x) { return x.mint === mint; })[0] || null; });
+    }
+    var src = t || tw || {};
+    return { mint: mint, pool: (t && t.primaryPool) || (tw && tw.pool) || null, symbol: t ? tokName(t) : tw ? tw.name : shortMint(mint),
+      preset: S.preset, entryPrice: isNum(src.priceUsd) ? src.priceUsd : null, sizeUsd: null, addedAt: new Date().toISOString() };
+  }
+  function toggleWatch(mint) {
+    var on = isWatched(mint);
+    var GW = window.GuardianWallet;
+    if (!on && GW && typeof GW.add === 'function') { GW.add(watchItem(mint)); }
+    else if (on && GW && typeof GW.remove === 'function') { GW.remove(mint); }
+    else {
+      var l = watchList().filter(function (x) { return x.mint !== mint; });
+      if (!on) l.unshift(watchItem(mint));
+      try { localStorage.setItem(WATCH_KEY, JSON.stringify(l.slice(0, 20))); } catch (e) { /* storage off: nothing kept */ }
+      try { window.dispatchEvent(new CustomEvent('guardian:watch', { detail: { mint: mint, on: !on } })); } catch (e) { /* old browser */ }
+    }
+    var now = isWatched(mint);
+    document.querySelectorAll('[data-watch]').forEach(function (b) {
+      if (b.getAttribute('data-watch') !== mint) return;
+      b.classList.toggle('on', now); b.setAttribute('aria-pressed', String(now)); b.textContent = now ? 'Watching' : 'Watch';
+    });
+  }
   function radarRows(list, twins, opts) {
     return list.map(function (t) {
       var danger = t.dangers && t.dangers.length > 0;
@@ -563,7 +604,7 @@
       if (tw > 1) sub.push((tw - 1) + ' other token' + (tw > 2 ? 's' : '') + ' use this name');
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
         '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b><small>' + esc(sub.join(' · ')) + '</small>' +
-        (danger ? '<span class="danger-line">Danger: ' + esc(t.dangers.join(', ')) + '</span>' : '') + '</div></div></td>' +
+        (danger ? '<span class="danger-line">Danger: ' + esc(t.dangers.join(', ')) + '</span>' : '') + '</div>' + watchBtn(t.mint) + '</div></td>' +
         '<td>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
         '<td>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td>' + dots(t) + '</td>' +
@@ -580,7 +621,7 @@
     var a = it.createdAt ? (Date.now() - Date.parse(it.createdAt)) / 3600000 : null;
     var img = avatar({ mint: it.mint, name: it.name, symbol: it.symbol, imageUrl: it.imageUrl });
     return '<tr class="row low gtonly" data-q="' + esc('Is ' + it.mint + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">' +
-      '<td class="sticky"><div class="tok">' + img + '<div><b>' + esc(it.name) + '</b><small>' + esc(['#' + it.rank, shortMint(it.mint), it.nameUnverified ? 'Unverified ticker' : null].filter(Boolean).join(' · ')) + '</small></div></div></td>' +
+      '<td class="sticky"><div class="tok">' + img + '<div><b>' + esc(it.name) + '</b><small>' + esc(['#' + it.rank, shortMint(it.mint), it.nameUnverified ? 'Unverified ticker' : null].filter(Boolean).join(' · ')) + '</small></div>' + watchBtn(it.mint) + '</div></td>' +
       '<td colspan="3"><span class="muted small">Not scored yet</span></td>' +
       '<td class="num">' + usd(it.priceUsd) + '</td>' +
       '<td class="num">' + chgHtml(isNum(it.chg1h) ? { pct: it.chg1h } : null) + '</td>' +
@@ -803,7 +844,7 @@
       (t.notChecked && t.notChecked.length ? '<p class="small muted">Not checked: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
       linksHtml(t) +
       '<p class="small muted">Scored ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API. Safety is a screening signal, not a guarantee.</p>' +
-      '<button type="button" class="btn primary" data-q="' + esc('Is ' + (t.nameUnverified ? t.mint : tokName(t)) + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">Ask Guardian</button></div>';
+      '<button type="button" class="btn primary" data-q="' + esc('Is ' + (t.nameUnverified ? t.mint : tokName(t)) + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">Ask Guardian</button> ' + watchBtn(t.mint, true) + '</div>';
     var keepScroll = $('drawer-root').querySelector('.drawer');
     var top = keepScroll ? keepScroll.scrollTop : 0;
     $('drawer-root').innerHTML = html;
