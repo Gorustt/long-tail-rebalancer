@@ -39,6 +39,9 @@ export const MAX_BODY_BYTES = 64 * 1024;
 /** POST /api/analyze limit: 6 requests per minute per server process. */
 export const ANALYZE_RATE_LIMIT_PER_MINUTE = 6;
 
+/** POST /api/chat limit when enabled: 10 requests per minute per IP. */
+export const CHAT_RATE_LIMIT_PER_MINUTE = 10;
+
 /** Sliding window for one minute, in milliseconds. */
 const ANALYZE_RATE_WINDOW_MS = 60 * 1000;
 
@@ -62,6 +65,75 @@ export class AnalyzeRateLimiter {
   }
 }
 
+/**
+ * Per-IP sliding-window rate limiter for POST /api/chat (owner
+ * 2026-12-05, public tunnel): while the dashboard is exposed
+ * through a public tunnel, each visitor IP gets at most
+ * CHAT_RATE_LIMIT_PER_MINUTE chat requests per minute, so one
+ * visitor cannot drain the Gemini quota. A limit of 0 disables
+ * it (local use). The clock is injectable so tests can drive the
+ * window without waiting a real minute.
+ */
+export class ChatRateLimiter {
+  private readonly byIp = new Map<string, number[]>();
+  constructor(
+    private readonly limitPerMin: number,
+    private readonly nowFn: () => number = () => Date.now(),
+  ) {}
+
+  /** True when this IP is within the limit (and counts the request). */
+  allow(ip: string): boolean {
+    if (this.limitPerMin <= 0) return true;
+    const now = this.nowFn();
+    const hits = this.byIp.get(ip) ?? [];
+    while (hits.length > 0 && hits[0] <= now - ANALYZE_RATE_WINDOW_MS) {
+      hits.shift();
+    }
+    if (hits.length >= this.limitPerMin) return false;
+    hits.push(now);
+    this.byIp.set(ip, hits);
+    // Bound the map: drop IPs whose window is empty (they are done).
+    if (this.byIp.size > 10_000) {
+      for (const [k, v] of this.byIp) {
+        if (v.length === 0) this.byIp.delete(k);
+      }
+    }
+    return true;
+  }
+}
+
+/**
+ * The client IP for rate limiting.
+ *
+ * Cloudflare sets CF-Connecting-IP itself (not spoofable by the
+ * visitor), so it is trusted whenever present. Otherwise the
+ * first X-Forwarded-For entry is used when the direct peer is
+ * not loopback (an intermediate proxy set it).
+ *
+ * Exception: when the direct peer is a loopback address and
+ * there is no CF-Connecting-IP, the request arrived through a
+ * LOCAL tunnel/proxy (e.g. an SSH remote-forward, which does not
+ * set a trustworthy XFF — Pinggy sets none, or one that varies
+ * per request). A visitor could spoof XFF to escape the bucket,
+ * so loopback peers are keyed by the peer address itself: all
+ * tunnel traffic shares one bucket (10/min total), which is the
+ * safe limit for the Gemini quota.
+ */
+export function clientIp(req: http.IncomingMessage): string {
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim().length > 0) return cf.trim();
+  const peer = req.socket.remoteAddress ?? 'unknown';
+  if (peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1') {
+    return peer;
+  }
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string') {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return peer;
+}
+
 export interface ServerDeps {
   stateDir: string;
   analysisDir: string;
@@ -70,6 +142,7 @@ export interface ServerDeps {
   chatLimits: ChatLimits;
   provider: ChatProvider | null;
   analyzeLimiter: AnalyzeRateLimiter;
+  chatLimiter: ChatRateLimiter;
   dashboardDir: string;
   /**
    * Explicit demo mode for the chat privacy guard (Stage D
@@ -231,6 +304,12 @@ async function resolveLiveClient(deps: ServerDeps): Promise<CoinGeckoClient | nu
 }
 
 async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, deps: ServerDeps): Promise<void> {
+  // Per-IP rate limit (public tunnel guard): checked before any
+  // work, so a flooded IP never reaches the Gemini provider.
+  if (!deps.chatLimiter.allow(clientIp(req))) {
+    sendError(res, 429, 'CHAT_RATE_LIMITED', 'too many chat requests — at most 10 per minute');
+    return;
+  }
   let body: unknown;
   try {
     body = await readJsonBody(req);

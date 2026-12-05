@@ -130,7 +130,21 @@ export interface ScoredToken {
   missing: string[];
   /** Raw numbers behind the score (all from CoinGecko responses). */
   facts: {
+    /**
+     * Price in USD from the PRIMARY pool (its own base_token_price_usd).
+     * Scoring and flags use this price — never the token-endpoint
+     * aggregate, which can be a different market after a pump.fun
+     * graduation (bonding-curve price + Raydium pool). Falls back to
+     * the token-endpoint price only when the primary pool carries no
+     * price at all.
+     */
     priceUsd: number | null;
+    /**
+     * Token-endpoint price (price_usd) kept for audit. When it differs
+     * from priceUsd by more than 2x the row is flagged
+     * PRICE_SOURCE_MISMATCH and confidence is lowered (never Safety).
+     */
+    tokenPriceUsd?: number | null;
     marketCapUsd: number | null;
     totalReserveUsd: number | null;
     volumeH24Usd: number | null;

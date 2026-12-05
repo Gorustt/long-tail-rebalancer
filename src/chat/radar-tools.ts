@@ -469,6 +469,19 @@ type TokenOutputBase = Omit<GetTokenOutput, 'confidenceLabel' | 'presets'>;
 
 function tokenOutputFromScored(token: ScoredToken): TokenOutputBase {
   const safety = token.safety ?? null;
+  // Same-pool rule (2026-12-05): a price source mismatch is a
+  // data-quality caveat — it is surfaced in the decision card's
+  // "Not checked" list (via unavailable, deduped by
+  // notCheckedPlainWords) and in the reasons, so the card never
+  // presents a mismatched price as fully checked.
+  const priceMismatch = token.flags.includes('PRICE_SOURCE_MISMATCH');
+  const mismatchNote = 'price source mismatch (pool vs token endpoint differ by >2x)';
+  const safetyUnavailable = safety === null ? [] : [...safety.unavailable];
+  const oppUnavailable = token.opportunity === undefined ? [] : [...token.opportunity.unavailable];
+  if (priceMismatch) {
+    if (!safetyUnavailable.includes(mismatchNote)) safetyUnavailable.push(mismatchNote);
+    if (!oppUnavailable.includes(mismatchNote)) oppUnavailable.push(mismatchNote);
+  }
   return {
     mint: token.mint,
     symbol: token.symbol,
@@ -489,7 +502,7 @@ function tokenOutputFromScored(token: ScoredToken): TokenOutputBase {
             confidence: safety.confidence,
             dangers: [...safety.dangers],
             reasons: [...safety.reasons],
-            unavailable: [...safety.unavailable],
+            unavailable: safetyUnavailable,
           },
     opportunity:
       token.opportunity === undefined
@@ -499,7 +512,7 @@ function tokenOutputFromScored(token: ScoredToken): TokenOutputBase {
             confidence: token.opportunity.confidence,
             fading: token.opportunity.fading,
             reasons: [...token.opportunity.reasons],
-            unavailable: [...token.opportunity.unavailable],
+            unavailable: oppUnavailable,
             components: token.opportunity.components.map((c) => ({ key: c.key, reason: c.reason, score: c.score })),
           },
     trendingRank: token.trendingRank ?? null,

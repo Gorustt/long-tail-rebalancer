@@ -300,6 +300,12 @@ limits) and are not changed after seeing data.
   confidence. Below 50% the token is labelled **"Low confidence ·
   not enough data"**. Metrics are split per confidence group
   (<50% vs ≥50%), and per scoring depth (full vs light).
+- **Same-pool price rule**: price, liquidity and volume are always read
+  from ONE pool — the primary pool (largest reserve among live pools;
+  a graduated bonding curve with $0 reserve is never primary). The
+  token-endpoint price is kept only for audit; if the two prices differ
+  by more than 2× the row is flagged "price source mismatch" and
+  confidence is lowered (never Safety).
 - **Low-confidence guard (d1-v2)**: when Safety or Opportunity
   confidence is below 50%, the decision is **Not enough data** —
   never an allow — and the card lists what was not checked. A
@@ -311,24 +317,24 @@ limits) and are not changed after seeing data.
 
 ### Backtest results
 
-Measured 2026-12-05 ~11:35 WIB with `npm run backtest` (reproducible:
+Measured 2026-12-05 ~14:35 WIB with `npm run backtest` (reproducible:
 it reads `state/flags`, `state/outcomes`, `state/universe` and
-verifies the flag hash chain first — chain PASS, 90 flag rows).
-Window 01:25–13:09 WIB, 5,649 universe rows, 435 outcome rows.
-Latest outcomes: RUN 3 · RUG 10 · PENDING 71 · EXPIRED 0.
-Outcome checker **v3** on all 84 rows used (the v2 rows are
+verifies the flag hash chain first — chain PASS, 98 flag rows).
+Window 01:25–14:10 WIB, 6,347 universe rows, 472 outcome rows.
+Latest outcomes: RUN 3 · RUG 13 · PENDING 76 · EXPIRED 0.
+Outcome checker **v3** on all 92 rows used (the v2 rows are
 archived in `state/outcomes-archive-v2/`).
 N < 30 shows "Collecting data" and no percentage, per the locked
 rule. Light scoring: 0 flags in the live log (Analyst = full).
 
 | Preset | N flags | N resolved | Precision (RUN rate) | Median lead | Late | RUGs avoided | False blocks |
 |---|---|---|---|---|---|---|---|
-| Safe | 10 | 2 | Collecting data · N=10 | 95 min (1 RUN) | 0 | 0 | 0 |
-| Balanced | 23 | 2 | Collecting data · N=23 | 95 min (1 RUN) | 0 | 0 | 0 |
-| Degen | 56 | 9 | 11.1% | 95 min (1 RUN) | 0 | 0 | 0 |
+| Safe | 10 | 3 | Collecting data · N=10 | 95 min (1 RUN) | 0 | 0 | 0 |
+| Balanced | 23 | 3 | Collecting data · N=23 | 95 min (1 RUN) | 0 | 0 | 0 |
+| Degen | 64 | 10 | 10.0% | 95 min (1 RUN) | 0 | 0 | 0 |
 
-Recall: 27 universe RUNs (2x in 24h), 1 flagged before the
-crossing — Collecting data · N=27. Random baseline 0.0% (n=90,
+Recall: 36 universe RUNs (2x in 24h), 2 flagged before the
+crossing — 5.6%. Random baseline 1.0% (n=98,
 seeded); CoinGecko trending baseline Collecting data · N=29.
 
 **RUG audit (2026-12-05, checker v1 → v2):** the v1 backtest
@@ -356,14 +362,14 @@ range in the bucket containing the flag (more than 2x outside it
 means a different pool), and on a switch also refuses a first
 candle opening far above the flag price. After the fix and
 re-computation (v2 rows archived): 3 RUNs (SQI only, peak 2.2x,
-lead 95 min), Degen precision 11.1%. SQI's RUN is real — its flag
+lead 95 min), Degen precision 10.0%. SQI's RUN is real — its flag
 price is within 7% of its pool's price in the flag bucket, and it
 rose gradually to 2.2x over 170 min. Caught early is now 3 rows
 (SQI safe/balanced/degen), all-time, newest first in the Chat hero.
 
-Low-confidence Degen flags that later RUGged: 8 — wind, FLOBSTR,
+Low-confidence Degen flags that later RUGged: 9 — wind, FLOBSTR,
 QEPE (+125 min), GTAVI, P=NIS (+5 min), ROSES (+5 min), CASSIE
-(+5 min), bro (+5 min). All 8 had Safety or Opportunity confidence
+(+5 min), bro (+5 min), VALUABLE (+20 min). All 9 had Safety or Opportunity confidence
 below 50: under d1-v2 the chat refuses these as "Not enough data"
 instead of allowing them. The claim holds on the verified real RUGs;
 the 3 removed cases were artifacts of the same thin-data problem
@@ -374,8 +380,8 @@ BB84: flagged 01:25 WIB (Balanced + Degen; Safe blocked), Safety
 1.1x, late=false. "Caught early" not established — the +24h
 window closes ~01:25 WIB 6 Dec.
 
-Quota: 4,823 / 500,000 credits used this month (1.0%). Projected
-monthly 47.2% at the measured flag rate (183.9/day) and 45.4% at
+Quota: 5,521 / 500,000 credits used this month (1.1%). Projected
+monthly 47.3% at the measured flag rate (184.5/day) and 45.4% at
 the 160/day design figure — both under the 70% cap.
 
 ## Safety & keys

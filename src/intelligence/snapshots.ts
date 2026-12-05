@@ -31,6 +31,12 @@ export interface SnapshotRow {
   /** Graduation % while on the bonding curve; null otherwise. */
   graduationPct: number | null;
   priceUsd: number | null;
+  /**
+   * Token-endpoint price (price_usd) kept for audit alongside the
+   * primary-pool priceUsd (same-pool rule, 2026-12-05). Null when the
+   * token endpoint was not fetched (trending-light path).
+   */
+  tokenPriceUsd?: number | null;
   volumeH24Usd: number | null;
   liquidityUsd: number | null;
   holders: number | null;
@@ -59,6 +65,11 @@ export interface SnapshotRow {
    * this field.
    */
   scoring?: 'full' | 'light';
+  /**
+   * Score flags (e.g. PRICE_SOURCE_MISMATCH, DATA_DIVERGENCE) — shown
+   * in Radar's Why column. Omitted when empty so old rows stay valid.
+   */
+  flags?: string[];
 }
 
 export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] {
@@ -71,9 +82,12 @@ export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] 
     phase: t.phase ?? 'other',
     graduationPct: t.graduationPct ?? null,
     priceUsd: t.facts.priceUsd,
+    tokenPriceUsd: t.facts.tokenPriceUsd ?? null,
     volumeH24Usd: t.facts.volumeH24Usd,
     liquidityUsd: t.facts.totalReserveUsd,
     holders: t.facts.holderCount,
+    /** Score flags (e.g. PRICE_SOURCE_MISMATCH) — shown in Radar's Why column. */
+    flags: t.flags.length > 0 ? [...t.flags] : undefined,
     safety: t.safety?.score ?? null,
     safetyConfidence: t.safety?.confidence ?? null,
     opportunity: t.opportunity?.score ?? null,

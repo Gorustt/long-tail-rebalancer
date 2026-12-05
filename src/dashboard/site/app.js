@@ -419,6 +419,11 @@
         var trend = t.trendingRank !== null ? ' · Trending #' + t.trendingRank : '';
         var flag = flagReason[t.mint];
         var why = flag ? esc(flag.reason || 'Flagged') : '—';
+        // Same-pool rule: a price source mismatch is shown in Why even
+        // when the token was never flagged.
+        if (t.flags && t.flags.indexOf('PRICE_SOURCE_MISMATCH') !== -1) {
+          why = (why === '—' ? '' : why + ' · ') + 'Price source mismatch';
+        }
         var vol = t.volumeH24Usd !== null ? t.volumeH24Usd : t.tradeVolumeUsd;
         return '<tr><td><div class="tok"><i style="background:' + colors[i % colors.length] + '">' + esc(initials) + '</i><div><b>' + esc(t.symbol || t.mint.slice(0, 8)) + '</b><small>' + esc(phase) + esc(trend) + '</small></div></div></td>' +
           '<td>' + scorePill(t.safety, t.safetyConfidence) + '</td>' +

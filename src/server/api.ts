@@ -11,8 +11,8 @@ import { ChatLimits } from '../chat/limits';
 import { getChatProvider, type ChatProvider } from '../chat/provider';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
-import { valueOr } from '../util/env';
-import { AnalyzeRateLimiter, handleRequest, type ServerDeps } from './routes';
+import { valueOr, envInt } from '../util/env';
+import { AnalyzeRateLimiter, ChatRateLimiter, CHAT_RATE_LIMIT_PER_MINUTE, handleRequest, type ServerDeps } from './routes';
 
 export interface GuardianServerOptions {
   stateDir?: string;
@@ -40,6 +40,12 @@ export interface GuardianServerOptions {
    */
   analyzeClient?: CoinGeckoClient | null;
   analyzeConnection?: AccountInfoReader | null;
+  /**
+   * Per-IP POST /api/chat limit (requests/minute). Overrides the
+   * CHAT_RATE_LIMIT_PER_MIN env var when set. 0 disables the
+   * limiter. Default: env CHAT_RATE_LIMIT_PER_MIN, else 0 (off).
+   */
+  chatRateLimitPerMin?: number;
 }
 
 /**
@@ -61,6 +67,10 @@ export function createGuardianServer(opts: GuardianServerOptions): http.Server {
   const chatLimits = opts.chatLimits ?? new ChatLimits();
   const provider = opts.provider !== undefined ? opts.provider : getChatProvider();
   const demoMode = opts.demoMode ?? false;
+  // Per-IP chat rate limit (public tunnel guard, owner 2026-12-05):
+  // env CHAT_RATE_LIMIT_PER_MIN, default 0 (off). The tunnel server
+  // runs with 10; local use is unaffected.
+  const chatRateLimitPerMin = opts.chatRateLimitPerMin ?? envInt('CHAT_RATE_LIMIT_PER_MIN', 0);
   const deps: ServerDeps = {
     stateDir,
     analysisDir: path.join(stateDir, 'analysis'),
@@ -69,6 +79,11 @@ export function createGuardianServer(opts: GuardianServerOptions): http.Server {
     chatLimits,
     provider,
     analyzeLimiter: new AnalyzeRateLimiter(),
+    chatLimiter: new ChatRateLimiter(
+      Number.isInteger(chatRateLimitPerMin) && chatRateLimitPerMin > 0
+        ? chatRateLimitPerMin
+        : 0,
+    ),
     dashboardDir: path.join(process.cwd(), 'src', 'dashboard', 'site'),
     demoMode,
     analyzeOrigin: opts.analyzeOrigin,

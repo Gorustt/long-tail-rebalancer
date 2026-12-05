@@ -1826,11 +1826,16 @@ test('T50: failed-fetch firstSeenAt persists — the mint is in the checkpoint; 
   assert.ok(cp.firstSeen[bad.mint], 'fetch-failed mint recorded in the checkpoint');
   assert.ok(!Number.isNaN(Date.parse(cp.firstSeen[bad.mint].firstSeenAt)));
   // (2) Accepted disposition (owner Option 1; Gate 2 test (3)
-  // behaviour): screenedOut with screening reasons (the null
-  // volume/market-cap fail first).
+  // behaviour): screenedOut with screening reasons. Same-pool rule
+  // (2026-12-05): reserve/volume now come from the primary pool,
+  // which falls back to the discovery pool when the per-token pools
+  // fetch fails — so a fully-failed fetch is screened out for the
+  // token-endpoint fields only (market cap unknown), not for volume
+  // or reserve, which the discovery pool does provide. The
+  // disposition (screenedOut, failedMints empty) is unchanged.
   const screened = run.screenedOut.find((s) => s.mint === bad.mint);
   assert.ok(screened, 'fetch-failed mint is screenedOut (owner Option 1; Gate 2 test (3) behaviour)');
-  assert.ok(screened.reasons.some((r) => r === 'volume h24 unknown'));
+  assert.ok(!screened.reasons.some((r) => r === 'volume h24 unknown'), 'volume known from the discovery pool');
   assert.ok(screened.reasons.some((r) => r === 'market cap unknown'));
   // (3) failedMints stays empty — the accepted Gate 2 behaviour.
   assert.deepEqual(run.failedMints, []);
@@ -2533,4 +2538,122 @@ test('T72: runRadar fails after the guard returned a persistWarning → warning 
     console.error = origError;
     restore();
   }
+});
+
+// ------------------------------------------------- Same-pool price rule
+// (2026-12-05, Part B): price, liquidity and volume come from ONE
+// pool — the primary pool (largest reserve among live pools) — never
+// from the token-endpoint aggregates, which can be a different market
+// after a pump.fun graduation (the VIDA artifact: bonding-curve price
+// $0.00000606 paired with the Raydium pool at $0.0272).
+
+/** Per-token routes for a token with a custom token-endpoint price and custom pools. */
+function addSamePoolTokenRoutes(
+  routes: Map<string, unknown>,
+  t: FixtureToken,
+  tokenPriceUsd: number,
+  pools: Record<string, unknown>[],
+  primaryPoolAddress: string,
+): void {
+  routes.set(`/onchain/networks/solana/tokens/${t.mint}`, tokenBody(t.mint, {
+    address: t.mint,
+    name: `${t.symbol} Token`,
+    symbol: t.symbol,
+    price_usd: tokenPriceUsd,
+    fdv_usd: (t.mcap ?? 1_000_000) * 1.4,
+    market_cap_usd: t.mcap ?? 1_000_000,
+    total_reserve_in_usd: t.reserve ?? 600_000,
+    volume_usd: { h24: String(t.volume ?? 100_000) },
+  }));
+  routes.set(`/onchain/networks/solana/tokens/${t.mint}/pools`, poolsBody(pools));
+  routes.set(`/onchain/networks/solana/tokens/${t.mint}/top_holders`, holdersBody([10, 5, 4, 3, 2, 2, 1.5, 1, 0.8, 0.7]));
+  routes.set(`/onchain/networks/solana/tokens/${t.mint}/holders_chart`, chartBody([['2026-11-25T00:00:00Z', 100_000], ['2026-12-02T00:00:00Z', 98_000]]));
+  routes.set(`/onchain/networks/solana/pools/${primaryPoolAddress}/ohlcv/day`, ohlcvBody([[1796169600, 0.0009, 0.0011, 0.0008, 0.001, 1_000_000]]));
+  routes.set(`/onchain/networks/solana/pools/${primaryPoolAddress}/trades`, tradesBody());
+}
+
+function samePoolAttrs(address: string, createdAt: string, priceUsd: number, reserveUsd: number, volumeH24: number, uniqueTraders: number): Record<string, unknown> {
+  return {
+    address,
+    name: `SP / SOL`,
+    pool_created_at: createdAt,
+    base_token_price_usd: String(priceUsd),
+    reserve_in_usd: reserveUsd,
+    fdv_usd: 1_400_000,
+    market_cap_usd: 1_000_000,
+    price_change_percentage: { h1: '2', h24: '10' },
+    volume_usd: { h24: volumeH24 },
+    transactions: { h24: { buys: 1000, sells: 800, unique_traders: uniqueTraders } },
+  };
+}
+
+test('SP1: graduated token (curve $0 + Raydium pool) — price, liquidity and pool come from the Raydium pool, token-endpoint price kept for audit', async () => {
+  const t = fixtureToken('SP1GRAD', 'PoolSP1CURVE', '2026-12-02T09:00:00Z', { reserve: 0, mcap: 1_000_000, volume: 100_000 });
+  const routes = new Map<string, unknown>();
+  routes.set('/onchain/networks/solana/trending_pools', emptyDiscoveryBody());
+  routes.set('/onchain/networks/solana/new_pools', discoveryBody([t]));
+  const curve = samePoolAttrs('PoolSP1CURVE', '2026-12-02T09:00:00Z', 0.00000606, 0, 1000, 12);
+  const raydium = samePoolAttrs('PoolSP1RAYD', '2026-12-02T09:30:00Z', 0.0272, 333_000, 100_000, 500);
+  // Token endpoint returns the STALE curve price, as in the VIDA case.
+  addSamePoolTokenRoutes(routes, t, 0.00000606, [curve, raydium], 'PoolSP1RAYD');
+  const run = await runRadar(new CoinGeckoClient(new StubTransport(routes)), { nowMs: NOW });
+  const scored = run.snapshot.tokens.find((x) => x.mint === t.mint);
+  assert.ok(scored, 'graduated token scored');
+  // Primary pool is the live Raydium pool, never the $0 curve.
+  assert.equal(scored.primaryPool, 'PoolSP1RAYD');
+  // Price, liquidity and volume are the Raydium pool's own values.
+  assert.equal(scored.facts.priceUsd, 0.0272);
+  assert.equal(scored.facts.totalReserveUsd, 333_000);
+  assert.equal(scored.facts.volumeH24Usd, 100_000);
+  // The token-endpoint (curve) price is kept for audit only.
+  assert.equal(scored.facts.tokenPriceUsd, 0.00000606);
+});
+
+test('SP2: >2x price mismatch — PRICE_SOURCE_MISMATCH flag, confidence lowered (never Safety), reason recorded', async () => {
+  const build = (tokenPriceUsd: number): Map<string, unknown> => {
+    const t = fixtureToken('SP2GRAD', 'PoolSP2CURVE', '2026-12-02T09:00:00Z', { reserve: 0, mcap: 1_000_000, volume: 100_000 });
+    const routes = new Map<string, unknown>();
+    routes.set('/onchain/networks/solana/trending_pools', emptyDiscoveryBody());
+    routes.set('/onchain/networks/solana/new_pools', discoveryBody([t]));
+    const curve = samePoolAttrs('PoolSP2CURVE', '2026-12-02T09:00:00Z', 0.00000606, 0, 1000, 12);
+    const raydium = samePoolAttrs('PoolSP2RAYD', '2026-12-02T09:30:00Z', 0.0272, 333_000, 100_000, 500);
+    addSamePoolTokenRoutes(routes, t, tokenPriceUsd, [curve, raydium], 'PoolSP2RAYD');
+    return routes;
+  };
+  // Mismatched: token endpoint $0.00000606 vs pool $0.0272 (>2x).
+  const mismatched = await runRadar(new CoinGeckoClient(new StubTransport(build(0.00000606))), { nowMs: NOW });
+  const bad = mismatched.snapshot.tokens.find((x) => x.symbol === 'SP2GRAD');
+  assert.ok(bad, 'mismatched token scored');
+  assert.ok(bad.flags.includes('PRICE_SOURCE_MISMATCH'), `mismatch flag present: ${bad.flags.join(', ')}`);
+  assert.ok(bad.missing.some((m) => m.startsWith('price source mismatch:')), `mismatch reason recorded: ${bad.missing.join(' | ')}`);
+  // Matching: token endpoint $0.0272 agrees with the pool — no flag.
+  const matched = await runRadar(new CoinGeckoClient(new StubTransport(build(0.0272))), { nowMs: NOW });
+  const good = matched.snapshot.tokens.find((x) => x.symbol === 'SP2GRAD');
+  assert.ok(good, 'matching token scored');
+  assert.ok(!good.flags.includes('PRICE_SOURCE_MISMATCH'), `no mismatch flag when prices agree: ${good.flags.join(', ')}`);
+  // Confidence is lowered by the mismatch (divergent agreement factor
+  // 0.5 vs agree 1.0, all 7 required fields present: 50 vs 100).
+  assert.ok(bad.confidencePct < good.confidencePct, `mismatch confidence ${bad.confidencePct} < matching ${good.confidencePct}`);
+  assert.equal(bad.confidencePct, 50);
+  assert.equal(good.confidencePct, 100);
+  // Safety is never lowered by the mismatch: the Safety score is the
+  // same in both runs (it does not depend on the price source).
+  assert.equal(bad.safety?.score ?? null, good.safety?.score ?? null);
+});
+
+test('SP3: normal token (single pool, prices agree) — price from the pool, no mismatch flag, confidence unchanged', async () => {
+  const t = fixtureToken('SP3NORM', 'PoolSP3P01', '2026-12-02T09:00:00Z', { reserve: 600_000, mcap: 1_000_000, volume: 100_000 });
+  const routes = new Map<string, unknown>();
+  routes.set('/onchain/networks/solana/trending_pools', emptyDiscoveryBody());
+  routes.set('/onchain/networks/solana/new_pools', discoveryBody([t]));
+  const pool = samePoolAttrs('PoolSP3P01', '2026-12-02T09:00:00Z', 0.001, 600_000, 100_000, 500);
+  addSamePoolTokenRoutes(routes, t, 0.001, [pool], 'PoolSP3P01');
+  const run = await runRadar(new CoinGeckoClient(new StubTransport(routes)), { nowMs: NOW });
+  const scored = run.snapshot.tokens.find((x) => x.mint === t.mint);
+  assert.ok(scored, 'normal token scored');
+  assert.equal(scored.primaryPool, 'PoolSP3P01');
+  assert.equal(scored.facts.priceUsd, 0.001);
+  assert.equal(scored.facts.tokenPriceUsd, 0.001);
+  assert.ok(!scored.flags.includes('PRICE_SOURCE_MISMATCH'), `no mismatch flag: ${scored.flags.join(', ')}`);
+  assert.equal(scored.confidencePct, 100);
 });

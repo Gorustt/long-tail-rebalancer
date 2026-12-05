@@ -38,6 +38,8 @@ export interface RadarToken {
   opportunityConfidence: number | null;
   scoring: 'full' | 'light';
   trendingRank: number | null;
+  /** Score flags (e.g. PRICE_SOURCE_MISMATCH) — shown in Radar's Why column. */
+  flags?: string[];
   /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
   ageHours: number | null;
   ts: string;
@@ -202,6 +204,7 @@ export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarDa
       opportunityConfidence: r.opportunityConfidence,
       scoring: (r as { scoring?: 'full' | 'light' }).scoring ?? 'full',
       trendingRank: r.trendingRank ?? null,
+      flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
       ts: r.ts,
     }))

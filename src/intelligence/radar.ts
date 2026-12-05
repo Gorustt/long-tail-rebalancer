@@ -543,6 +543,25 @@ function largestPool(pools: PoolData[]): PoolData | null {
   return pools.find((p) => p.address !== null) ?? null;
 }
 
+/**
+ * Primary pool rule (same-pool price rule, 2026-12-05): the largest
+ * reserve among LIVE pools (reserveUsd > 0). A graduated bonding
+ * curve has $0 reserve, so it is never primary when a live pool
+ * exists — its price is the pre-migration curve price, not the live
+ * market price (the VIDA artifact: curve price $0.00000606 paired
+ * with the Raydium pool at $0.0272). When no live pool exists (a
+ * pure bonding-curve token with no AMM pool yet), fall back to the
+ * largest reserve overall — the curve itself, the only market there
+ * is. Price, liquidity and volume are all read from this one pool.
+ */
+function primaryPool(pools: PoolData[]): PoolData | null {
+  const live = pools.filter((p) => p.address !== null && p.reserveUsd !== null && p.reserveUsd > 0);
+  if (live.length > 0) {
+    return live.reduce((a, b) => ((b.reserveUsd as number) > (a.reserveUsd as number) ? b : a));
+  }
+  return largestPool(pools);
+}
+
 function oldestPool(pools: PoolData[]): PoolData | null {
   const dated = pools.filter((p) => p.address !== null && p.createdAt !== null);
   if (dated.length === 0) return null;
@@ -613,7 +632,7 @@ async function fetchOneToken(
     note('holders_chart', chartR.reason);
   }
   const pools = ds.pools.length > 0 ? ds.pools : [candidate.discoveryPool];
-  const primary = largestPool(pools);
+  const primary = primaryPool(pools);
   if (primary?.address) {
     try {
       const ohlcv = await fetchPoolOhlcv(client, primary.address);
@@ -725,15 +744,26 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
   const { candidate } = ds;
   const nowIso = new Date(nowMs).toISOString();
   const pools = ds.pools.length > 0 ? ds.pools : [candidate.discoveryPool];
-  const primary = largestPool(pools);
+  const primary = primaryPool(pools);
   const oldest = oldestPool(pools);
   const token = ds.token;
 
   // Facts (all from CoinGecko responses; null = missing, never guessed).
-  const priceUsd = token?.priceUsd ?? null;
+  // Same-pool price rule (2026-12-05): price, liquidity and volume all
+  // come from ONE pool — the primary pool — never from the
+  // token-endpoint aggregates, which can be a different market after a
+  // pump.fun graduation (the VIDA artifact: bonding-curve price
+  // $0.00000606 paired with the Raydium pool at $0.0272). The token
+  // endpoint is kept as tokenPriceUsd for audit only. Each pool value
+  // falls back to its token-endpoint aggregate only when the primary
+  // pool carries no value at all (then there is nothing to compare,
+  // so no mismatch is raised).
+  const poolPriceUsd = primary?.priceUsd ?? null;
+  const tokenPriceUsd = token?.priceUsd ?? null;
+  const priceUsd = poolPriceUsd ?? tokenPriceUsd ?? null;
   const marketCapUsd = token?.marketCapUsd ?? null;
-  const totalReserveUsd = token?.totalReserveUsd ?? null;
-  const volumeH24 = token?.volumeH24 ?? null;
+  const totalReserveUsd = primary?.reserveUsd ?? token?.totalReserveUsd ?? null;
+  const volumeH24 = primary?.volumeH24 ?? token?.volumeH24 ?? null;
   const holdersList = ds.holders?.holders ?? [];
   const top10Sum = holdersList.length > 0
     ? Math.round(holdersList.reduce((s, h) => s + h.percentage, 0) * 10000) / 10000
@@ -877,12 +907,27 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
       hasDivergence = true;
     }
   }
+  // Price source mismatch (same-pool rule, 2026-12-05): the primary
+  // pool's price and the token-endpoint price must agree within 2x.
+  // A larger gap means the two sources are different markets (a
+  // graduated bonding curve + its Raydium pool). It lowers confidence
+  // via the divergent agreement factor (never Safety) and is recorded
+  // as a flag + reason. Only checked when both prices are present.
+  const priceMismatch =
+    poolPriceUsd !== null &&
+    tokenPriceUsd !== null &&
+    (poolPriceUsd > tokenPriceUsd * 2 || tokenPriceUsd > poolPriceUsd * 2);
+  if (priceMismatch) {
+    agreement = 'divergent';
+    hasDivergence = true;
+  }
   const confidencePct = computeConfidence(requiredPresent, agreement);
   const confidenceBand = confidencePct < 50 ? 'INSUFFICIENT_DATA' : confidencePct < 70 ? 'LOW_CONFIDENCE' : 'FULL';
 
   const lifecycle = lifecycleStage(poolCreatedAt, nowMs);
   const flags: string[] = [];
   if (hasDivergence) flags.push('DATA_DIVERGENCE');
+  if (priceMismatch) flags.push('PRICE_SOURCE_MISMATCH');
   if (poolCount === 1) flags.push('SINGLE_POOL');
   if (ds.fetchErrors.length > 0) flags.push('PARTIAL_FETCH');
   if (phase === 'bonding-curve') flags.push('BONDING_CURVE');
@@ -899,8 +944,13 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
       `provenance incomplete: discovery pool used but ${ds.discoverySource ?? 'discovery'} timestamp unavailable.`,
     );
   }
-  if (totalReserveUsd === null && screenReserve !== null) {
-    missing.push('total_reserve_in_usd missing on token — screening reserve taken from largest pool.');
+  // Same-pool rule: a price source mismatch is a data-quality note,
+  // not a missing field — it is recorded here so the history row and
+  // the decision card can show why confidence was lowered.
+  if (priceMismatch) {
+    missing.push(
+      `price source mismatch: primary pool price $${poolPriceUsd} vs token-endpoint price $${tokenPriceUsd} (>2x) — confidence lowered, Safety unchanged.`,
+    );
   }
 
   const computableScores = components.filter((c) => c.status === 'COMPUTABLE' && c.score !== null).map((c) => c.score as number);
@@ -947,6 +997,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
     missing,
     facts: {
       priceUsd,
+      tokenPriceUsd,
       marketCapUsd,
       totalReserveUsd,
       volumeH24Usd: volumeH24,
@@ -1222,7 +1273,7 @@ export async function runRadar(
         ds.history = historyByMint.get(c.mint) ?? [];
         if (opts.rpc) {
           const pools = ds.pools.length > 0 ? ds.pools : [c.discoveryPool];
-          const primaryPool = largestPool(pools);
+          const primary = primaryPool(pools);
           // Young = bonding curve or pool age < 1h (the early-buyer
           // signal only applies to young tokens).
           const launchpad = ds.token?.launchpad ?? null;
@@ -1233,10 +1284,12 @@ export async function runRadar(
           const isYoung = isBonding || (ageHours !== null && ageHours < 1);
           const gathered = await gatherSafety({
             mint: c.mint,
-            primaryPoolAddress: primaryPool?.address ?? null,
-            primaryPoolDexId: primaryPool?.dexId ?? null,
+            primaryPoolAddress: primary?.address ?? null,
+            primaryPoolDexId: primary?.dexId ?? null,
             holders: ds.holders,
-            totalReserveUsd: ds.token?.totalReserveUsd ?? null,
+            // Same-pool rule: the Safety liquidity input is the primary
+            // pool's reserve, not the token-endpoint aggregate.
+            totalReserveUsd: primary?.reserveUsd ?? ds.token?.totalReserveUsd ?? null,
             rpc: opts.rpc,
             config: radarConfig,
             earlyTrades: ds.earlyTrades ?? null,

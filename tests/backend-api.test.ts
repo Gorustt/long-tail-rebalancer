@@ -46,7 +46,7 @@ interface Started {
   close: () => Promise<void>;
 }
 
-async function startServer(opts: { providerText?: string; analyzeClient?: CoinGeckoClient | null; analyzeConnection?: AccountInfoReader | null } = {}): Promise<Started> {
+async function startServer(opts: { providerText?: string; analyzeClient?: CoinGeckoClient | null; analyzeConnection?: AccountInfoReader | null; chatRateLimitPerMin?: number } = {}): Promise<Started> {
   // The fixture state is synthetic demo data, so the server is
   // created with explicit demoMode: true (Stage D follow-up) —
   // the directory name is incidental and classifies nothing.
@@ -126,7 +126,7 @@ async function startServer(opts: { providerText?: string; analyzeClient?: CoinGe
     model: 'fake-test-model',
     complete: async () => opts.providerText ?? 'fake provider answer',
   };
-  const server = createGuardianServer({ stateDir, policyPath, analysisConfigPath, chatLimits: limits, provider, demoMode: true, analyzeOrigin: 'fixture', analyzeClient: opts.analyzeClient ?? undefined, analyzeConnection: opts.analyzeConnection ?? undefined });
+  const server = createGuardianServer({ stateDir, policyPath, analysisConfigPath, chatLimits: limits, provider, demoMode: true, analyzeOrigin: 'fixture', analyzeClient: opts.analyzeClient ?? undefined, analyzeConnection: opts.analyzeConnection ?? undefined, chatRateLimitPerMin: opts.chatRateLimitPerMin });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
   const address = server.address();
   assert.ok(address !== null && typeof address === 'object', 'server must be listening');
@@ -143,7 +143,7 @@ async function startServer(opts: { providerText?: string; analyzeClient?: CoinGe
   };
 }
 
-async function call(port: number, method: string, p: string, body?: unknown, rawBody?: string): Promise<{ status: number; text: string; json: Record<string, unknown> | null }> {
+async function call(port: number, method: string, p: string, body?: unknown, rawBody?: string, extraHeaders?: Record<string, string>): Promise<{ status: number; text: string; json: Record<string, unknown> | null }> {
   return new Promise((resolve, reject) => {
     // Node's http client does not set Content-Length automatically
     // for DELETE, so a DELETE with a body arrives unframed: the
@@ -152,7 +152,7 @@ async function call(port: number, method: string, p: string, body?: unknown, raw
     // Set it explicitly so every request with a body is well-formed
     // and the server can read (and drain) it.
     const payload = rawBody !== undefined ? rawBody : body !== undefined ? JSON.stringify(body) : undefined;
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(extraHeaders ?? {}) };
     if (payload !== undefined) headers['Content-Length'] = String(Buffer.byteLength(payload));
     const req = http.request(
       { host: '127.0.0.1', port, path: p, method, headers },
@@ -279,6 +279,65 @@ test('POST /api/chat: limit reached -> 429 with a fallback answer', async () => 
     assert.ok(typeof r.json.answer === 'string' && (r.json.answer as string).length > 0, 'fallback answer included');
     assert.ok(!(r.json.answer as string).includes('must NOT appear when limited'), 'limited answer must come from the rules fallback, not the provider');
     assert.equal(r.json.engine, 'rules');
+  } finally {
+    await s.close();
+  }
+});
+
+test('POST /api/chat: per-IP rate limit (public tunnel guard) — 2/min/IP, other IP unaffected', async () => {
+  // A small limit (2) keeps the test fast; production runs with 10
+  // while the public tunnel is up (CHAT_RATE_LIMIT_PER_MIN=10).
+  // Distinct visitors are simulated with CF-Connecting-IP, the
+  // header Cloudflare sets itself (not spoofable by the visitor).
+  const s = await startServer({ providerText: 'provider answer', chatRateLimitPerMin: 2 });
+  try {
+    const ipA = { 'CF-Connecting-IP': '1.2.3.4' };
+    const ipB = { 'CF-Connecting-IP': '5.6.7.8' };
+    const q = { question: 'What is the status?', mint: MINT_A };
+    const first = await call(s.port, 'POST', '/api/chat', q, undefined, ipA);
+    assert.equal(first.status, 200, 'first request from IP A is allowed');
+    const second = await call(s.port, 'POST', '/api/chat', q, undefined, ipA);
+    assert.equal(second.status, 200, 'second request from IP A is allowed');
+    const third = await call(s.port, 'POST', '/api/chat', q, undefined, ipA);
+    assert.equal(third.status, 429, 'third request from IP A in the same minute is rate-limited');
+    assert.equal(third.json?.error, 'CHAT_RATE_LIMITED');
+    // A different IP has its own bucket.
+    const other = await call(s.port, 'POST', '/api/chat', q, undefined, ipB);
+    assert.equal(other.status, 200, 'a different IP is not affected by IP A hitting the limit');
+  } finally {
+    await s.close();
+  }
+});
+
+test('POST /api/chat: loopback peer without CF-Connecting-IP shares one bucket (SSH tunnel)', async () => {
+  // An SSH remote-forward (e.g. Pinggy) does not set a trustworthy
+  // XFF, so a visitor could spoof XFF to escape the bucket. A
+  // loopback peer without CF-Connecting-IP is therefore keyed by
+  // the peer address itself: all tunnel traffic shares one bucket.
+  const s = await startServer({ providerText: 'provider answer', chatRateLimitPerMin: 2 });
+  try {
+    const q = { question: 'What is the status?', mint: MINT_A };
+    const spoofA = { 'X-Forwarded-For': '1.2.3.4' };
+    const spoofB = { 'X-Forwarded-For': '5.6.7.8' };
+    const first = await call(s.port, 'POST', '/api/chat', q, undefined, spoofA);
+    assert.equal(first.status, 200, 'first request is allowed');
+    const second = await call(s.port, 'POST', '/api/chat', q, undefined, spoofB);
+    assert.equal(second.status, 200, 'second request (different spoofed XFF) is allowed');
+    const third = await call(s.port, 'POST', '/api/chat', q, undefined, spoofA);
+    assert.equal(third.status, 429, 'third request is rate-limited: loopback peers share one bucket regardless of XFF');
+    assert.equal(third.json?.error, 'CHAT_RATE_LIMITED');
+  } finally {
+    await s.close();
+  }
+});
+
+test('POST /api/chat: no rate limit when CHAT_RATE_LIMIT_PER_MIN is unset (local use)', async () => {
+  const s = await startServer({ providerText: 'provider answer' });
+  try {
+    for (let i = 0; i < 5; i++) {
+      const r = await call(s.port, 'POST', '/api/chat', { question: 'What is the status?', mint: MINT_A });
+      assert.equal(r.status, 200, `request ${i + 1} is allowed with the limiter off`);
+    }
   } finally {
     await s.close();
   }
