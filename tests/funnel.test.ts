@@ -222,6 +222,8 @@ function fakeClient(tier: 'pro' | 'demo' = 'pro') {
         const key = m[1][0].toLowerCase();
         if (m[2] === 'info') return { data: { attributes: { holders: { count: '500', distribution_percentage: { top_10: '35' } }, developer_holding_percentage: key === 'c' ? '20' : '1', mint_authority: 'no', freeze_authority: 'no', is_honeypot: 'unknown' } } };
         if (m[2] === 'top_holders') return holdersBody(18);
+        // Live, holders_chart rejects days=1 (5 Dec); it takes 7, 30 or max.
+        if (q?.days !== '7') throw new Error('CoinGecko request rejected');
         return chart(key === 'e' ? 2 : 30);
       }
       const t = /pools\/(\w+)\/trades$/.exec(p);

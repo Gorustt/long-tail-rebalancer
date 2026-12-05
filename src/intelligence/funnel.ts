@@ -590,7 +590,7 @@ export async function runFunnel(args: {
     } else if (chartCalls < o.maxChartCalls && left() > 0) {
       chartCalls += 1;
       try {
-        r.growth = holderGrowth(parseHoldersChart(await get(`/onchain/networks/solana/tokens/${r.c.mint}/holders_chart`, { days: '1' })), o.holderGrowthLookbackMinutes, at);
+        r.growth = holderGrowth(parseHoldersChart(await get(`/onchain/networks/solana/tokens/${r.c.mint}/holders_chart`, { days: '7' })), o.holderGrowthLookbackMinutes, at);
         cache.growth[r.c.mint] = r.growth;
       } catch (err) {
         notes.push(`holders chart ${r.c.symbol ?? r.c.mint.slice(0, 6)}: ${(err as Error).message.slice(0, 40)}`);
