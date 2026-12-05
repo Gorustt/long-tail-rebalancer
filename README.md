@@ -406,6 +406,19 @@ Quota: 5,521 / 500,000 credits used this month (1.1%). Projected
 monthly 47.3% at the measured flag rate (184.5/day) and 45.4% at
 the 160/day design figure — both under the 70% cap.
 
+## Guardian Watch (exit alerts before the rug)
+
+Once you hold a token, Guardian Watch checks it every 15 minutes for
+seven rug signs (liquidity pulled, developer selling, top holders
+dumping, sell pressure, price crash, a safety flip, holders leaving),
+all from the CoinGecko onchain API. When it's time to get out it sends
+your own Telegram bot the reasons and a Jupiter quote-only exit price
+(nothing is traded). It watches the radar's public demo bag, tokens you
+hand over after a buy, and optionally a read-only wallet. The rules
+are locked (w1, sha256 anchored on devnet with the log tip) and tested
+on every token the radar flagged: caught rate, false alarms, Wilson 95%
+intervals. Full method and setup: [docs/guardian-watch.md](docs/guardian-watch.md).
+
 ## Data collector (keeps the radar running without a laptop)
 
 `.github/workflows/collect.yml` runs on GitHub Actions every 15
@@ -425,6 +438,8 @@ the logs:
 | `COINGECKO_API_TIER` | variable (`pro` or `demo`) | recommended |
 | `DEVNET_KEYPAIR_JSON` | secret, devnet keypair only | optional (hourly devnet anchor) |
 | `SOLANA_MAINNET_RPC_URL` | secret | optional (read-only checks; a public RPC is used otherwise) |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | secrets | optional (Guardian Watch alerts to your own bot) |
+| `WATCH_WALLET` | secret | optional (a wallet for Guardian Watch, read-only) |
 
 Details and the one-time seed step: [docs/data-collector.md](docs/data-collector.md).
 

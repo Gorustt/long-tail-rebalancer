@@ -16,6 +16,12 @@
 #   4. Exports the judge Snapshot (scripts/export-snapshot.ts) and
 #      commits state + snapshot back to `guardian-data`. Never force-
 #      pushes: a rejected push fails the run and changes nothing.
+#   5. Guardian Watch (src/watch): checks the public demo bag (tokens
+#      the radar flagged) for rug signs, and, when the owner set up
+#      Telegram, the private list (tokens handed over after a buy, and
+#      WATCH_WALLET). Private state never goes to the data branch: it
+#      is kept in the Actions cache, encrypted with a key derived from
+#      TELEGRAM_BOT_TOKEN, and the log prints counts only.
 #
 # Secrets (Settings -> Secrets and variables -> Actions), added by the
 # repo owner only — never committed, never printed (GitHub masks them):
@@ -24,6 +30,9 @@
 #                          (JSON array of 64 numbers). Devnet only.
 #   SOLANA_MAINNET_RPC_URL optional. A read-only mainnet RPC URL for
 #                          the Safety reads; default is the public one.
+#   TELEGRAM_BOT_TOKEN     optional. Guardian Watch alerts (your own bot,
+#   TELEGRAM_CHAT_ID       from @BotFather) and the only chat it obeys.
+#   WATCH_WALLET           optional. A wallet address to watch, read-only.
 # Variable (optional): COINGECKO_API_TIER = pro | demo (unset = auto).
 #   Set it to demo for a free Demo key: the collector then runs every
 #   6 hours instead of every 15 minutes, to stay inside 10,000 calls a month.
@@ -54,7 +63,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 18
     env:
       DATA_BRANCH: guardian-data
       NODE_OPTIONS: '--no-warnings'
@@ -135,6 +144,14 @@ jobs:
           npm ci
           npm run build
 
+      - name: Restore private watch state (encrypted)
+        if: steps.data.outputs.ok == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: _watch-private.enc
+          key: watch-private-none
+          restore-keys: watch-private-
+
       - name: Radar cycle + outcome check
         if: steps.data.outputs.ok == 'true'
         env:
@@ -149,6 +166,47 @@ jobs:
           # A failed cycle is recorded by the radar itself; keep going
           # so whatever it wrote is still saved.
           echo "radar exit code: $rc"
+
+      - name: Guardian Watch (demo bag + private list)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          WATCH_WALLET: ${{ secrets.WATCH_WALLET }}
+          GUARDIAN_DASHBOARD_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+        run: |
+          set +e
+          # Private state only exists when the owner set up their own
+          # Telegram bot: it is the alert channel and the encryption key.
+          if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
+            export WATCH_PRIVATE_DIR="$RUNNER_TEMP/watch-private"
+            mkdir -p "$WATCH_PRIVATE_DIR"
+            if [ -f _watch-private.enc ]; then
+              openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:TELEGRAM_BOT_TOKEN -in _watch-private.enc \
+                | tar -xz -C "$WATCH_PRIVATE_DIR" || echo "private watch state could not be read — starting it fresh"
+            fi
+          else
+            unset WATCH_WALLET
+            echo "::notice::TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set — watching the public demo bag only."
+          fi
+          timeout 3m node dist/src/watch/cli.js --stateDir state
+          echo "watch exit code: $?"
+          if [ -n "${WATCH_PRIVATE_DIR:-}" ]; then
+            rm -f _watch-private.enc
+            tar -cz -C "$WATCH_PRIVATE_DIR" . | openssl enc -e -aes-256-cbc -pbkdf2 -iter 200000 -pass env:TELEGRAM_BOT_TOKEN -out _watch-private.enc
+            rm -rf "$WATCH_PRIVATE_DIR"
+          fi
+          exit 0
+
+      - name: Save private watch state (encrypted)
+        if: steps.data.outputs.ok == 'true' && hashFiles('_watch-private.enc') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: _watch-private.enc
+          key: watch-private-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Hourly devnet anchor of the flag log
         if: steps.data.outputs.ok == 'true'
@@ -176,16 +234,34 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 3m node dist/src/decision/anchor-cli.js state || echo "anchor failed (queued for the next run)"
           rm -f "$KEYFILE"
 
+      - name: Hourly devnet anchor of the watch log
+        if: steps.data.outputs.ok == 'true'
+        env:
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -euo pipefail
+          if [ -z "$DEVNET_KEYPAIR_JSON" ] || [ ! -d state/watch/log ]; then exit 0; fi
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-watch.json"
+          umask 077
+          printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"
+          DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
+          rm -f "$KEYFILE"
+
       - name: Export the judge Snapshot
         if: steps.data.outputs.ok == 'true'
-        run: node dist/scripts/export-snapshot.js --stateDir state --out snapshot
+        run: |
+          node dist/scripts/export-snapshot.js --stateDir state --out snapshot
+          node dist/src/watch/export.js --stateDir state --out snapshot
 
       - name: Commit state + snapshot to the data branch
         if: steps.data.outputs.ok == 'true'
         run: |
           set -euo pipefail
-          # Allowlist only: the radar's data logs, never anything else.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery; do
+          # Allowlist only: the radar's data logs and the PUBLIC watch
+          # (demo bag), never anything else. Private watch state lives in
+          # $RUNNER_TEMP and the encrypted cache, never here.
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"

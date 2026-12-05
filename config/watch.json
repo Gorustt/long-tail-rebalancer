@@ -1,0 +1,69 @@
+{
+  "version": "w1",
+  "comment": "Guardian Watch rules w1. Locked: a change ships as a NEW version (w2) with a changelog line, never as an edit of w1. The sha256 of this file is written on every watch log row and anchored on Solana devnet, so a rule can't be changed after the fact.",
+  "changelog": [
+    "w1 (2026-12-05): first rules. Thresholds were set from the RUG definition the radar already uses (-80% price or -70% liquidity in 6h) and from common rug patterns, BEFORE any replay was run. The replay is a test of w1, not a tuning step."
+  ],
+  "methodology": "Ground truth for the replay: a price rug = the pool's low reaches 20% of the buy price within 6h of the radar flag (the price leg of the radar's own RUG rule). Caught = EXIT fired at a check that came before that point. False alarm = EXIT fired on a token that never rugged. Both rates carry a Wilson 95% interval and are shown for the earlier half and the later half of the flags (by flag time), so a rule that only worked once shows. Rugs that finish before the first check are counted apart: no polling agent can warn on those. Live alerts from the day the rules hash is anchored on devnet are the true out-of-sample test.",
+  "cadence": {
+    "comment": "The GitHub Actions collector runs every 15 min. A local `npm run watch -- --loop 60` checks every 60 s.",
+    "actionsMinutes": 15
+  },
+  "targets": {
+    "comment": "Demo bag = tokens Guardian's radar flagged in the last `demoWindowHours`, newest first (what a trader following Guardian would hold). Wallet = the SPL tokens in WATCH_WALLET (read-only, never public).",
+    "demoWindowHours": 24,
+    "maxDemoTokens": 6,
+    "maxWalletTokens": 6,
+    "minWalletValueUsd": 1,
+    "demoPositionUsd": 100
+  },
+  "budget": {
+    "comment": "CoinGecko calls per run, on top of the radar cycle. ~2 calls per token (pools + trades); token info and top holders are cached for `slowRefreshMinutes`.",
+    "maxCallsPerRun": 40,
+    "slowRefreshMinutes": 60
+  },
+  "rules": {
+    "liquidityPulled": {
+      "comment": "Pool liquidity (USD) vs its highest value in the last `lookbackHours`, divided by the change the price move alone explains (constant-product pool: liquidity value moves with the square root of the price). Below `exitRatio` = liquidity left the pool.",
+      "lookbackHours": 6,
+      "warnRatio": 0.85,
+      "exitRatio": 0.7
+    },
+    "devSelling": {
+      "comment": "The token's developer wallet (CoinGecko developer_address) sold in the pool's recent trades, or its holding fell.",
+      "warnUsd": 100,
+      "exitUsd": 1000,
+      "exitHoldingDropPts": 2
+    },
+    "whaleExit": {
+      "comment": "Top-10 holders (CoinGecko top_holders) selling in the pool's recent trades, or the top-10 share falling while the price falls.",
+      "warnUsd": 1000,
+      "exitDistinctWallets": 2,
+      "warnTop10DropPts": 5
+    },
+    "sellPressure": {
+      "comment": "Recent trades: sell USD vs buy USD over the last `windowMinutes`.",
+      "windowMinutes": 15,
+      "warnRatio": 3,
+      "minSellUsd": 2000
+    },
+    "priceCrash": {
+      "comment": "Price change from the pool (CoinGecko price_change_percentage). These are the only rules the replay on past rugs can test, because only price history (OHLCV) exists for the past.",
+      "warn15mPct": -15,
+      "exit5mPct": -25,
+      "exit1hPct": -45
+    },
+    "safetyFlip": {
+      "comment": "CoinGecko token info: honeypot, or a freeze/mint authority that is set now but was not when the watch started.",
+      "enabled": true
+    },
+    "holdersLeaving": {
+      "comment": "Holder count (CoinGecko token info) vs the value one hour earlier.",
+      "warnDropPct": 5
+    }
+  },
+  "verdict": {
+    "comment": "EXIT when any exit-level signal fires, or `warnsForExit` different warn-level signals fire together. WARN on one warn-level signal. Alerts are sent only when the level goes up, or a new reason appears at EXIT.",
+    "warnsForExit": 2
+  }
+}

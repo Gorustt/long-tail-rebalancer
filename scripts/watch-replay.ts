@@ -1,0 +1,145 @@
+/**
+ * Guardian Watch replay on the radar's own flag log.
+ *
+ *   COINGECKO_API_KEY=… node dist/scripts/watch-replay.js [--stateDir state] [--out state/watch/replay.json] [--max 80]
+ *
+ * One CoinGecko call per flagged token (minute OHLCV of the pool the
+ * outcome checker judged), then the pure replay in src/watch/replay.ts
+ * at two cadences: every 15 min (the GitHub Actions collector) and
+ * every 1 min (the local loop). Read-only: it writes one JSON file.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { buildClient, resolveClient } from '../src/intelligence/cli';
+import { CoinGeckoClient } from '../src/intelligence/coingecko';
+import { readFlagRows } from '../src/intelligence/flags';
+import { readOutcomesForFlagIds } from '../src/intelligence/outcomes';
+import { num } from '../src/intelligence/fetch';
+import { loadWatchConfig } from '../src/watch/rules';
+import { MinuteCandle, ReplayInput, replayOne, summarize } from '../src/watch/replay';
+
+const WINDOW_MIN = 360;
+
+function arg(argv: string[], name: string): string | undefined {
+  const i = argv.indexOf(name);
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
+}
+
+export function parseMinuteOhlcv(body: unknown): MinuteCandle[] {
+  const list = (body as { data?: { attributes?: { ohlcv_list?: unknown } } })?.data?.attributes?.ohlcv_list;
+  if (!Array.isArray(list)) return [];
+  const out: MinuteCandle[] = [];
+  for (const c of list) {
+    if (!Array.isArray(c) || c.length < 5) continue;
+    const [ts, open, high, low, close] = [num(c[0]), num(c[1]), num(c[2]), num(c[3]), num(c[4])];
+    if (ts === null || open === null || high === null || low === null || close === null) continue;
+    out.push({ ts, open, high, low, close });
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+
+/** Collect one replay input per token: its earliest flag in the log whose 6h window is over. */
+export function replayTargets(stateDir: string, nowMs: number): Omit<ReplayInput, 'candles'>[] {
+  const flags = readFlagRows(stateDir, 0, nowMs).filter((f) => f.kind === 'flag');
+  const outcomes = readOutcomesForFlagIds(stateDir, new Set(flags.map((f) => f.flagId)));
+  const latest = new Map<string, { status: string; pool: string | null; ts: string }>();
+  for (const o of outcomes) {
+    const prev = latest.get(o.flagId);
+    if (prev === undefined || o.ts > prev.ts) latest.set(o.flagId, { status: o.status, pool: (o as { pool?: string | null }).pool ?? null, ts: o.ts });
+  }
+  const byMint = new Map<string, Omit<ReplayInput, 'candles'>>();
+  for (const f of flags) {
+    if (Date.parse(f.ts) + (WINDOW_MIN + 5) * 60_000 > nowMs) continue; // window not over yet
+    const prev = byMint.get(f.mint);
+    if (prev !== undefined && prev.flagTs <= f.ts) continue;
+    const o = latest.get(f.flagId);
+    const pool = o?.pool ?? f.pool;
+    if (!pool) continue;
+    byMint.set(f.mint, {
+      mint: f.mint,
+      symbol: f.symbol ?? null,
+      flagTs: f.ts,
+      pool,
+      outcome: o?.status ?? null,
+    });
+  }
+  return [...byMint.values()].sort((a, b) => a.flagTs.localeCompare(b.flagTs));
+}
+
+async function fetchCandles(client: CoinGeckoClient, pool: string, flagTs: string): Promise<MinuteCandle[]> {
+  const before = Math.floor(Date.parse(flagTs) / 1000) + WINDOW_MIN * 60 + 60;
+  const body = await client.get(`/onchain/networks/solana/pools/${pool}/ohlcv/minute`, {
+    aggregate: '1',
+    limit: String(WINDOW_MIN + 100),
+    before_timestamp: String(before),
+    currency: 'usd',
+  });
+  return parseMinuteOhlcv(body);
+}
+
+async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const stateDir = path.resolve(arg(argv, '--stateDir') ?? 'state');
+  const out = path.resolve(arg(argv, '--out') ?? path.join(stateDir, 'watch', 'replay.json'));
+  const max = Number(arg(argv, '--max') ?? '80');
+  const cfg = loadWatchConfig(path.join(process.cwd(), 'config', 'watch.json'));
+  const client = await resolveClient(buildClient());
+  const nowMs = Date.now();
+  const targets = replayTargets(stateDir, nowMs).slice(-max);
+  const inputs: ReplayInput[] = [];
+  let failed = 0;
+  for (const t of targets) {
+    try {
+      inputs.push({ ...t, candles: await fetchCandles(client, t.pool, t.flagTs) });
+    } catch {
+      failed += 1;
+      inputs.push({ ...t, candles: [] });
+    }
+  }
+  const s15 = summarize(inputs.map((i) => replayOne(i, cfg.config, 15, WINDOW_MIN)), 15);
+  const s1 = summarize(inputs.map((i) => replayOne(i, cfg.config, 1, WINDOW_MIN)), 1);
+  const result = {
+    generatedAt: new Date(nowMs).toISOString(),
+    rulesVersion: cfg.config.version,
+    rulesHash: cfg.hash,
+    windowMinutes: WINDOW_MIN,
+    method:
+      'Buy at the first minute close after each radar flag; sell at the close of the first check where the w1 price rules say EXIT (only closed candles are used). Price rules only: liquidity, holder and developer history does not exist for the past, so the live watch has six more signals than this test.',
+    methodology: cfg.config.methodology ?? null,
+    source: 'CoinGecko onchain /pools/{pool}/ohlcv/minute',
+    fetchFailures: failed,
+    calls: client.callCount,
+    cadences: { '15': s15, '1': s1 },
+  };
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, JSON.stringify(result, null, 1) + '\n', 'utf8');
+  const r = (x: { k: number; n: number; pct: number | null; lo: number | null; hi: number | null }): string =>
+    x.pct === null ? `0/0` : `${x.k}/${x.n} = ${x.pct}% (95% CI ${x.lo}-${x.hi}%)`;
+  for (const s of [s15, s1]) {
+    console.log(
+      `replay every ${s.cadenceMin} min: caught ${r(s.caught)}; false alarms ${r(s.falseAlarm)}; ` +
+        `earlier half caught ${r(s.earlierHalf.caught)} / false ${r(s.earlierHalf.falseAlarm)}; ` +
+        `later half caught ${r(s.laterHalf.caught)} / false ${r(s.laterHalf.falseAlarm)}; checker RUGs ${s.checkerRugs} (price rug seen in ${s.checkerRugsWithPriceRug})`,
+    );
+    console.log(
+      `replay every ${s.cadenceMin} min: ${s.judged}/${s.tokens} tokens judged; price rugs ${s.priceRugs}: exited before -80% ${s.rugsExitedBefore}, ` +
+        `over before the first check ${s.rugsBeforeFirstCheck}, missed ${s.rugsMissed}; median kept on rugs ${fmt(s.medianKeptOnRugsPct)} vs held ${fmt(s.medianHeldOnRugsPct)}; ` +
+        `median lead ${s.medianLeadMin ?? '-'} min; non-rug exits ${s.nonRugExits}/${s.nonRugs}; exits that cost a 2x ${s.exitsThatCostARun}`,
+    );
+  }
+  console.log(`replay: ${client.callCount} CoinGecko calls, ${failed} fetch failures → ${path.relative(process.cwd(), out)}`);
+  return 0;
+}
+
+function fmt(x: number | null): string {
+  return x === null ? '-' : `${x.toFixed(0)}%`;
+}
+
+if (require.main === module) {
+  main().then(
+    (c) => (process.exitCode = c),
+    (e) => {
+      console.error(`replay failed: ${e instanceof Error ? e.message : String(e)}`);
+      process.exitCode = 1;
+    },
+  );
+}
