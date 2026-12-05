@@ -292,6 +292,22 @@ jobs:
           node dist/src/scoreboard/export.js --stateDir state --out snapshot
           node dist/src/server/mask-names.js --dir snapshot
 
+      - name: Record a Guardian run for the Chat screen (hourly)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -uo pipefail
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-run.json"
+          umask 077
+          if [ -n "$DEVNET_KEYPAIR_JSON" ]; then printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"; export DEVNET_KEYPAIR_PATH="$KEYFILE"; fi
+          timeout 3m node dist/scripts/record-run.js --stateDir state --radar snapshot/radar.json --out snapshot/run.json || echo "run not recorded (retried next run)"
+          rm -f "$KEYFILE"
+          node dist/src/server/mask-names.js --dir snapshot
+
       - name: Commit state + snapshot to the data branch
         if: steps.data.outputs.ok == 'true'
         run: |
@@ -299,7 +315,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"

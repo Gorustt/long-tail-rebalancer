@@ -615,6 +615,15 @@ function handleDiscovery(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, maskSymbols(readDiscovery(deps.stateDir)));
 }
 
+/** The latest recorded Guardian run (scripts/record-run.ts), for the Chat screen. */
+function handleRun(res: http.ServerResponse, deps: ServerDeps): void {
+  try {
+    sendJson(res, 200, maskSymbols(JSON.parse(fs.readFileSync(path.join(deps.stateDir, 'runs', 'latest.json'), 'utf8'))));
+  } catch {
+    sendJson(res, 404, { error: 'NO_RUN' });
+  }
+}
+
 function handleWatch(res: http.ServerResponse, deps: ServerDeps): void {
   try {
     sendJson(res, 200, maskSymbols(buildWatchSnapshot(deps.stateDir, path.join(process.cwd(), 'config', 'watch.json'))));
@@ -727,6 +736,10 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/api/discovery') {
       handleDiscovery(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/run') {
+      handleRun(res, deps);
       return;
     }
     if (method === 'GET' && pathname === '/api/watch') {
