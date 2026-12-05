@@ -1,0 +1,43 @@
+{
+  "version": "h1-v1",
+  "comment": "Guardian holdings status h1-v1: 'Hold, take profit or get out?' for each token a Solana wallet holds. Locked: the sha256 of this file is anchored on Solana devnet before any status is recorded or any result is computed; a change ships as a NEW version with a changelog line. Every input comes from the CoinGecko API. Simulation only, not advice: no trade is ever sent and no wallet is ever signed.",
+  "changelog": [
+    "h1-v1 (2026-12-05): first version, written before any status was computed. Get out reuses the Watch idea that a thin pool or a broken trend is an exit; Take profit is the standard scale-out rule (a large gain plus fading momentum: falling trade pace or a pullback from the day's high); Careful collects the softer warnings. Thresholds are round numbers set in advance, not fitted to any outcome. No hit rate is shown before 30 resolved statuses."
+  ],
+  "read": {
+    "comment": "GET /onchain/wallets/{address}/balances?networks=solana&token_type=non_native&sort=value_usd_desc (which tokens, value, price, 24h change, pool money); GET /onchain/wallets/{address}/pnl?networks=solana (the holder's average buy price); GET /onchain/networks/solana/tokens/multi/{mints}?include=top_pools (top pool and logo); per token GET /onchain/networks/solana/pools/{pool}/ohlcv/hour?aggregate=1&limit=48 and GET /onchain/networks/solana/tokens/{mint}/top_traders. Stablecoins and wrapped SOL are left out. Tokens worth under minValueUsd are left out as dust.",
+    "maxTokens": 6,
+    "minValueUsd": 1,
+    "skipCoinIds": ["usd-coin", "tether", "solana", "wrapped-solana", "msol", "jito-staked-sol"],
+    "pnlPerPage": 100
+  },
+  "topTraders": {
+    "comment": "The token's top traders by profit on CoinGecko. Wallets with more than botTradeCount trades are left out as bots. A trader 'sold out' when they sold at least soldOutShare of what they bought. Shown as 'top traders', never as 'smart money'.",
+    "max": 10,
+    "botTradeCount": 1500,
+    "soldOutShare": 0.9,
+    "minCounted": 5
+  },
+  "rules": {
+    "comment": "First match wins, in this order. change6h and change24h are from the hourly close; fromHigh is the latest close against the highest high of the last 24 hourly candles; tradePace is the trade volume of the last 6 hours against the 6-hour average of the 18 hours before. gain is the price now against the holder's average buy price. A check whose data is missing is skipped and named; with no candles and no pool money the status is NOT ENOUGH DATA.",
+    "exit": {
+      "poolUsdBelow": 10000,
+      "fromHighPctAtMost": -50,
+      "withChange6hBelow": 0,
+      "topTradersSoldOutShareAtLeast": 0.7
+    },
+    "takeProfit": {
+      "gainPctAtLeast": 100,
+      "change24hPctAtLeastWithoutBuyPrice": 100,
+      "tradePaceBelow": 0.7,
+      "fromHighPctAtMost": -20
+    },
+    "careful": {
+      "change24hPctAtMost": -20,
+      "change6hPctAtMost": -15,
+      "topTradersSoldOutShareAtLeast": 0.5,
+      "tradePaceBelow": 0.5
+    },
+    "minCandles": 7
+  }
+}

@@ -56,7 +56,7 @@ test('wallet: replay shows N, CI and too early to call', () => {
 test('wallet: no data renders a plain notice; no bot shows setup text, not a form', () => {
   assert.ok(W.render(null).includes('No watch data yet'));
   const html = W.render({ rulesVersion: 'w1', chainOk: true, targets: [], alerts: [], anchors: [] });
-  assert.ok(!html.includes('<form'));
+  assert.ok(!html.includes('data-gw="handoff"'));
   assert.ok(html.includes('/watch'));
 });
 
@@ -222,4 +222,17 @@ test('pop-up: one small line, no buttons, no sell quote box', () => {
   const html = W.toastHtml({ key: 'k', level: 'EXIT', symbol: 'QEPE', why: 'Price -40% in 5 min', more: '+2 more', quote: 'Selling $100…', label: 'Live alert' });
   assert.ok(html.includes('Get out') && html.includes('QEPE') && html.includes('Price -40% in 5 min'));
   assert.ok(!html.includes('<button') && !html.includes('Selling'));
+});
+
+test('wallet: holdings list shows the status, a Why? tap and escapes names', () => {
+  const H = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'wallet.js')) as { holdingsListHtml: (d: unknown, sample: boolean) => string };
+  const html = H.holdingsListHtml({
+    at: '2026-12-05T18:00:00.000Z', address: MINT, leftOut: { beyondMax: 0 }, lockTx: 'abc',
+    holdings: [{ mint: MINT, symbol: '<b>X</b>', valueUsd: 120, result: { status: 'TAKE_PROFIT', verdict: 'Take profit: you are well up and the run is losing steam.', reasons: [{ text: 'You are up 150% on your average buy price', call: 'GET /onchain/wallets/{address}/pnl' }], notChecked: [] } }],
+  }, true);
+  assert.match(html, /Take profit/);
+  assert.match(html, /data-gw-why="0"/);
+  assert.match(html, /up 150%/);
+  assert.ok(!html.includes('<b>X</b>'));
+  assert.match(html, /cluster=devnet/);
 });
