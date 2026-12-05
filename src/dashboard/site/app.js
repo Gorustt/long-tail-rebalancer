@@ -1438,7 +1438,7 @@
       (danger ? '<h3>Danger</h3><ul class="plain">' + t.dangers.map(function (d) { return '<li class="down">' + esc(dangerText(d)) + '</li>'; }).join('') + '</ul>' : '') +
       (t.safetyReasons && t.safetyReasons.length ? '<h3>Why</h3><ul class="plain">' + t.safetyReasons.slice(0, 6).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
       breakdownHtml(t) +
-      (t.notChecked && t.notChecked.length ? '<p class="small muted">Guardian couldn\'t check: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
+      (t.notChecked && t.notChecked.length ? '<p class="small muted nc">Guardian couldn\'t check: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
       linksHtml(t) +
       '<p class="small muted">Scored ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API. Safety is a screening signal, not a guarantee.</p>' +
       '<button type="button" class="btn primary" data-q="' + esc('Is ' + (t.nameUnverified ? t.mint : tokName(t)) + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">Ask Guardian</button> ' + watchBtn(t.mint, true) + '</div>';
