@@ -20,7 +20,7 @@
   var TZ = 'UTC';
   try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { TZ = 'UTC'; }
 
-  var S = { tw: ['m5', 'h1', 'h6', 'h24'].indexOf(store('tw')) >= 0 ? store('tw') : 'h24', mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'trending', more: false, view: 'chat', replayT: 1000, timer: null };
+  var S = { tw: ['m5', 'h1', 'h6', 'h24'].indexOf(store('tw2')) >= 0 ? store('tw2') : 'h1', mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'trending', more: false, view: 'chat', replayT: 1000, timer: null };
   if (PRESETS.indexOf(S.preset) < 0) S.preset = 'balanced';
 
   /* ---------- helpers ---------- */
@@ -442,7 +442,8 @@
   function renderSugs(rd) {
     var top = null;
     if (rd) {
-      var c = rd.tokens.filter(function (t) { return !t.lowConfidence && isNum(t.trendingRank) && !t.nameUnverified; }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
+      var gen0 = rd.generatedAt ? Date.parse(rd.generatedAt) : Date.now();
+      var c = rd.tokens.filter(function (t) { return !t.lowConfidence && isNum(t.trendingRank) && !t.nameUnverified && isFresh(t, gen0); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
       top = c[0] || null;
     }
     var qs = ["What's trending on Solana right now?", 'Show ' + NAMES[S.preset] + ' picks'];
@@ -882,7 +883,8 @@
       var preset = TXT.presetIn(q, null);
       var list = null, title = '';
       if (/trending/i.test(q)) {
-        list = tokens.filter(function (x) { return isNum(x.trendingRank); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
+        var gen1 = rd.generatedAt ? Date.parse(rd.generatedAt) : Date.now();
+        list = tokens.filter(function (x) { return isNum(x.trendingRank) && isFresh(x, gen1); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
         title = 'Trending on CoinGecko at ' + fmtTime(rd.generatedAt);
       } else if (preset) {
         list = tokens.filter(function (x) { return !x.lowConfidence && x.presets && x.presets[preset] && x.presets[preset].verdict === 'pass'; });
@@ -1222,7 +1224,8 @@
     var trendOld = trendAll.filter(function (t) { return !isFresh(t, gen); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
     var pairs = rd.tokens.filter(function (t) { return !isNum(t.trendingRank); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts) || (ageNow(a) || 0) - (ageNow(b) || 0); });
     var discN = S.disc && S.disc.latest ? S.disc.latest.passed : null;
-    var trendN = rd.trending && rd.trending.h24 ? rd.trending.h24.items.length : trendNow.length;
+    var trendL = rd.trending && (rd.trending[S.tw] || rd.trending.h24);
+    var trendN = trendL ? trendL.items.length : trendNow.length;
     var chips = [['trending', 'Trending now', trendN], ['disc', 'Guardian list', discN], ['new', 'New pairs', pairs.length], ['pass', 'Passes ' + NAMES[S.preset], null], ['danger', 'Danger', null]];
     $('radar-chips').innerHTML = chips.map(function (c) { return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-f="' + c[0] + '">' + esc(c[1]) + (c[2] !== null ? ' <small>' + c[2] + '</small>' : '') + '</button>'; }).join('');
     document.querySelectorAll('#radar-chips .chip').forEach(function (c) { c.addEventListener('click', function () { S.filter = c.getAttribute('data-f'); S.more = false; renderRadar(); }); });
@@ -1259,7 +1262,7 @@
       html = (shown.length ? radarTable(radarRows(shown, twins, { rank: true })) : errBox(f === 'pass' ? 'No token passes ' + NAMES[S.preset] + ' right now.' : 'No measured danger in today\'s radar.')) +
         moreBtn('radar-more', S.more, low.length, 'low-confidence tokens');
     } else {
-      var tw = S.tw || 'h24';
+      var tw = S.tw || 'h1';
       var lists = rd.trending || {};
       var seg = '<div class="seg tw-seg" role="tablist" aria-label="Trending window">' + [['m5', '5m'], ['h1', '1h'], ['h6', '6h'], ['h24', '24h']].map(function (w) {
         var have = w[0] === 'h24' || lists[w[0]];
@@ -1275,7 +1278,7 @@
           if (t) { scored++; return radarRows([t], twins, { rank: false, gtRank: it.rank }); }
           return gtRow(it);
         }).join('');
-        html = seg + '<p class="radar-note">The ' + l.items.length + ' most traded Solana tokens of the last ' + esc(tw === 'm5' ? '5 minutes' : tw === 'h1' ? 'hour' : tw === 'h6' ? '6 hours' : 'day') + ' on GeckoTerminal, updated ' + esc(ago(l.fetchedAt)) + '. Guardian has checked ' + scored + ' of them; the rest get checked in the next rounds.</p>' +
+        html = seg + '<p class="radar-note">The ' + l.items.length + ' most traded Solana tokens of the last ' + esc(tw === 'm5' ? '5 minutes' : tw === 'h1' ? 'hour' : tw === 'h6' ? '6 hours' : 'day') + ' on GeckoTerminal, updated ' + esc(ago(l.fetchedAt)) + '.' + (tw === 'h24' ? ' The day list changes slowly; 1h and 5m show what is moving now.' : '') + ' Guardian has checked ' + scored + ' of them; the rest get checked in the next rounds.</p>' +
           radarTable(rowsHtml);
       } else {
         html = seg + (trendNow.length
@@ -1286,7 +1289,7 @@
       }
     }
     body.innerHTML = html;
-    document.querySelectorAll('[data-tw]').forEach(function (b) { b.addEventListener('click', function () { S.tw = b.getAttribute('data-tw'); store('tw', S.tw); S.more = false; renderRadar(); }); });
+    document.querySelectorAll('[data-tw]').forEach(function (b) { b.addEventListener('click', function () { S.tw = b.getAttribute('data-tw'); store('tw2', S.tw); S.more = false; renderRadar(); }); });
     document.querySelectorAll('[data-life]').forEach(function (b) { b.addEventListener('click', function () { S.life = b.getAttribute('data-life'); renderRadar(); }); });
     var mb = $('radar-more');
     if (mb) mb.addEventListener('click', function () { S.more = !S.more; renderRadar(); });
