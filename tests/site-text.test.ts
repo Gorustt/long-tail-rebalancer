@@ -289,3 +289,15 @@ test('animPlan: steps in order, card after the steps, everything within 3 second
     assert.ok(a.pills.every((x) => x <= 3000) && a.receipt <= 3000 && a.end <= 3000);
   }
 });
+
+test('chat: the #1 trending card stays whole and a new answer shows from its start', () => {
+  const fs = require('fs') as typeof import('fs');
+  const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
+  const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  assert.match(html, /id="thread-h"[^>]*>Your questions to Guardian</);
+  const ask = app.slice(app.indexOf('function ask('), app.indexOf("$('chat-form')"));
+  assert.doesNotMatch(ask, /\$\('run'\)\.innerHTML/);
+  assert.doesNotMatch(ask, /block: 'end'/);
+  assert.match(ask, /u\.scrollIntoView\(\{ block: 'start'/);
+});
