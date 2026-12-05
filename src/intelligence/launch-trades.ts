@@ -39,6 +39,10 @@ export interface LaunchFeatures {
   sniperBuySharePct: number | null;
   sniperWallets: number | null;
   bundledBlocks: number | null;
+  /** Wallets that bought in the first earlyBlocks blocks (absent on entries cached before 6 Dec 2026). */
+  sniperAddresses?: string[];
+  /** Wallets that bought in a bundled block. */
+  bundlerAddresses?: string[];
   pool: string;
   poolCreatedAt: string;
   checkedAt: string;
@@ -97,6 +101,8 @@ export function launchFeatures(page: TradeData[], poolCreatedAt: string, pool: s
     sniperBuySharePct: totalBuy > 0 ? round1((vol(early) / totalBuy) * 100) : null,
     sniperWallets: new Set(early.map((t) => t.txFromAddress).filter(Boolean)).size,
     bundledBlocks: [...perBlock.values()].filter((s) => s.size >= rules.bundleBuyers).length,
+    sniperAddresses: [...new Set(early.map((t) => t.txFromAddress).filter((a): a is string => !!a))].slice(0, 100),
+    bundlerAddresses: [...new Set([...perBlock.values()].filter((s) => s.size >= rules.bundleBuyers).flatMap((s) => [...s]))].slice(0, 100),
   };
 }
 

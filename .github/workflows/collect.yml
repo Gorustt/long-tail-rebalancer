@@ -314,6 +314,13 @@ jobs:
         if: steps.data.outputs.ok == 'true'
         run: timeout 2m node dist/scripts/signal-card.js --radar snapshot/radar.json --stateDir state --out snapshot/signals.json || echo "signal card failed (retried next run)"
 
+      - name: Holder pills (share launch snipers and bundlers still hold; CoinGecko top 40 holders, a few reads per run)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: timeout 2m node dist/scripts/holder-pills.js --radar snapshot/radar.json --stateDir state || echo "holder pills failed (retried next run)"
+
       - name: Exit check xc1 (Jupiter quote-only sells into SOL, after the rules lock)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -407,7 +414,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers signals; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers signals holders; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"
