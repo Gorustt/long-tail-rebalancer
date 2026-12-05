@@ -20,6 +20,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { readDiscovery } from '../src/intelligence/discovery-v2';
 import { computeBacktest } from '../src/intelligence/backtest';
 import {
   readDecisions,
@@ -46,6 +47,7 @@ export interface SnapshotFiles {
   'radar.json': unknown;
   'prices.json': unknown;
   'pages.json': unknown;
+  'discovery.json': unknown;
   'flags.json': unknown;
   'backtest.json': unknown;
   'decisions.json': unknown;
@@ -72,6 +74,7 @@ export function buildSnapshot(stateDir: string, configPath: string, nowMs: numbe
     'radar.json': radar,
     'prices.json': { prices: readPriceHistory(stateDir, nowMs) },
     'pages.json': readPages(stateDir, nowMs),
+    'discovery.json': readDiscovery(stateDir, nowMs),
     'flags.json': { flags },
     'backtest.json': backtest,
     'decisions.json': { decisions },
