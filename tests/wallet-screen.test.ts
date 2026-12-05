@@ -106,7 +106,7 @@ const W2 = W as unknown as {
   watchToken: (mint: string, meta?: unknown) => { ok: boolean; reason?: string; count?: number };
   unwatchToken: (mint: string) => number;
   isWatched: (mint: string) => boolean;
-  updateMine: (radar: unknown, rules?: unknown) => { level: string; why: string; label: string }[];
+  updateMine: (radar: unknown, rules?: unknown, pages?: unknown) => { level: string; why: string; label: string }[];
   _reset: () => void;
 };
 const T0 = Date.parse('2026-12-05T10:00:00Z');
@@ -171,4 +171,27 @@ test('your list: shared Radar key, add/remove, radar 5-min window', () => {
   const ev = W2.evalMine([[M(0), 1, null]], undefined, { m5: -1, h1: -2 } as unknown as undefined);
   assert.ok(!ev.notChecked.includes('5-min crash'));
   assert.equal(G.remove(MINT), 0);
+});
+
+test('your list: reads token-page pool first, then radar market windows, then trending', () => {
+  W2._reset();
+  (W as unknown as { add: (i: unknown) => unknown }).add({ mint: MINT, symbol: 'POPCAT' });
+  const at = (min: number) => new Date(M(min)).toISOString();
+  const pages = (min: number, p: number, liq: number, m5: number | null) => ({
+    pages: { [MINT]: { pool: { fetchedAt: at(min), priceUsd: p, reserveUsd: liq, windows: { m5: { priceChangePct: m5 }, h1: { priceChangePct: -5 } } } } },
+  });
+  const radar = { generatedAt: at(0), tokens: [{ mint: MINT, priceUsd: 9, liquidityUsd: 1, market: { chg5m: -90, chg1h: -90 } }] };
+  // The page pool wins over the (stale, alarming) radar row.
+  assert.equal(W2.updateMine(radar, undefined, pages(5, 1, 20000, -2) as unknown as undefined).length, 0);
+  const t = W2.updateMine(radar, undefined, pages(15, 0.7, 14000, -28) as unknown as undefined);
+  assert.equal(t.length, 1);
+  assert.ok(t[0].why.includes('in 5 min'));
+  W2._reset();
+  (W as unknown as { add: (i: unknown) => unknown }).add({ mint: MINT });
+  const r2 = { generatedAt: at(0), tokens: [{ mint: MINT, priceUsd: 1, liquidityUsd: null, market: { chg5m: -30, chg1h: -31 } }] };
+  assert.equal(W2.updateMine(r2)[0].level, 'EXIT');
+  W2._reset();
+  (W as unknown as { add: (i: unknown) => unknown }).add({ mint: MINT });
+  const r3 = { generatedAt: at(0), tokens: [], trending: { h1: { fetchedAt: at(0), items: [{ mint: MINT, priceUsd: 1, reserveUsd: 5000, chg1h: -50 }] } } };
+  assert.equal(W2.updateMine(r3)[0].level, 'EXIT');
 });

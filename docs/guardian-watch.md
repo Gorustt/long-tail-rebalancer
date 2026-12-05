@@ -125,10 +125,11 @@ wallet never appear there.
 **Watch from the Radar.** The Radar's Watch button calls
 `window.GuardianWallet.add({ mint, pool, symbol, preset, entryPrice, sizeUsd, addedAt })`
 and `remove(mint)` (`isWatched(mint)` for the button state). Those tokens
-are checked from the latest radar snapshot (every 15 min) with the w1
-price rules (the radar's own 5-min and 1-hour windows when it has them,
-else the 15-min drop between snapshots) and the price-adjusted liquidity
-rule. Developer, top-holder, sell-pressure, safety-flip and holder
+are checked from Guardian's latest data, freshest first: the token
+page's pool (`pages[mint].pool`, about every 10 min), the radar row and
+its market windows (every 15 min), then the trending lists. Rules: the
+w1 price rules (5-min and 1-hour windows from that data, else the
+15-min drop between updates) and the price-adjusted liquidity rule. Developer, top-holder, sell-pressure, safety-flip and holder
 signals need the collector, so the screen lists them as not checked and
 offers the optional hand-over to your Telegram bot.
 

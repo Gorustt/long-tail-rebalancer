@@ -471,9 +471,10 @@
   /** The radar's own 5-min and 1-hour price change for a token, in %, when it has them. */
   function radarWindows(r) {
     if (!r) return null;
+    var mk = r.market || {};
     var pc = r.priceChange || r.priceChangePct || r.price_change_percentage || r.changes || {};
-    var m5 = num(pc.m5); if (m5 === null) m5 = num(r.change5mPct); if (m5 === null) m5 = num(r.priceChange5m); if (m5 === null) m5 = num(r.change5m);
-    var h1 = num(pc.h1); if (h1 === null) h1 = num(r.change1hPct); if (h1 === null) h1 = num(r.priceChange1h); if (h1 === null) h1 = num(r.change1h);
+    var m5 = num(mk.chg5m); if (m5 === null) m5 = num(pc.m5); if (m5 === null) m5 = num(r.change5mPct); if (m5 === null) m5 = num(r.priceChange5m); if (m5 === null) m5 = num(r.change5m);
+    var h1 = num(mk.chg1h); if (h1 === null) h1 = num(pc.h1); if (h1 === null) h1 = num(r.change1hPct); if (h1 === null) h1 = num(r.priceChange1h); if (h1 === null) h1 = num(r.change1h);
     return m5 === null && h1 === null ? null : { m5: m5, h1: h1 };
   }
 
@@ -535,31 +536,63 @@
     return out;
   }
 
-  /** Radar tokens by mint, from whatever list shape the radar snapshot has. */
-  function radarIndex(r) {
-    var idx = {};
-    var list = (r && (r.tokens || r.rows || r.items)) || (Array.isArray(r) ? r : []);
-    for (var i = 0; i < list.length; i++) if (list[i] && list[i].mint) idx[list[i].mint] = list[i];
-    return { idx: idx, at: r && (r.generatedAt || r.exportedAt) ? new Date(r.generatedAt || r.exportedAt).getTime() : Date.now() };
+  function ms(iso) { var t = iso ? new Date(iso).getTime() : NaN; return isFinite(t) ? t : null; }
+
+  /**
+   * Freshest numbers for one token, in this order: the token page's pool
+   * (pages[mint].pool, refreshed about every 10 min), the radar row and
+   * its market windows, then the trending lists. Null = not checked.
+   */
+  function sourceFor(mint, radar, pages) {
+    var pg = pages && pages.pages && pages.pages[mint] && pages.pages[mint].pool;
+    if (pg && num(pg.priceUsd) > 0 && ms(pg.fetchedAt)) {
+      var w = pg.windows || {};
+      return {
+        at: ms(pg.fetchedAt), price: num(pg.priceUsd), liq: num(pg.reserveUsd),
+        win: { m5: w.m5 ? num(w.m5.priceChangePct) : null, h1: w.h1 ? num(w.h1.priceChangePct) : null },
+        from: 'token page pool data'
+      };
+    }
+    var at = ms(radar && (radar.generatedAt || radar.exportedAt));
+    var list = (radar && (radar.tokens || radar.rows || radar.items)) || [];
+    for (var i = 0; i < list.length; i++) {
+      var r = list[i];
+      if (r && r.mint === mint && num(r.priceUsd) > 0 && at) {
+        return { at: at, price: num(r.priceUsd), liq: num(r.liquidityUsd), win: radarWindows(r), from: 'radar snapshot', symbol: r.symbol };
+      }
+    }
+    var tr = (radar && radar.trending) || {};
+    var keys = ['m5', 'h1', 'h6'];
+    for (var k = 0; k < keys.length; k++) {
+      var t = tr[keys[k]];
+      var items = (t && t.items) || [];
+      for (var j = 0; j < items.length; j++) {
+        if (items[j] && items[j].mint === mint && num(items[j].priceUsd) > 0) {
+          var tat = ms(t.fetchedAt) || at;
+          if (tat) return { at: tat, price: num(items[j].priceUsd), liq: num(items[j].reserveUsd), win: { m5: null, h1: num(items[j].chg1h) }, from: 'trending list' };
+        }
+      }
+    }
+    return null;
   }
 
-  /** Add the radar's newest price to each token's history; return the toasts to show. */
-  function updateMine(radar, rules) {
+  /** Add the newest price to each token's history; return the toasts to show. */
+  function updateMine(radar, rules, pages) {
     var m = mineLoad();
     if (!m.tokens.length) return [];
-    var R = radarIndex(radar);
     var rank = { NO_DATA: 0, HOLD: 1, WARN: 2, EXIT: 3 };
     var toasts = [];
+    var nowAt = ms(radar && radar.generatedAt) || Date.now();
     m.tokens.forEach(function (tok) {
-      var r = R.idx[tok.mint];
+      var src = sourceFor(tok.mint, radar, pages);
       var h = m.hist[tok.mint] || [];
-      if (r && typeof r.priceUsd === 'number' && r.priceUsd > 0 && isFinite(R.at)) {
-        if (!h.length || R.at > h[h.length - 1][0]) h.push([R.at, r.priceUsd, typeof r.liquidityUsd === 'number' ? r.liquidityUsd : null]);
-        if (!tok.symbol && r.symbol) tok.symbol = String(r.symbol).slice(0, 32);
-        if (!m.first[tok.mint]) m.first[tok.mint] = r.priceUsd;
-        var wnd = radarWindows(r);
-        if (wnd) m.win[tok.mint] = wnd; else delete m.win[tok.mint];
-        if (tok.addedPrice === null) tok.addedPrice = r.priceUsd;
+      var R = { at: src ? src.at : nowAt };
+      if (src) {
+        if (!h.length || src.at > h[h.length - 1][0]) h.push([src.at, src.price, src.liq]);
+        if (!tok.symbol && src.symbol) tok.symbol = String(src.symbol).slice(0, 32);
+        if (!m.first[tok.mint]) m.first[tok.mint] = src.price;
+        if (src.win && (src.win.m5 !== null || src.win.h1 !== null)) m.win[tok.mint] = src.win; else delete m.win[tok.mint];
+        if (tok.addedPrice === null) tok.addedPrice = src.price;
       }
       h = h.filter(function (x) { return R.at - x[0] <= HIST_MS; }).slice(-40);
       m.hist[tok.mint] = h;
@@ -574,7 +607,7 @@
           why: main.detail,
           more: ev.signals.length > 1 ? '+' + (ev.signals.length - 1) + ' more reason' : '',
           quote: null,
-          label: 'Your list · checked from the latest radar snapshot (every 15 min), ' + when(new Date(h[h.length - 1][0]).toISOString())
+          label: 'Your list · checked from Guardian\'s latest data (every 10 to 15 min), ' + when(new Date(h[h.length - 1][0]).toISOString())
         });
       }
       if (ev.level !== 'NO_DATA') m.level[tok.mint] = ev.level;
@@ -590,7 +623,7 @@
     if (!m.tokens.length) {
       return body + '<p class="gw-note">Tap <b>Watch</b> on any Radar token to add it here. It stays in this browser only.</p></div>';
     }
-    body += '<p class="gw-sub">Checked from Guardian\'s radar data (every 15 min) while Guardian is open: price and liquidity rules only. ' +
+    body += '<p class="gw-sub">Checked from Guardian\'s latest data (token pages every 10 min, radar every 15 min) while Guardian is open: price and liquidity rules only. ' +
       (bot ? 'For all seven signals around the clock, send a token to your Telegram bot.' : 'All seven signals around the clock need your own Telegram bot (see docs).') + '</p>';
     body += m.tokens.map(function (tok) {
       var h = m.hist[tok.mint] || [];
@@ -612,8 +645,13 @@
     return body + '</div>';
   }
 
+  function loadMineData(g) {
+    function one(name) { return Promise.resolve().then(function () { return g(name); }).then(function (x) { return x || null; }, function () { return null; }); }
+    return Promise.all([one('radar'), one('pages')]).then(function (a) { return { radar: a[0], pages: a[1] }; });
+  }
   function defaultGet(name) {
-    return fetch('snapshot/' + (name === 'radar' ? 'radar' : 'watch') + '.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
+    var f = name === 'radar' || name === 'pages' ? name : 'watch';
+    return fetch('snapshot/' + f + '.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
   }
   function checkAlerts() {
     var g = poller.get || defaultGet;
@@ -628,8 +666,8 @@
       var newest = (w.alerts || [])[0];
       if (newest && newest.ts && (!lastSeen || String(newest.ts) > String(lastSeen))) store('local', LAST_KEY, String(newest.ts));
       if (!mineLoad().tokens.length) return;
-      return Promise.resolve().then(function () { return g('radar'); }).then(function (r) {
-        if (r) updateMine(r, w.rules).forEach(showToast);
+      return loadMineData(g).then(function (d) {
+        if (d.radar || d.pages) updateMine(d.radar, w.rules, d.pages).forEach(showToast);
       });
     }, function () { /* offline: try again on the next tick */ });
   }
@@ -706,8 +744,8 @@
     var g = typeof get === 'function' ? get : defaultGet;
     return load.then(function (w) {
       if (!w || !mineLoad().tokens.length) return w;
-      return Promise.resolve().then(function () { return g('radar'); }).then(function (r) {
-        if (r) updateMine(r, w.rules).forEach(showToast);
+      return loadMineData(g).then(function (d) {
+        if (d.radar || d.pages) updateMine(d.radar, w.rules, d.pages).forEach(showToast);
         return w;
       }, function () { return w; });
     }).then(function (w) {
