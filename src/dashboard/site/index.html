@@ -22,6 +22,8 @@
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-radar" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 12l6-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="i-strategy" viewBox="0 0 24 24"><path d="M5 19V11M12 19V5M19 19v-6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-agent" viewBox="0 0 24 24"><path d="M12 3l7 3v6c0 4.2-3 7.4-7 9-4-1.6-7-4.8-7-9V6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
   <symbol id="i-docs" viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6z M9 10h6M9 14h6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></symbol>
   <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7h14a2 2 0 0 1 2 2v9H6a2 2 0 0 1-2-2zM4 7l11-3v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="16" cy="13" r="1.3" fill="currentColor"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
@@ -29,26 +31,28 @@
 <div class="app">
   <aside>
     <div class="brand"><svg class="mark"><use href="#logo"/></svg>Guardian AI</div>
-    <button class="nav on" data-v="chat" type="button"><svg class="ico"><use href="#i-chat"/></svg>Chat</button>
+    <button class="nav on" data-v="agent" type="button"><svg class="ico"><use href="#i-agent"/></svg>Agent</button>
+    <button class="nav" data-v="positions" type="button"><svg class="ico"><use href="#i-strategy"/></svg>Positions</button>
+    <button class="nav" data-v="wallet" type="button"><svg class="ico"><use href="#i-eye"/></svg>Watch</button>
     <button class="nav" data-v="radar" type="button"><svg class="ico"><use href="#i-radar"/></svg>Radar</button>
-    <button class="nav" data-v="strategy" type="button"><svg class="ico"><use href="#i-strategy"/></svg>Strategy</button>
-    <button class="nav" data-v="wallet" type="button"><svg class="ico"><use href="#i-wallet"/></svg>Wallet</button>
     <div class="spacer"></div>
+    <button class="nav" data-v="chat" type="button"><svg class="ico"><use href="#i-chat"/></svg>Ask Guardian</button>
     <button class="nav" data-v="settings" type="button"><svg class="ico"><use href="#i-gear"/></svg>Settings</button>
     <div class="side-foot">Simulation only · no mainnet trades</div>
   </aside>
   <main>
     <div class="top">
       <div class="brand"><svg class="mark"><use href="#logo"/></svg>Guardian AI</div>
-      <div class="title muted small" id="top-title">Solana meme token radar</div>
+      <div class="title muted small" id="top-title">An agent that trades Solana meme tokens on paper</div>
       <div style="display:flex;align-items:center;gap:6px">
         <span class="mode" id="mode"><i></i><span>Connecting…</span></span>
+        <button class="icon-btn" data-v="chat" type="button" aria-label="Ask Guardian"><svg class="ico"><use href="#i-chat"/></svg></button>
         <button class="icon-btn" data-v="settings" type="button" aria-label="Settings"><svg class="ico"><use href="#i-gear"/></svg></button>
       </div>
     </div>
     <div class="view" style="padding-bottom:0" id="banner-wrap" hidden><div class="banner" id="banner"></div></div>
 
-    <section class="view on" id="chat">
+    <section class="view" id="chat">
       <div class="chat-wrap">
         <div class="intro">
           <h1>Today's #1 trending token, checked live</h1>
@@ -73,19 +77,22 @@
     </section>
 
     <section class="view" id="radar">
-      <h2>Token Radar</h2>
-      <p class="sub" id="radar-sub">Today's trending Solana tokens, each checked by Guardian before you look.</p>
+      <h2>What Guardian is watching</h2>
+      <p class="sub" id="radar-sub">Today's trending Solana tokens, each checked by Guardian before it decides to enter or skip.</p>
       <div class="chips" id="radar-chips"></div>
       <div id="radar-body"><span class="sk h40"></span><span class="sk"></span><span class="sk"></span><span class="sk w60"></span></div>
       <div class="stats" id="radar-stats"></div>
       <p class="muted small">Safety is a screening signal, not a guarantee. “% checked” says how many of Guardian’s checks could run. Under 50% it answers “Not enough data” and hides the row. Tap a token for details.</p>
     </section>
 
-    <section class="view" id="strategy">
-      <h2>Strategy</h2>
-      <p class="sub">Buy now, wait, or skip? When Guardian flags a token it says wait. 30 minutes later it checks the price, the liquidity and buys vs sells once more, then answers. Simulation only, not advice.</p>
-      <div id="pf-card"></div>
+    <section class="view on" id="agent">
+      <h2>Guardian, an agent at work</h2>
+      <p class="sub">Guardian trades $1,000 of play money on its own by rules locked on Solana devnet: it skips tokens that look dangerous, enters the ones that pass, and exits when its Watch fires. Paper trades only, simulation, not advice.</p>
+      <div id="ag-head"><span class="sk h40"></span></div>
       <div id="agent-card"></div>
+      <p><button class="btn" type="button" data-v="chat"><svg class="ico" style="vertical-align:-4px"><use href="#i-chat"/></svg> Ask Guardian about a token</button></p>
+      <h3>Entry timing</h3>
+      <p class="muted small" style="margin-top:-4px">When Guardian flags a token it waits. 30 minutes later it checks the price, the liquidity and buys vs sells once more, then decides.</p>
       <div id="st-list"><span class="sk h40"></span><span class="sk"></span></div>
       <div id="st-detail"></div>
       <h3>Does waiting help?</h3>
@@ -105,10 +112,16 @@
       </details>
     </section>
 
+    <section class="view" id="positions">
+      <h2>Positions</h2>
+      <p class="sub">What Guardian holds right now in its practice portfolio, and every trade it made. Paper only: nothing is signed or sent.</p>
+      <div id="pf-card"><span class="sk h40"></span><span class="sk"></span></div>
+    </section>
+
     <section class="view" id="wallet">
-      <h2>Wallet</h2>
+      <h2>Watch</h2>
       <p class="sub">Guardian Watch: after you buy, Guardian watches the token and warns you before a rug. Read-only and simulated: no wallet connection, no signing, devnet only.</p>
-      <div id="watch-root"><div class="card"><p style="margin:0">Guardian Watch is coming here. Pick a token on Radar, plan the entry on Strategy, then send it to Watch.</p></div></div>
+      <div id="watch-root"><div class="card"><p style="margin:0">Guardian Watch is coming here. Pick a token on Radar, then send it to Watch.</p></div></div>
     </section>
 
     <section class="view" id="docs">
@@ -158,10 +171,10 @@
   </main>
 </div>
 <nav class="tabbar" aria-label="Sections">
-  <button class="on" data-v="chat" type="button"><svg class="ico"><use href="#i-chat"/></svg>Chat</button>
+  <button class="on" data-v="agent" type="button"><svg class="ico"><use href="#i-agent"/></svg>Agent</button>
+  <button data-v="positions" type="button"><svg class="ico"><use href="#i-strategy"/></svg>Positions</button>
+  <button data-v="wallet" type="button"><svg class="ico"><use href="#i-eye"/></svg>Watch</button>
   <button data-v="radar" type="button"><svg class="ico"><use href="#i-radar"/></svg>Radar</button>
-  <button data-v="strategy" type="button"><svg class="ico"><use href="#i-strategy"/></svg>Strategy</button>
-  <button data-v="wallet" type="button"><svg class="ico"><use href="#i-wallet"/></svg>Wallet</button>
 </nav>
 <div id="drawer-root"></div>
 <script src="text.js" defer></script>
