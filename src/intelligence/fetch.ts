@@ -43,6 +43,8 @@ export interface PoolData {
   sellsH24: number | null;
   /** Short-window pulse (same pool object, 0 extra calls). Optional so older literals typecheck. */
   priceChangeM5?: number | null;
+  buysM5?: number | null;
+  sellsM5?: number | null;
   buysH1?: number | null;
   sellsH1?: number | null;
   buyersH1?: number | null;
@@ -60,6 +62,9 @@ export interface MarketPulse {
   chg5m: number | null;
   chg1h: number | null;
   chg24h: number | null;
+  /** Last 5 minutes' buys and sells (transaction counts). Optional: absent on rows written before 5 Dec 2026. */
+  buysM5?: number | null;
+  sellsM5?: number | null;
   buysH1: number | null;
   sellsH1: number | null;
   buyersH1: number | null;
@@ -73,6 +78,8 @@ export function marketPulse(pool: PoolData | null | undefined): MarketPulse | un
     chg5m: pool.priceChangeM5 ?? null,
     chg1h: pool.priceChangeH1 ?? null,
     chg24h: pool.priceChangeH24 ?? null,
+    buysM5: pool.buysM5 ?? null,
+    sellsM5: pool.sellsM5 ?? null,
     buysH1: pool.buysH1 ?? null,
     sellsH1: pool.sellsH1 ?? null,
     buyersH1: pool.buyersH1 ?? null,
@@ -227,6 +234,7 @@ export function parsePoolAttributes(a: unknown): PoolData {
   const tx = asRecord(r.transactions) ?? {};
   const h24 = asRecord(tx.h24) ?? {};
   const h1 = asRecord(tx.h1) ?? {};
+  const m5 = asRecord(tx.m5) ?? {};
   const vol = asRecord(r.volume_usd) ?? {};
   return {
     address: str(r.address),
@@ -244,6 +252,8 @@ export function parsePoolAttributes(a: unknown): PoolData {
     buysH24: num(h24.buys),
     sellsH24: num(h24.sells),
     priceChangeM5: num(pc.m5),
+    buysM5: num(m5.buys),
+    sellsM5: num(m5.sells),
     buysH1: num(h1.buys),
     sellsH1: num(h1.sells),
     buyersH1: num(h1.buyers),

@@ -8,6 +8,10 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   dangerText: (code: string) => string;
   decisionAge: (ts: string, nowMs: number, maxMin?: number) => { min: number | null; stale: boolean };
   ageText: (min: number | null) => string;
+  rowVerdict: (t: unknown, preset: string) => { word: string; cls: string; reason: string };
+  lookalikes: (rows: unknown[]) => Record<string, { mint: string; name: string; others: number }>;
+  netBuys: (m: unknown, w: string) => number | null;
+  netBuysText: (m: unknown) => string | null;
 };
 
 test('presetIn: "safe" as a word is not the Safe preset (judge review bug)', () => {
@@ -45,4 +49,43 @@ test('replayLabel: a flag under 50% confidence reads as Not enough data, never a
   assert.equal(R({ kind: 'flag', safetyConfidence: 42.9, opportunityConfidence: 80 }), 'Flagged, low data: Not enough data');
   assert.equal(R({ kind: 'flag', safetyConfidence: 83.3, opportunityConfidence: 45 }), 'Flagged, low data: Not enough data');
   assert.equal(R({ kind: 'flag', safetyConfidence: 83.3, opportunityConfidence: 75 }), 'Flagged');
+});
+
+test('rowVerdict: one word and one reason, danger first, then missing data, then the preset (GMGN study item 1)', () => {
+  const pass = { safety: 80, opportunity: 70, safetyConfidence: 90, opportunityConfidence: 80, presets: { balanced: { verdict: 'pass' } }, brief: { greens: [{ text: 'Deep liquidity $300K' }], reds: [] } };
+  assert.deepEqual(T.rowVerdict(pass, 'balanced'), { word: 'Pass Balanced', cls: 'allow', reason: 'Deep liquidity $300K' });
+  const fail = { ...pass, presets: { balanced: { verdict: 'fail' } }, brief: { greens: [], reds: [{ text: 'Thin liquidity $3.5K' }] } };
+  assert.deepEqual(T.rowVerdict(fail, 'balanced'), { word: 'Skip', cls: 'block', reason: 'Thin liquidity $3.5K' });
+  assert.equal(T.rowVerdict({ ...fail, presets: { safe: { verdict: 'fail' } }, brief: {} }, 'safe').reason, 'Scores under the Safe bar');
+  const low = { ...pass, lowConfidence: true, safetyConfidence: 28.6, opportunityConfidence: 45, brief: { notChecked: ['top-10 holder share'] } };
+  assert.deepEqual(T.rowVerdict(low, 'balanced'), { word: 'Not enough data', cls: 'unknown', reason: 'Only 29% of the checks could run; missing top-10 holder share' });
+  const bad = { ...pass, dangers: ['mintAuthorityActive', 'topHolderPctOver30'] };
+  assert.deepEqual(T.rowVerdict(bad, 'balanced'), { word: 'Avoid', cls: 'block', reason: 'Creator can still mint more, one wallet holds over 30%' });
+});
+
+test('lookalikes: younger tokens sharing a name point at the oldest one; unknown ages never decide', () => {
+  const m = T.lookalikes([
+    { mint: 'A', name: 'P=NIS', ageHours: 14 },
+    { mint: 'B', name: 'p nis', ageHours: 0.2 },
+    { mint: 'C', name: 'PNIS', ageHours: null },
+    { mint: 'D', name: 'Solo', ageHours: 1 },
+    { mint: 'A', name: 'P=NIS', ageHours: 14 },
+    { mint: 'E', name: '$', ageHours: 1 },
+    { mint: 'F', name: '$', ageHours: 9 },
+  ]);
+  assert.deepEqual(m, { B: { mint: 'A', name: 'P=NIS', others: 2 }, C: { mint: 'A', name: 'P=NIS', others: 2 } });
+  // Same age: the deeper pool counts as the original.
+  assert.deepEqual(T.lookalikes([{ mint: 'X', name: 'Cat', ageHours: 5, liquidityUsd: 1000 }, { mint: 'Y', name: 'CAT', ageHours: 5, liquidityUsd: 90000 }]), { X: { mint: 'Y', name: 'CAT', others: 1 } });
+  assert.deepEqual(T.lookalikes([{ mint: 'X', name: 'Cat', ageHours: null }, { mint: 'Y', name: 'Cat', ageHours: null }]), {});
+});
+
+test('netBuys: buys minus sells per window, null when a side is missing', () => {
+  const m = { buysM5: 3, sellsM5: 7, buysH1: 120, sellsH1: 20 };
+  assert.equal(T.netBuys(m, 'M5'), -4);
+  assert.equal(T.netBuys(m, 'H1'), 100);
+  assert.equal(T.netBuys({ buysH1: 5, sellsH1: null }, 'H1'), null);
+  assert.equal(T.netBuys(null, 'H1'), null);
+  assert.equal(T.netBuysText(m), 'Net buys 5m −4 · 1h +100');
+  assert.equal(T.netBuysText({ buysH1: 1, sellsH1: 1 }), 'Net buys 1h 0');
+  assert.equal(T.netBuysText({}), null);
 });

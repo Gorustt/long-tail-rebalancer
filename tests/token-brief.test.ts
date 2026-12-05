@@ -95,3 +95,19 @@ test('brief: GeckoTerminal pool lock answers the LP question, never "locked" and
   const b2 = buildTokenBrief(t, [], DEFAULT_RADAR_CONFIG, null);
   assert.ok(b2.notChecked.includes('LP lock/burn state'));
 });
+
+test('brief: dev line and net buys come from CoinGecko fields; 0% never reads as "sold"', () => {
+  const info = { fetchedAt: 't', gtScore: null, gtParts: null, gtVerified: null, holdersCount: null, top10Pct: null, devHoldingPct: 0,
+    devAddress: 'DevW' + 'a'.repeat(36) + 'XyZ9', mintAuthority: null, freezeAuthority: null, honeypot: null, nsfw: null, hasSocials: false, categories: [], imageUrl: null };
+  const market = { pool: 'P', chg5m: 1, chg1h: 2, chg24h: 3, buysM5: 3, sellsM5: 7, buysH1: 120, sellsH1: 20, buyersH1: 50, sellersH1: 10 };
+  const b = buildTokenBrief(base({ info, market, devLaunchesSeen: 3 }), peers(5), DEFAULT_RADAR_CONFIG);
+  const get = (l: string) => b.details.find((d) => d.label === l);
+  assert.equal(get('Developer holds')?.value, '0% now (sold, or never bought)');
+  assert.equal(get('Developer wallet')?.value, 'DevW…XyZ9');
+  assert.equal(get('Launches by this wallet')?.value, '3 among the tokens Guardian read in 48h');
+  assert.equal(get('Launches by this wallet')?.source, 'Guardian log');
+  assert.equal(get('Net buys 5m / 1h')?.value, '−4 / +100 (buys minus sells)');
+  const none = buildTokenBrief(base(), peers(5), DEFAULT_RADAR_CONFIG);
+  assert.equal(none.details.find((d) => d.label === 'Launches by this wallet'), undefined);
+  assert.equal(none.details.find((d) => d.label === 'Net buys 5m / 1h'), undefined);
+});

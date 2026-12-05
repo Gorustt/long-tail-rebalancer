@@ -11,7 +11,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { CoinGeckoClient, type CoinGeckoTransport } from '../src/intelligence/coingecko';
 import { marketPulse, parsePoolAttributes } from '../src/intelligence/fetch';
-import { parseHot5m, parseTokenInfo, readTokenInfo, refreshTokenInfo, TTL_MS } from '../src/intelligence/token-info';
+import { devLaunchCounts, parseHot5m, parseTokenInfo, readTokenInfo, refreshTokenInfo, TTL_MS } from '../src/intelligence/token-info';
 import { readRadar } from '../src/server/dashboard';
 
 const M = (c: string) => c.repeat(43) + '1';
@@ -96,9 +96,9 @@ test('marketPulse: short-window fields from the pool object, undefined when empt
   const pool = parsePoolAttributes({
     address: 'P1',
     price_change_percentage: { m5: '1.156', h1: '8.408', h24: '-56.026' },
-    transactions: { h1: { buys: 73, sells: 145, buyers: 36, sellers: 108 } },
+    transactions: { m5: { buys: 4, sells: 9 }, h1: { buys: 73, sells: 145, buyers: 36, sellers: 108 } },
   });
-  assert.deepEqual(marketPulse(pool), { pool: 'P1', chg5m: 1.156, chg1h: 8.408, chg24h: -56.026, buysH1: 73, sellsH1: 145, buyersH1: 36, sellersH1: 108 });
+  assert.deepEqual(marketPulse(pool), { pool: 'P1', chg5m: 1.156, chg1h: 8.408, chg24h: -56.026, buysM5: 4, sellsM5: 9, buysH1: 73, sellsH1: 145, buyersH1: 36, sellersH1: 108 });
   assert.equal(marketPulse(parsePoolAttributes({ address: 'P2' })), undefined);
   assert.equal(marketPulse(null), undefined);
 });
@@ -129,4 +129,17 @@ test('readRadar joins token info, market pulse and the 5m trending rank', () => 
   // Scores are untouched by the joined data.
   assert.equal(a?.safety, 80);
   assert.equal(a?.opportunity, 60);
+});
+
+test('parseTokenInfo: developer wallet kept only as a Solana address; launches counted per wallet', () => {
+  const dev = M('D');
+  const a = parseTokenInfo({ data: { attributes: { ...TRENDING_INFO.data.attributes, developer_address: dev } } }, 't');
+  assert.equal(a.devAddress, dev);
+  const bad = parseTokenInfo({ data: { attributes: { ...TRENDING_INFO.data.attributes, developer_address: '<script>' } } }, 't');
+  assert.equal(bad.devAddress, null);
+  assert.equal(parseTokenInfo(NEW_PAIR_INFO, 't').devAddress, null);
+  const counts = devLaunchCounts({ m1: a, m2: { ...a }, m3: bad, m4: { ...a, devAddress: M('E') } });
+  assert.equal(counts.get(dev), 2);
+  assert.equal(counts.get(M('E')), 1);
+  assert.equal(counts.size, 2);
 });

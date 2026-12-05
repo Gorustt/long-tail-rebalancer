@@ -13,7 +13,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { displayName } from './display-name';
 
-/** Return a copy of `value` with every {mint, symbol} pair's symbol display-safe. */
+/** Return a copy of `value` with every {mint, symbol} pair's symbol (and {mint, name} pair's name) display-safe. */
 export function maskSymbols<T>(value: T): T {
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk);
@@ -23,6 +23,12 @@ export function maskSymbols<T>(value: T): T {
     for (const [k, x] of Object.entries(o)) out[k] = walk(x);
     if (typeof o.mint === 'string' && typeof o.symbol === 'string') {
       out.symbol = displayName(o.symbol, o.mint).name;
+    }
+    // A `name` next to a mint is masked too, unless the row already
+    // carries `nameUnverified` (its name came out of displayName: masking
+    // it again could rewrite a cut-off name).
+    if (typeof o.mint === 'string' && typeof o.name === 'string' && !('nameUnverified' in o)) {
+      out.name = displayName(o.name, o.mint).name;
     }
     return out;
   };

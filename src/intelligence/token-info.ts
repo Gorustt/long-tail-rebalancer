@@ -30,6 +30,8 @@ export interface TokenInfo {
   holdersCount: number | null;
   top10Pct: number | null;
   devHoldingPct: number | null;
+  /** Developer (creator) wallet as CoinGecko reports it. Optional: absent on cache entries written before 5 Dec 2026. */
+  devAddress?: string | null;
   mintAuthority: boolean | null;
   freezeAuthority: boolean | null;
   honeypot: 'yes' | 'no' | 'unknown' | null;
@@ -53,6 +55,25 @@ function yesNo(v: unknown): boolean | null {
   if (v === true || v === 'yes') return true;
   if (v === false || v === 'no') return false;
   return null;
+}
+
+/** A Solana address (base58, 32-44 chars), else null. */
+function base58(v: unknown): string | null {
+  return typeof v === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v) ? v : null;
+}
+
+/**
+ * Launches per developer wallet among the tokens in the info cache
+ * (Guardian's own reads, last 48 hours). A count of what Guardian has
+ * seen, never the wallet's full history.
+ */
+export function devLaunchCounts(cache: Record<string, TokenInfo>): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const info of Object.values(cache)) {
+    const d = info.devAddress;
+    if (d) out.set(d, (out.get(d) ?? 0) + 1);
+  }
+  return out;
 }
 
 /** An https URL with a plain host, at most 200 chars; else null. */
@@ -94,6 +115,7 @@ export function parseTokenInfo(body: unknown, fetchedAt: string): TokenInfo {
     holdersCount: num(holders?.count),
     top10Pct: num(dist?.top_10),
     devHoldingPct: num(a.developer_holding_percentage),
+    devAddress: base58(a.developer_address),
     mintAuthority: yesNo(a.mint_authority),
     freezeAuthority: yesNo(a.freeze_authority),
     honeypot: hp === 'yes' || hp === true ? 'yes' : hp === 'no' || hp === false ? 'no' : hp === 'unknown' ? 'unknown' : null,

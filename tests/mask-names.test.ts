@@ -35,3 +35,14 @@ test('maskSnapshotDir: rewrites only files that change, keeps JSON valid', () =>
   assert.equal(fs.readFileSync(path.join(dir, 'bad.json'), 'utf8'), '{not json');
   assert.deepEqual(maskSnapshotDir(path.join(dir, 'missing')), []);
 });
+
+test('maskSymbols: a name next to a mint is masked, unless it already came out of displayName', () => {
+  const out = maskSymbols({
+    shortList: [{ mint: M2, symbol: 'P=NIS', name: 'p=nis' }],
+    radar: [{ mint: M2, name: 'A very long token name …', nameUnverified: false }],
+    plain: [{ mint: M2, name: 'Quantum Intelligence' }],
+  });
+  assert.notEqual(out.shortList[0].name, 'p=nis');
+  assert.equal(out.radar[0].name, 'A very long token name …');
+  assert.equal(out.plain[0].name, 'Quantum Intelligence');
+});
