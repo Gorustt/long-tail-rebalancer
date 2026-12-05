@@ -12,7 +12,7 @@
  * UTC day of the caller's nowMs (injectable for tests).
  */
 import { safeImageUrl } from '../intelligence/token-image';
-import { readHot5m, readTokenInfo, readTrendingWindows, type Hot5m, type TokenInfo, type TrendItem } from '../intelligence/token-info';
+import { devLaunchCounts, readHot5m, readTokenInfo, readTrendingWindows, type Hot5m, type TokenInfo, type TrendItem } from '../intelligence/token-info';
 import type { MarketPulse } from '../intelligence/fetch';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -51,6 +51,12 @@ export interface RadarToken {
   market: MarketPulse | null;
   /** CoinGecko token info (GT score, holders, dev holding, authorities, socials). Display only. */
   info: TokenInfo | null;
+  /**
+   * Tokens launched by this token's developer wallet among the tokens
+   * Guardian read in the last 48 hours (this one included); null when
+   * CoinGecko gives no developer wallet. Display only.
+   */
+  devLaunchesSeen?: number | null;
   /** Position in CoinGecko's 5-minute trending list when read within 30 min of this snapshot; else null. */
   hot5mRank: number | null;
   /** Score flags (e.g. PRICE_SOURCE_MISMATCH) — shown in Radar's Why column. */
@@ -273,6 +279,7 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
   }
   const detail = readTokenDetail(stateDir);
   const infoByMint = readTokenInfo(stateDir);
+  const launches = devLaunchCounts(infoByMint);
   const hot = readHot5m(stateDir);
   const tokens: RadarToken[] = [...byMint.values()]
     .map((r) => ({
@@ -294,6 +301,7 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
       imageUrl: imgByMint.get(r.mint)?.url ?? infoByMint[r.mint]?.imageUrl ?? null,
       market: (r as { market?: MarketPulse }).market ?? null,
       info: infoByMint[r.mint] ?? null,
+      devLaunchesSeen: infoByMint[r.mint]?.devAddress ? launches.get(infoByMint[r.mint]!.devAddress as string) ?? null : null,
       hot5mRank: hotRank(hot, r.mint, r.ts),
       flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,

@@ -70,7 +70,87 @@
     return 'Flagged';
   }
 
-  var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText };
+
+  var PRESET_NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
+  function num(x) { return typeof x === 'number' && isFinite(x); }
+  function r0(x) { return Math.round(x); }
+
+  /**
+   * One word and one reason for a radar row, before any badge (GMGN
+   * study, 5 Dec: numbers without a verdict mean nothing to a new
+   * trader). The word follows the engine's own preset verdict; this
+   * never re-scores. Order: a measured danger, then missing data, then
+   * the preset's pass or fail.
+   */
+  function rowVerdict(t, preset) {
+    t = t || {};
+    var P = PRESET_NAMES[preset] || 'Balanced';
+    var b = t.brief || {};
+    var reds = b.reds || [], greens = b.greens || [];
+    if (t.dangers && t.dangers.length) return { word: 'Avoid', cls: 'block', reason: cap(t.dangers.map(dangerText).join(', ')) };
+    var v = t.presets && t.presets[preset];
+    var sc = t.safetyConfidence, oc = t.opportunityConfidence;
+    if (t.lowConfidence || !v || v.verdict === 'unknown') {
+      var conf = num(sc) && num(oc) ? Math.min(sc, oc) : num(sc) ? sc : num(oc) ? oc : null;
+      var miss = (b.notChecked && b.notChecked[0]) || (t.notChecked && t.notChecked[0]) || null;
+      return { word: 'Not enough data', cls: 'unknown', reason: conf !== null ? 'Only ' + r0(conf) + '% of the checks could run' + (miss ? '; missing ' + miss : '') : 'Too few checks could run' };
+    }
+    if (v.verdict === 'pass') return { word: 'Pass ' + P, cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Opportunity ' + r0(t.opportunity) };
+    return { word: 'Skip', cls: 'block', reason: reds.length ? reds[0].text : 'Scores under the ' + P + ' bar' };
+  }
+  function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
+
+  /** Names compared for look-alikes: letters and digits only, lower case. */
+  function nameKey(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); }
+
+  /**
+   * Look-alike tags (GMGN study item 2): among tokens that share a
+   * name, every younger one is tagged with the oldest one, which is the
+   * one Guardian calls the original (ties: the deeper pool). Only
+   * tokens Guardian has seen are compared, so the tag says "older
+   * token", never "the real one".
+   * rows: [{ mint, name, ageHours, liquidityUsd }]
+   * returns { [mint]: { mint, name, others } } for the younger ones.
+   */
+  function lookalikes(rows) {
+    var groups = {};
+    (rows || []).forEach(function (r) {
+      if (!r || typeof r.mint !== 'string') return;
+      var k = nameKey(r.name);
+      if (k.length < 2) return;
+      var g = groups[k] = groups[k] || [];
+      if (!g.some(function (x) { return x.mint === r.mint; })) g.push(r);
+    });
+    var out = {};
+    Object.keys(groups).forEach(function (k) {
+      var g = groups[k];
+      if (g.length < 2) return;
+      var aged = g.filter(function (r) { return num(r.ageHours); });
+      if (!aged.length) return;
+      aged.sort(function (a, b) { return b.ageHours - a.ageHours || (num(b.liquidityUsd) ? b.liquidityUsd : -1) - (num(a.liquidityUsd) ? a.liquidityUsd : -1); });
+      var orig = aged[0];
+      g.forEach(function (r) { if (r.mint !== orig.mint) out[r.mint] = { mint: orig.mint, name: orig.name, others: g.length - 1 }; });
+    });
+    return out;
+  }
+
+  /** Buys minus sells in one window, or null when either is missing. */
+  function netBuys(m, w) {
+    if (!m) return null;
+    var b = m['buys' + w], s = m['sells' + w];
+    return num(b) && num(s) ? b - s : null;
+  }
+  function signedInt(n) { return (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('en-US'); }
+  /** "Net buys 5m +4 · 1h +120", or null when neither window is known. */
+  function netBuysText(m) {
+    var a = netBuys(m, 'M5'), b = netBuys(m, 'H1'), parts = [];
+    if (a !== null) parts.push('5m ' + signedInt(a));
+    if (b !== null) parts.push('1h ' + signedInt(b));
+    return parts.length ? 'Net buys ' + parts.join(' · ') : null;
+  }
+
+  var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
+    rowVerdict: rowVerdict, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;
 })(typeof window !== 'undefined' ? window : this);

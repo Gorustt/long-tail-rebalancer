@@ -697,6 +697,31 @@
       if (note) { b.textContent = 'Not added'; setTimeout(function () { b.textContent = isWatched(mint) ? 'Watching' : 'Watch'; }, 2000); }
     });
   }
+  /** "Look-alike of X": opens the older token when Guardian scored it, else asks about it. */
+  function alikeTag(a) {
+    var known = S.radar && S.radar.tokens.some(function (x) { return x.mint === a.mint; });
+    var attr = known ? ' data-mint="' + esc(a.mint) + '"' : ' data-q="' + esc('Is ' + a.mint + ' safe for the ' + NAMES[S.preset] + ' preset?') + '"';
+    return '<button type="button" class="alike"' + attr + ' title="An older token Guardian has seen uses this name">Look-alike of ' + esc(a.name) + '</button>';
+  }
+  /** Net buys (buys minus sells) in the last hour, small, under the 1h change. */
+  function netHtml(m) {
+    var n = TXT.netBuys(m, 'H1');
+    if (n === null) return '';
+    var m5 = TXT.netBuys(m, 'M5');
+    return '<small class="net ' + (n > 0 ? 'up' : n < 0 ? 'down' : '') + '" title="Buys minus sells' + (m5 !== null ? ', 5m ' + TXT.signedInt(m5) : '') + ', 1h ' + TXT.signedInt(n) + ' (GeckoTerminal)">' + TXT.signedInt(n) + ' net</small>';
+  }
+  /** Look-alike map over every token the radar holds plus GeckoTerminal's trending lists. */
+  function lookalikeMap(rd) {
+    var rows = rd.tokens.map(function (t) { return { mint: t.mint, name: tokName(t), ageHours: ageNow(t), liquidityUsd: t.liquidityUsd }; });
+    var tr = rd.trending || {};
+    Object.keys(tr).forEach(function (w) {
+      ((tr[w] && tr[w].items) || []).forEach(function (it) {
+        var c = Date.parse(it.createdAt);
+        rows.push({ mint: it.mint, name: it.name || it.symbol, ageHours: isFinite(c) ? (Date.now() - c) / 3600000 : null, liquidityUsd: it.reserveUsd });
+      });
+    });
+    return TXT.lookalikes(rows);
+  }
   function radarRows(list, twins, opts) {
     return list.map(function (t) {
       var danger = t.dangers && t.dangers.length > 0;
@@ -711,16 +736,18 @@
       if (isNum(a) && a > 24 * 30) sub.push('Older than 30d');
       if (t.nameUnverified) sub.push('Unverified ticker');
       if (t.info && t.info.honeypot === 'yes') sub.push('CoinGecko: honeypot');
-      var tw = twins[tokName(t).toLowerCase()];
-      if (tw > 1) sub.push((tw - 1) + (tw > 2 ? ' other tokens use' : ' other token uses') + ' this name');
+      if (t.info && isNum(t.info.devHoldingPct)) sub.push('Dev ' + n1(t.info.devHoldingPct) + '%');
+      var rv = TXT.rowVerdict(t, S.preset);
+      var alike = twins[t.mint];
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
-        '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b><small>' + esc(sub.join(' · ')) + '</small>' +
-        (danger ? '<span class="danger-line">Danger: ' + esc(t.dangers.map(dangerText).join(', ')) + '</span>' : '') + '</div>' + watchBtn(t.mint) + '</div></td>' +
+        '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b>' +
+        '<span class="vline ' + rv.cls + '"><b>' + esc(rv.word) + '</b> · ' + esc(rv.reason) + '</span>' +
+        '<small>' + esc(sub.join(' · ')) + '</small>' + (alike ? alikeTag(alike) : '') + '</div>' + watchBtn(t.mint) + '</div></td>' +
         '<td>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
         '<td>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td>' + dots(t) + '</td>' +
         '<td class="num">' + usd(t.priceUsd) + '</td>' +
-        '<td class="num">' + chgHtml(cgChange(t, 'chg1h') || change(t.mint, 1), 1) + '</td>' +
+        '<td class="num">' + chgHtml(cgChange(t, 'chg1h') || change(t.mint, 1), 1) + netHtml(t.market) + '</td>' +
         '<td class="num hide-m">' + chgHtml(cgChange(t, 'chg24h') || change(t.mint, 24), 24) + '</td>' +
         '<td class="num hide-m">' + liqHtml(t) + '</td>' +
         '<td class="num hide-m">' + usd(t.volumeH24Usd) + '</td>' +
@@ -864,8 +891,7 @@
     $('radar-chips').innerHTML = chips.map(function (c) { return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-f="' + c[0] + '">' + esc(c[1]) + (c[2] !== null ? ' <small>' + c[2] + '</small>' : '') + '</button>'; }).join('');
     document.querySelectorAll('#radar-chips .chip').forEach(function (c) { c.addEventListener('click', function () { S.filter = c.getAttribute('data-f'); S.more = false; renderRadar(); }); });
     if (rd.tokens.length === 0) { body.innerHTML = errBox('No radar data yet. The next cycle writes the first snapshot.'); return; }
-    var twins = {};
-    rd.tokens.forEach(function (t) { var k = tokName(t).toLowerCase(); twins[k] = (twins[k] || 0) + 1; });
+    var twins = lookalikeMap(rd);
     var html = '';
     if (f === 'disc') {
       html = discHtml(rd);

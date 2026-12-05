@@ -65,6 +65,8 @@ export interface BriefToken {
   trendingRank: number | null;
   market: MarketPulse | null;
   info: TokenInfo | null;
+  /** Launches by this token's developer wallet among Guardian's last 48h of reads (see dashboard.ts). */
+  devLaunchesSeen?: number | null;
   ageHours: number | null;
   flags?: string[];
   dangers?: string[];
@@ -84,6 +86,12 @@ export interface BriefToken {
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function netTxt(b: number | null | undefined, s: number | null | undefined): string {
+  if (!isNum(b) || !isNum(s)) return '—';
+  const n = b - s;
+  return `${n > 0 ? '+' : n < 0 ? '−' : ''}${int(Math.abs(n))}`;
+}
 
 export function fmtUsd(n: number): string {
   const a = Math.abs(n);
@@ -168,7 +176,7 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
     if (r > 30) red(40, `Market cap is ${Math.round(r)}× its liquidity: exits get crowded`, 'GeckoTerminal');
   }
   const m = t.market ?? (w
-    ? { pool: pool!.address, chg5m: w.m5.priceChangePct, chg1h: w.h1.priceChangePct, chg24h: w.h24.priceChangePct, buysH1: w.h1.buys, sellsH1: w.h1.sells, buyersH1: w.h1.buyers, sellersH1: w.h1.sellers }
+    ? { pool: pool!.address, chg5m: w.m5.priceChangePct, chg1h: w.h1.priceChangePct, chg24h: w.h24.priceChangePct, buysM5: w.m5.buys, sellsM5: w.m5.sells, buysH1: w.h1.buys, sellsH1: w.h1.sells, buyersH1: w.h1.buyers, sellersH1: w.h1.sellers }
     : null);
   // GeckoTerminal's pool lock share answers the lock question when the
   // on-chain LP check did not run, so the brief never says "100% locked"
@@ -291,7 +299,13 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   d('DEX', pool?.dexId ?? null, 'GeckoTerminal');
   const hd = info?.holdersDist;
   d('Holder split', hd && isNum(hd.top10) ? `top 10 ${pct(hd.top10)} · 11-20 ${isNum(hd.p11to20) ? pct(hd.p11to20) : '—'} · 21-40 ${isNum(hd.p21to40) ? pct(hd.p21to40) : '—'} · rest ${isNum(hd.rest) ? pct(hd.rest) : '—'}` : null, 'CoinGecko token info');
-  d('Developer holds', isNum(info?.devHoldingPct) ? pct(info?.devHoldingPct as number) : null, 'CoinGecko token info');
+  // Dev line (GMGN study item 5): holding now, the wallet, and the
+  // launches Guardian saw from it. "Sold" is never claimed: 0% now can
+  // also mean the developer never bought.
+  d('Developer holds', isNum(info?.devHoldingPct) ? `${pct(info?.devHoldingPct as number)}${(info?.devHoldingPct as number) === 0 ? ' now (sold, or never bought)' : ' now'}` : null, 'CoinGecko token info');
+  d('Developer wallet', info?.devAddress ? `${info.devAddress.slice(0, 4)}…${info.devAddress.slice(-4)}` : null, 'CoinGecko token info');
+  d('Launches by this wallet', isNum(t.devLaunchesSeen) && info?.devAddress ? `${int(t.devLaunchesSeen)} among the tokens Guardian read in 48h` : null, 'Guardian log');
+  d('Net buys 5m / 1h', m && (isNum(m.buysM5) || isNum(m.buysH1)) ? `${netTxt(m.buysM5, m.sellsM5)} / ${netTxt(m.buysH1, m.sellsH1)} (buys minus sells)` : null, 'GeckoTerminal');
   const gp = info?.gtParts;
   d('GT trust score', isNum(info?.gtScore) ? `${Math.round(info?.gtScore as number)} / 100${gp ? ` (pool ${Math.round(gp.pool ?? 0)}, transactions ${Math.round(gp.transaction ?? 0)}, creation ${Math.round(gp.creation ?? 0)}, info ${Math.round(gp.info ?? 0)}, holders ${Math.round(gp.holders ?? 0)})` : ''}` : null, 'CoinGecko token info');
   d('Honeypot flag', info?.honeypot === 'yes' ? 'Flagged' : info?.honeypot === 'no' ? 'Not flagged' : null, 'CoinGecko token info');

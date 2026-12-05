@@ -21,9 +21,15 @@ The public page runs in **Snapshot mode**: it reads real radar data
 that the Data collector exports every 15 minutes on GitHub Actions,
 and shows the export time at the top. Things to try:
 
-1. **Radar**: tap any token. The drawer shows its Safety and
+1. **Radar**: every row opens with one word and one reason for your
+   preset (Pass, Skip, Avoid or Not enough data), then the numbers.
+   A younger token that reuses an older token's name is tagged
+   "Look-alike of X" and links to the older one; the dev's current
+   holding and the last hour's net buys (buys minus sells) sit on the
+   row. Tap any token: the drawer shows its Safety and
    Opportunity with confidence, a verdict per preset, any measured
-   danger, price, liquidity and links to GeckoTerminal and Solscan.
+   danger, the developer wallet and the launches Guardian saw from it,
+   price, liquidity and links to GeckoTerminal and Solscan.
 2. **Ask Guardian** from the drawer: the chat answers from the same
    data, with a preset table.
 3. **Strategy**: pick a preset, then press **Play** on the 24h Replay
@@ -205,7 +211,7 @@ accounts) come from Solana RPC, never from a third-party market API.
 | `GET /onchain/networks/solana/pools/{pool}/trades` | **Opportunity**: latest trades (volume, tx trend, buy/sell ratio, unique buyers) | 1 per scored token | Needs a Demo key |
 | `GET /onchain/networks/solana/pools/{pool}/trades/range` | **Safety**: early-buyer concentration (first 5 min) + early price range | 1 per scored token (pool < 10 min old) | Analyst-only |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/{day\|hour\|minute}` | Price history + **outcome checks** (15-min candles, limit 100) | 1 per scored token (day) + 2–3 per flag when an outcome checkpoint is due | Needs a Demo key |
-| `GET /onchain/networks/solana/tokens/{mint}/info` | **Context** in the token drawer: GT score and its five parts, holder count and top-10 share, developer holding, mint / freeze authority, honeypot flag, socials. Display only, not a scoring input under p2-v2 | up to 12 (trending first, then this cycle's flags; cached 1 h per token) | Needs a Demo key |
+| `GET /onchain/networks/solana/tokens/{mint}/info` | **Context** in the token drawer: GT score and its five parts, holder count and top-10 share, developer holding and developer wallet (launches per wallet are counted over Guardian's own last 48 h of reads), mint / freeze authority, honeypot flag, socials. Display only, not a scoring input under p2-v2 | up to 12 (trending first, then this cycle's flags; cached 1 h per token) | Needs a Demo key |
 | `GET /onchain/networks/solana/trending_pools?duration=5m` | **Context**: "Hot 5m" badge, the tokens rising fastest in the last 5 minutes | 1 | Needs a Demo key |
 | `GET /key` | Quota guard: plan, monthly credit, calls used | 1 | Analyst-only |
 | `GET /ping` | Connectivity + credential check at startup | 1 per run | OK |
