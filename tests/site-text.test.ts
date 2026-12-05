@@ -10,6 +10,8 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   ageText: (min: number | null) => string;
   rowVerdict: (t: unknown, preset: string) => { word: string; cls: string; reason: string; gap?: string | null };
   presetGap: (v: unknown) => string | null;
+  scoreBreakdown: (t: unknown) => { safety: { label: string; pts: number }[]; safetyCaps: string[]; safetyTotal: number | null; upside: { label: string; pts: number; why: string }[]; fade: number; upsideTotal: number | null };
+  UPSIDE_WEIGHTS: Record<string, number>;
   scoreWords: (name: string, score: unknown, confidence: unknown) => string;
   lookAgain: (t: unknown, nowMs?: number) => string | null;
   lookalikes: (rows: unknown[]) => Record<string, { mint: string; name: string; others: number }>;
@@ -214,4 +216,26 @@ test('riskCue: warning numbers are amber or red, never green', () => {
 test('scoreWords: under 50% checked the number is hidden', () => {
   assert.equal(T.scoreWords('Safety', 100, 42.9), 'Safety: not enough data (43% checked)');
   assert.equal(T.scoreWords('Upside', 61.4, 80), 'Upside 61 (80% checked)');
+});
+
+test('score breakdown: site weights equal the locked radar config', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const cfg = require(path.join(process.cwd(), 'config', 'radar.json'));
+  assert.deepEqual(T.UPSIDE_WEIGHTS, cfg.opportunity.weights);
+});
+
+test('score breakdown: Safety points, caps and Upside parts add up, fading shown as the gap', () => {
+  const b = T.scoreBreakdown({
+    safety: 74, opportunity: 55,
+    safetyReasons: ['Mint authority revoked', 'Only 7 holders (-10)', 'Capped at 74: only 60% of the checks ran'],
+    opportunityParts: [{ key: 'holderGrowth', score: 100, reason: 'holders +91%' }, { key: 'age', score: 50, reason: 'pool age 3h' }],
+  });
+  assert.deepEqual(b.safety, [{ label: 'Mint authority revoked', pts: 0 }, { label: 'Only 7 holders', pts: -10 }]);
+  assert.deepEqual(b.safetyCaps, ['Capped at 74: only 60% of the checks ran']);
+  // (100*20 + 50*15) / 35 = 78.6; final 55 -> fading -23.6
+  assert.equal(b.upside[0].label, 'Holder growth');
+  assert.equal(b.upside[0].pts, 57.1);
+  assert.equal(b.upside[1].pts, 21.4);
+  assert.equal(b.fade, -23.6);
+  assert.equal(T.scoreBreakdown({ opportunity: 78.6, opportunityParts: [{ key: 'holderGrowth', score: 100 }, { key: 'age', score: 50 }] }).fade, 0);
 });

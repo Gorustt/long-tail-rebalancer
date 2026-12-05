@@ -612,6 +612,22 @@
   /* Entry timing (Strategy s1-v2) next to the preset line, so a token's
      "Buy now" there and its preset verdict here are never two bare words
      that seem to disagree: timing and preset are different checks. */
+  function breakdownHtml(t) {
+    var b = TXT.scoreBreakdown(t);
+    if (!b.safety.length && !b.upside.length) return '';
+    var pts = function (v) { return v === 0 ? '✓' : (v > 0 ? '+' : '−') + Math.abs(v).toFixed(Math.abs(v) < 10 && v % 1 ? 1 : 0); };
+    var row = function (label, v, why) { return '<tr><td>' + esc(label) + (why ? ' <span class="muted">' + esc(why) + '</span>' : '') + '</td><td class="num">' + esc(v) + '</td></tr>'; };
+    var h = '<details class="sbk"><summary>How the scores add up</summary>';
+    if (b.safety.length || b.safetyCaps.length) {
+      h += '<h4>Safety: starts at 100</h4><table class="sbk-t">' + b.safety.map(function (x) { return row(x.label, pts(x.pts)); }).join('') +
+        b.safetyCaps.map(function (c) { return row(c, ''); }).join('') + row('Safety', b.safetyTotal === null ? '—' : String(b.safetyTotal)) + '</table>';
+    }
+    if (b.upside.length) {
+      h += '<h4>Upside: weighted parts</h4><table class="sbk-t">' + b.upside.map(function (x) { return row(x.label, '+' + x.pts.toFixed(1), x.why); }).join('') +
+        (b.fade ? row('Fading (volume, price or holders falling)', b.fade.toFixed(1)) : '') + row('Upside', b.upsideTotal === null ? '—' : b.upsideTotal.toFixed(1)) + '</table>';
+    }
+    return h + '<p class="srcline">Points come from Guardian\'s locked scoring rules on CoinGecko data. A part with no data is left out and lowers confidence, not the score.</p></details>';
+  }
   function entrySlot(mint) { return '<div class="entry-slot" data-entry="' + esc(mint) + '"></div><div class="exit-slot" data-exit="' + esc(mint) + '"></div>'; }
   var EXIT_CLS = { NO_ROUTE: 'bad', THIN: 'warn', OK: 'good' };
   function exitHtml(r) {
@@ -1416,6 +1432,7 @@
       }).join('') +
       (danger ? '<h3>Danger</h3><ul class="plain">' + t.dangers.map(function (d) { return '<li class="down">' + esc(dangerText(d)) + '</li>'; }).join('') + '</ul>' : '') +
       (t.safetyReasons && t.safetyReasons.length ? '<h3>Why</h3><ul class="plain">' + t.safetyReasons.slice(0, 6).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
+      breakdownHtml(t) +
       (t.notChecked && t.notChecked.length ? '<p class="small muted">Guardian couldn\'t check: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
       linksHtml(t) +
       '<p class="small muted">Scored ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API. Safety is a screening signal, not a guarantee.</p>' +

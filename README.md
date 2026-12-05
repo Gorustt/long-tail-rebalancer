@@ -14,6 +14,26 @@ Demo video (under 3 min): _link added at submission_
 
 Safety is a screening signal, not a guarantee. Simulation only, not financial advice: no mainnet trades, no real funds, ever. Data by CoinGecko API.
 
+## For judges: what is live, simulated, or not built
+
+**Live (real data, running now, no laptop needed):**
+- Radar: CoinGecko trending and new Solana pools, read every 15 minutes by a GitHub Actions collector, scored for Safety and Upside with a confidence for each.
+- Flag log: hash-chained, anchored hourly on Solana devnet. Every rule version is locked on devnet before it is used.
+- Chat: Gemini explains the radar's own numbers and cites each CoinGecko call. With no AI quota it still answers from the radar data.
+- Jupiter quotes at decision time, and the exit check (`xc1`): sell quotes back to SOL at $100, $1,000 and $10,000. Quote only, nothing is ever swapped. The exit check runs in test mode and does not change any verdict yet.
+- Guardian Watch exit alerts in the browser, and on Telegram when a bot token is set.
+- Devnet memo receipts for every decision.
+
+**Simulated (real prices, no real money):**
+- Scoreboard: $100 paper buys of every flag, sold after 6 hours, with 3% costs.
+- Practice portfolio (`pf1`): $1,000 of play money that Guardian buys and sells by locked rules, next to a "buy every trending token" book. Every trade is in a hash-chained log anchored on devnet.
+- Backtest and the 24-hour Strategy replay.
+
+**Not built:**
+- Real trades or a connected wallet. Guardian never signs or holds keys, by design.
+- An AI investigator that picks extra checks after a flag, a 24-hour agent log page, and Telegram alerts that carry an exit link for you to sign. These are in progress and will move up this list only when they run live.
+- A win rate. None is claimed until 30 of Guardian's own picks have finished.
+
 ## How it works
 
 ```mermaid
