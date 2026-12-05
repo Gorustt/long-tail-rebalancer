@@ -877,10 +877,10 @@
         '<td data-label="Safety">' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
         '<td data-label="Upside">' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td class="hide-m">' + dots(t) + '</td>' +
-        '<td class="num" data-label="Price">' + usd(t.priceUsd) + '</td>' +
+        '<td class="num" data-label="Price">' + px(t.priceUsd) + '</td>' +
         '<td class="num" data-label="1h">' + chgHtml(cgChange(t, 'chg1h') || change(t.mint, 1), 1) + netHtml(t.market) + '</td>' +
-        '<td class="num hide-m">' + chgHtml(cgChange(t, 'chg24h') || change(t.mint, 24), 24) + '</td>' +
-        '<td class="num hide-m">' + liqHtml(t) + '</td>' +
+        '<td class="num hide-m show-c" data-label="24h">' + chgHtml(cgChange(t, 'chg24h') || change(t.mint, 24), 24) + '</td>' +
+        '<td class="num hide-m show-c" data-label="In pool">' + liqHtml(t) + '</td>' +
         '<td class="num hide-m">' + usd(t.volumeH24Usd) + '</td>' +
         '<td class="num hide-m">' + fmtAge(a) + (opts.seen ? '<small class="muted"> · seen ' + esc(ago(t.ts)) + '</small>' : '') + '</td></tr>';
     }).join('');
@@ -898,7 +898,7 @@
     return '<tr class="row low gtonly" data-q="' + esc('Is ' + it.mint + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">' +
       '<td class="sticky"><div class="tok">' + img + '<div><b>' + esc(it.name) + '</b><small>' + esc(['#' + it.rank, shortMint(it.mint), it.nameUnverified ? 'Copies a famous name' : null].filter(Boolean).join(' · ')) + '</small></div>' + watchBtn(it.mint) + '</div></td>' +
       '<td colspan="3" class="nsy"><span class="muted small">Guardian hasn\'t checked it yet</span></td>' +
-      '<td class="num" data-label="Price">' + usd(it.priceUsd) + '</td>' +
+      '<td class="num" data-label="Price">' + px(it.priceUsd) + '</td>' +
       '<td class="num" data-label="1h">' + chgHtml(isNum(it.chg1h) ? { pct: it.chg1h } : null) + '</td>' +
       '<td class="num hide-m">' + chgHtml(isNum(it.chg24h) ? { pct: it.chg24h } : null) + '</td>' +
       '<td class="num hide-m">' + usd(it.reserveUsd) + '</td>' +
