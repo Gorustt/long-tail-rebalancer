@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -165,7 +165,12 @@
 
   /* ---------- views ---------- */
   var loaded = {};
-  var loaders = { chat: loadChat, radar: loadRadar, strategy: loadStrategy, settings: loadSettings };
+  /* Wallet: Guardian Watch screen lives in wallet.js (own file); mounted here when present. */
+  function loadWallet() {
+    var root = document.getElementById('watch-root');
+    if (root && window.GuardianWallet && typeof window.GuardianWallet.mount === 'function') window.GuardianWallet.mount(root, get);
+  }
+  var loaders = { chat: loadChat, radar: loadRadar, strategy: loadStrategy, wallet: loadWallet, settings: loadSettings };
   function show(v) {
     S.view = v;
     document.querySelectorAll('.view[id]').forEach(function (s) { if (s.id !== 'banner-wrap') s.classList.toggle('on', s.id === v); });
