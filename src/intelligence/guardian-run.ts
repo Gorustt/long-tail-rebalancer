@@ -241,7 +241,7 @@ export function buildRun(a: BuildRunArgs): GuardianRun {
   if (has('info', 'holders')) infoBrief.push(ref('info', 'holders'), ' wallets hold it');
   if (has('info', 'top10')) infoBrief.push(has('info', 'holders') ? ', and the ten biggest own ' : 'The ten biggest wallets own ', ref('info', 'top10'), ' of all coins');
   if (has('info', 'holders') || has('info', 'top10')) infoBrief.push('. ');
-  if (has('info', 'dev')) infoBrief.push('The creator holds ', ref('info', 'dev'), '.');
+  if (has('info', 'dev')) infoBrief.push('Dev holds ', ref('info', 'dev'), '.');
   if (!infoBrief.length) infoBrief.push('The token lookup returned no holder data.');
   steps.push({ think: 'Who controls the token, and who holds it?', call: 'info', brief: infoBrief });
 

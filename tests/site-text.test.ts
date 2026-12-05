@@ -37,7 +37,7 @@ test('presetIn: "safe" as a word is not the Safe preset (judge review bug)', () 
 });
 
 test('dangerText: plain words, never a raw identifier', () => {
-  assert.equal(T.dangerText('mintAuthorityActive'), 'creator can still mint more');
+  assert.equal(T.dangerText('mintAuthorityActive'), 'dev can still mint more');
   assert.equal(T.dangerText('freezeAuthorityActive'), 'wallets can be frozen');
   assert.equal(T.dangerText('someNewDanger'), 'some new danger');
   assert.ok(!/[A-Z]/.test(T.dangerText('lpCreatorHeldUnlocked')));
@@ -72,7 +72,7 @@ test('rowVerdict: one word and one reason, danger first, then missing data, then
   const low = { ...pass, lowConfidence: true, safetyConfidence: 28.6, opportunityConfidence: 45, brief: { notChecked: ['top-10 holder share'] } };
   assert.deepEqual(T.rowVerdict(low, 'balanced'), { word: 'Not enough data', cls: 'unknown', reason: "Missing top-10 holder share, so Guardian won't guess" });
   const bad = { ...pass, dangers: ['mintAuthorityActive', 'topHolderPctOver30'] };
-  assert.deepEqual(T.rowVerdict(bad, 'balanced'), { word: 'Avoid', cls: 'block', reason: 'Creator can still mint more, one wallet holds over 30%' });
+  assert.deepEqual(T.rowVerdict(bad, 'balanced'), { word: 'Avoid', cls: 'block', reason: 'Dev can still mint more, one wallet holds over 30%' });
 });
 
 test('lookalikes: younger tokens sharing a name point at the oldest one; unknown ages never decide', () => {

@@ -27,10 +27,10 @@
 
   /** Plain words for the radar's danger codes (never show a raw identifier). */
   var DANGER_TEXT = {
-    mintAuthorityActive: 'creator can still mint more',
+    mintAuthorityActive: 'dev can still mint more',
     freezeAuthorityActive: 'wallets can be frozen',
     topHolderPctOver30: 'one wallet holds over 30%',
-    lpCreatorHeldUnlocked: 'creator holds unlocked liquidity',
+    lpCreatorHeldUnlocked: 'dev holds unlocked liquidity',
     honeypotFlagged: 'CoinGecko flags a honeypot',
     't22:permanentDelegate': 'someone can take tokens from any wallet (Token-2022)',
     't22:nonTransferable': 'the token can\'t be transferred or sold (Token-2022)',
