@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', discovery: '/api/discovery' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -478,8 +478,8 @@
   /* ---------- radar ---------- */
   function loadRadar() {
     if (!S.cache.radar) $('radar-body').innerHTML = '<span class="sk h40"></span>' + sk(4);
-    Promise.all([get('radar'), get('backtest').catch(function () { return null; }), get('prices').catch(function () { return { prices: {} }; })]).then(function (p) {
-      S.radar = p[0]; S.prices = p[2].prices || {};
+    Promise.all([get('radar'), get('backtest').catch(function () { return null; }), get('prices').catch(function () { return { prices: {} }; }), get('discovery').catch(function () { return null; })]).then(function (p) {
+      S.radar = p[0]; S.prices = p[2].prices || {}; S.disc = p[3];
       var rd = p[0], bt = p[1];
       $('radar-sub').textContent = rd.generatedAt ? 'New pools and trending Solana tokens, scored ' + fmtTime(rd.generatedAt) + '.' : 'No radar snapshot yet.';
       var refused = bt && bt.chainOk ? (bt.lowConfidenceDegenRugs || []).length : null;
@@ -645,6 +645,61 @@
   function moreBtn(id, open, n, label) {
     return n > 0 ? '<button type="button" class="btn toggle-low" id="' + id + '">' + (open ? 'Hide ' : 'Show ') + label + ' (' + n + ')</button>' : '';
   }
+  /* ---------- Guardian list (discovery v2, shadow) ---------- */
+  var SRC_NAMES = { 'trend-5m': 'GT 5m', 'trend-1h': 'GT 1h', 'trend-6h': 'GT 6h', 'trend-24h': 'GT 24h', 'mf-runners-1h': 'Runners', 'mf-fresh-5m': 'Fresh' };
+  var PART_NAMES = { activity: 'activity', buyPressure: 'buy pressure', depth: 'depth', momentum: 'momentum', freshness: 'freshness' };
+  function discTest(rep) {
+    if (!rep || !rep.cycles) return 'The test starts with the first logged cycle.';
+    var b = rep.test && rep.test.d2 && rep.test.d2.horizons['24h'];
+    var g = rep.test && rep.test.gtH1 && rep.test.gtH1.horizons['24h'];
+    var t = rep.tuning && rep.tuning.d2 && rep.tuning.d2.horizons['24h'];
+    var n = (b ? b.n : 0), tn = (t ? t.n : 0);
+    if (!b || b.tooEarly || !g || g.tooEarly) {
+      return 'Test so far: ' + rep.cycles + ' cycle' + (rep.cycles === 1 ? '' : 's') + ' logged, ' + (n + tn) + ' trades resolved at 24h, too early to call. Until Guardian\'s list beats GeckoTerminal trending on the test half, Trending now stays the default.';
+    }
+    var line = function (name, h) { return name + ': median ' + (h.medianNetPct > 0 ? '+' : '') + n1(h.medianNetPct) + '% after costs, ' + h.win.k + ' of ' + h.win.n + ' up (95% CI ' + h.win.lo + '-' + h.win.hi + '%), rugs ' + h.rug.k; };
+    return 'Test half, 24h: ' + line('Guardian list', b) + '. ' + line('GeckoTerminal 1h trending', g) + '.';
+  }
+  function discRow(t, i, byMint) {
+    var a = t.createdAt ? (Date.now() - Date.parse(t.createdAt)) / 3600000 : null;
+    var img = avatar({ mint: t.mint, name: t.name, symbol: t.symbol, imageUrl: t.imageUrl });
+    var src = (t.sources || []).map(function (x) { return (SRC_NAMES[x.tag] || x.tag) + ' #' + x.rank; }).join(' · ');
+    var parts = t.parts || {};
+    var weak = Object.keys(PART_NAMES).filter(function (k) { return isNum(parts[k]) && parts[k] < 0.35; }).map(function (k) { return PART_NAMES[k]; });
+    var missing = Object.keys(PART_NAMES).filter(function (k) { return parts[k] === null || parts[k] === undefined; }).map(function (k) { return PART_NAMES[k]; });
+    var why = t.pass ? (weak.length ? 'Weak: ' + weak.join(', ') : 'No weak part') : t.gateFails.join('; ');
+    var buy = isNum(t.traders1h) && t.traders1h > 0 && isNum(t.buyers1h) ? Math.round(t.buyers1h / t.traders1h * 100) + '% bought' : '';
+    var open = byMint[t.mint] ? ' data-mint="' + esc(t.mint) + '"' : ' data-q="' + esc('Is ' + t.mint + ' safe for the ' + NAMES[S.preset] + ' preset?') + '"';
+    return '<tr class="row' + (t.pass ? '' : ' low') + '"' + open + '>' +
+      '<td class="sticky"><div class="tok">' + img + '<div><b>' + esc((t.pass ? (i + 1) + '. ' : '') + (t.symbol || t.name || shortMint(t.mint))) + '</b><small>' + esc([src, shortMint(t.mint)].filter(Boolean).join(' · ')) + '</small>' +
+      '<span class="' + (t.pass ? 'muted small' : 'danger-line') + '">' + esc(why) + '</span></div>' + watchBtn(t.mint) + '</div></td>' +
+      '<td><b>' + (isNum(t.score) ? Math.round(t.score) : '—') + '</b><small class="muted"> ' + esc(isNum(t.completeness) ? t.completeness + '% data' : '') + '</small>' + (missing.length ? '<small class="muted"><br>no ' + esc(missing.join(', ')) + '</small>' : '') + '</td>' +
+      '<td class="num">' + int(t.traders1h) + '<small class="muted"><br>' + esc(buy) + '</small></td>' +
+      '<td class="num">' + usd(t.priceUsd) + '</td>' +
+      '<td class="num">' + chgHtml(isNum(t.chg1h) ? { pct: t.chg1h } : null) + '</td>' +
+      '<td class="num hide-m">' + usd(t.reserveUsd) + '</td>' +
+      '<td class="num hide-m">' + usd(t.volume1hUsd) + '</td>' +
+      '<td class="num hide-m">' + fmtAge(a) + '</td></tr>';
+  }
+  function discTable(rows) {
+    return '<div class="tbl-wrap"><table><thead><tr><th class="sticky">Token</th><th>Discovery</th><th class="num">Traders 1h</th><th class="num">Price</th><th class="num">1h</th><th class="num hide-m">Liquidity</th><th class="num hide-m">Vol 1h</th><th class="num hide-m">Age</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+  function discHtml(rd) {
+    var d = S.disc;
+    if (!d || !d.latest) return errBox('Guardian\'s own list appears after the next collector cycle.');
+    var L = d.latest;
+    var byMint = {};
+    rd.tokens.forEach(function (t) { byMint[t.mint] = t; });
+    var pass = L.tokens.filter(function (t) { return t.pass; });
+    var fail = L.tokens.filter(function (t) { return !t.pass; });
+    var lists = (L.lists || []).map(function (l) { return (SRC_NAMES[l.tag] || l.tag) + ' ' + l.n; }).join(', ');
+    return '<p class="radar-note">Guardian\'s own list (' + esc(L.config) + ', in test): ' + esc(L.universe) + ' tokens from GeckoTerminal trending and two megafilter searches (' + esc(lists) + '), read ' + esc(ago(L.fetchedAt)) + '. One pool per token, the deepest. Ranked by activity, buy pressure, depth, momentum and freshness; copycat symbols and one-sided bot buying are left out. ' +
+      '<a href="https://github.com/gorustt/long-tail-rebalancer/blob/main/docs/radar-discovery.md" target="_blank" rel="noopener">Method</a></p>' +
+      '<div class="card small">' + esc(discTest(d.report)) + '</div>' +
+      (pass.length ? discTable(pass.map(function (t, i) { return discRow(t, i, byMint); }).join('')) : errBox('No token passes every gate right now.')) +
+      (S.more && fail.length ? '<p class="radar-note">Left out this cycle, with the reason.</p>' + discTable(fail.map(function (t, i) { return discRow(t, i, byMint); }).join('')) : '') +
+      moreBtn('radar-more', S.more, fail.length, 'tokens left out');
+  }
   function renderRadar() {
     var rd = S.radar;
     var f = S.filter;
@@ -654,14 +709,17 @@
     var trendNow = trendAll.filter(function (t) { return isFresh(t, gen); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
     var trendOld = trendAll.filter(function (t) { return !isFresh(t, gen); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
     var pairs = rd.tokens.filter(function (t) { return !isNum(t.trendingRank); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts) || (ageNow(a) || 0) - (ageNow(b) || 0); });
-    var chips = [['trending', 'Trending now', trendNow.length], ['new', 'New pairs', pairs.length], ['pass', 'Passes ' + NAMES[S.preset], null], ['danger', 'Danger', null]];
+    var discN = S.disc && S.disc.latest ? S.disc.latest.passed : null;
+    var chips = [['trending', 'Trending now', trendNow.length], ['disc', 'Guardian list', discN], ['new', 'New pairs', pairs.length], ['pass', 'Passes ' + NAMES[S.preset], null], ['danger', 'Danger', null]];
     $('radar-chips').innerHTML = chips.map(function (c) { return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-f="' + c[0] + '">' + esc(c[1]) + (c[2] !== null ? ' <small>' + c[2] + '</small>' : '') + '</button>'; }).join('');
     document.querySelectorAll('#radar-chips .chip').forEach(function (c) { c.addEventListener('click', function () { S.filter = c.getAttribute('data-f'); S.more = false; renderRadar(); }); });
     if (rd.tokens.length === 0) { body.innerHTML = errBox('No radar data yet. The next cycle writes the first snapshot.'); return; }
     var twins = {};
     rd.tokens.forEach(function (t) { var k = tokName(t).toLowerCase(); twins[k] = (twins[k] || 0) + 1; });
     var html = '';
-    if (f === 'new') {
+    if (f === 'disc') {
+      html = discHtml(rd);
+    } else if (f === 'new') {
       var recent = pairs.filter(function (t) { return gen - Date.parse(t.ts) <= NEW_RECENT_H * 3600000; });
       var older = pairs.length - recent.length;
       var list = S.more ? pairs : recent;
