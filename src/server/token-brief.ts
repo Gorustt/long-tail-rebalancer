@@ -137,12 +137,12 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   const has = (re: RegExp): boolean => reasons.some((r) => re.test(r));
 
   // Authorities and LP (Solana RPC, the p2 checks).
-  if ((t.dangers ?? []).includes('mintAuthorityActive')) red(100, 'Mint authority is active: the creator can print more tokens', 'Solana RPC');
+  if ((t.dangers ?? []).includes('mintAuthorityActive')) red(100, 'Mint: not revoked. The dev can print more tokens', 'Solana RPC');
   else if (has(/^Mint authority revoked/)) green(30, 'Mint authority revoked: no new tokens can be printed', 'Solana RPC');
   if ((t.dangers ?? []).includes('freezeAuthorityActive')) red(95, 'Freeze authority is active: wallets can be frozen', 'Solana RPC');
   else if (has(/^Freeze authority revoked/)) green(28, 'Freeze authority revoked: your tokens cannot be frozen', 'Solana RPC');
-  if ((t.dangers ?? []).includes('lpCreatorHeldUnlocked')) red(95, 'Liquidity is held by the creator and not locked', 'Solana RPC');
-  else if (has(/^LP burned\/locked/)) green(35, 'Liquidity is burned or locked', 'Solana RPC');
+  if ((t.dangers ?? []).includes('lpCreatorHeldUnlocked')) red(95, 'LP not burned: the dev holds it, unlocked', 'Solana RPC');
+  else if (has(/^LP burned\/locked/)) green(35, 'LP burned or locked', 'Solana RPC');
   if ((t.dangers ?? []).includes('honeypotFlagged') || info?.honeypot === 'yes') red(100, 'CoinGecko flags it as a honeypot: you may not be able to sell', 'CoinGecko token info');
   else if (info?.honeypot === 'no') green(25, 'CoinGecko does not flag it as a honeypot', 'CoinGecko token info');
 
@@ -287,7 +287,7 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   d('MC', money(pool?.marketCapUsd ?? t.marketCapUsd), 'GeckoTerminal');
   d('Holders', holders !== null ? int(holders) : null, 'GeckoTerminal');
   d('Top 10 holders', top10 !== null ? pct(top10) : null, 'GeckoTerminal');
-  d('Largest holder', isNum(top1) ? pct(top1) : null, 'GeckoTerminal');
+  d('Top holder', isNum(top1) ? pct(top1) : null, 'GeckoTerminal');
   d('Age', t.phase === 'bonding-curve' ? 'on bonding curve' : isNum(t.ageHours) ? age(t.ageHours) : null, 'GeckoTerminal');
   d('Change 5m / 1h / 6h / 24h', w ? `${chg(w.m5.priceChangePct)} / ${chg(w.h1.priceChangePct)} / ${chg(w.h6.priceChangePct)} / ${chg(w.h24.priceChangePct)}` : m && (isNum(m.chg1h) || isNum(m.chg24h)) ? `${chg(m.chg5m)} / ${chg(m.chg1h)} / — / ${chg(m.chg24h)}` : null, 'GeckoTerminal');
   d('Buyers vs sellers 1h', m && isNum(m.buyersH1) && isNum(m.sellersH1) ? `${int(m.buyersH1)} vs ${int(m.sellersH1)}` : null, 'GeckoTerminal');

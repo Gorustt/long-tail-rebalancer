@@ -265,3 +265,27 @@ test('exitCap: biggest sell under 5% loss, or a plain warning', () => {
   assert.equal(T2.exitCap([{ usd: 100, route: false }]), null);
   assert.equal(T2.exitCap(undefined), null);
 });
+
+test('countFrame: tile numbers count up keeping prefix, suffix, decimals and commas (P1-20)', () => {
+  const T2 = T as unknown as { countFrame: (s: string, k: number) => string };
+  assert.equal(T2.countFrame('$57.2K', 0), '$0.0K');
+  assert.equal(T2.countFrame('$57.2K', 1), '$57.2K');
+  assert.equal(T2.countFrame('+1,987.1% ⚠', 0), '+0.0% ⚠');
+  assert.equal(T2.countFrame('+1,987.1% ⚠', 1), '+1,987.1% ⚠');
+  assert.equal(T2.countFrame('−3.29%', 0.5), '−2.88%');
+  assert.equal(T2.countFrame('—', 0.3), '—');
+  assert.equal(T2.countFrame('6,018', 0), '0');
+});
+
+test('animPlan: steps in order, card after the steps, everything within 3 seconds (P1-20)', () => {
+  const T2 = T as unknown as { animPlan: (n: number, p: number) => { steps: { on: number; done: number }[]; card: number; count: number; countMs: number; pills: number[]; receipt: number; end: number } };
+  for (const [n, p] of [[6, 5], [1, 0], [0, 5], [12, 5]]) {
+    const a = T2.animPlan(n, p);
+    assert.equal(a.steps.length, n);
+    for (let i = 1; i < n; i++) assert.ok(a.steps[i].on > a.steps[i - 1].on);
+    for (const s of a.steps) assert.ok(s.done > s.on && s.done < a.card);
+    assert.ok(a.count + a.countMs <= 3000);
+    for (let i = 1; i < p; i++) assert.ok(a.pills[i] >= a.pills[i - 1]);
+    assert.ok(a.pills.every((x) => x <= 3000) && a.receipt <= 3000 && a.end <= 3000);
+  }
+});

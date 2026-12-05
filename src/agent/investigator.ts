@@ -82,7 +82,9 @@ const r0 = (x: number | null | undefined) => (typeof x === 'number' && isFinite(
 function presetWord(t: RadarTokenLike): string {
   const p = t.presets ?? {};
   const pass = ['safe', 'balanced', 'degen'].filter((k) => p[k]?.verdict === 'pass');
-  return pass.length ? `passes ${pass.join(', ')}` : 'passes no preset';
+  const names = pass.map((k) => k.charAt(0).toUpperCase() + k.slice(1));
+  if (!names.length) return 'passes no preset';
+  return `passes the ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`} preset${names.length > 1 ? 's' : ''}`;
 }
 
 function factsOf(t: RadarTokenLike): string[] {
@@ -179,7 +181,8 @@ export function reportMessages(t: Target, results: ToolResult[]): { role: 'syste
       role: 'system',
       content:
         'Write 2 or 3 plain sentences for a trader about what the extra checks found, using only the numbers given. ' +
-        'Say what a check could not read. No advice to buy or sell, never call a token safe, no markdown.',
+        'Say what a check could not read. No advice to buy or sell, never call a token safe, no markdown. ' +
+        'Use trader words: call the sell quote the "honeypot check", the creator "the dev", pool money "liquidity", real volume "wash trading" (the share that is not real); never write "sell test" or "the system".',
     },
     {
       role: 'user',

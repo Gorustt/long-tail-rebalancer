@@ -114,3 +114,13 @@ test('investigator: steps are hash-chained, verify, and a broken chain refuses a
   assert.equal(verifySteps(bad), false);
   assert.throws(() => appendSteps(dir, bad, steps, RULES), /broken/);
 });
+
+test('investigator: the preset words name the presets like the UI ("passes the Balanced and Degen presets")', () => {
+  const radar: RadarTokenLike[] = [
+    { mint: 'one', presets: { degen: { verdict: 'pass' } }, opportunity: 60 },
+    { mint: 'two', presets: { balanced: { verdict: 'pass' }, degen: { verdict: 'pass' } }, opportunity: 70 },
+    { mint: 'all', presets: { safe: { verdict: 'pass' }, balanced: { verdict: 'pass' }, degen: { verdict: 'pass' } }, opportunity: 80 },
+  ];
+  const t = pickTargets(radar, [], {}, cfg, T0);
+  assert.deepEqual(t.map((x) => x.why), ['It passes the Safe, Balanced and Degen presets', 'It passes the Balanced and Degen presets', 'It passes the Degen preset']);
+});

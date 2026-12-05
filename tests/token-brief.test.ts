@@ -58,8 +58,8 @@ test('brief: dangers come first among reds; honeypot and creator-held LP are red
     [],
     DEFAULT_RADAR_CONFIG,
   );
-  assert.equal(b.reds[0].text.startsWith('Mint authority is active'), true);
-  assert.ok(b.reds.some((r) => r.text.includes('not locked')));
+  assert.equal(b.reds[0].text.startsWith('Mint: not revoked'), true);
+  assert.ok(b.reds.some((r) => r.text.includes('LP not burned')));
   assert.ok(!b.greens.some((g) => g.text.startsWith('Mint authority revoked')));
 });
 
