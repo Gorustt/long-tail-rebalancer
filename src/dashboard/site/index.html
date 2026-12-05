@@ -6,6 +6,7 @@
 <title>Guardian AI — an agent that trades Solana meme tokens on paper</title>
 <meta name="description" content="Guardian AI tells you why a token is dangerous before you buy. Simulation only — it never trades with real funds.">
 <meta name="theme-color" content="#F5F2EA">
+<meta name="guardian-api" content="">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 54 12v18c0 15-9.5 26-22 30C19.5 56 10 45 10 30V12z' fill='%234E9A2E'/%3E%3Ccircle cx='32' cy='31' r='14' fill='none' stroke='%23F5F2EA' stroke-width='2.5' opacity='.55'/%3E%3Cpath d='M32 31 L44 22 A14 14 0 0 1 46 31 Z' fill='%238DC63F'/%3E%3Ccircle cx='39' cy='35' r='2.6' fill='%23F5F2EA'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -153,7 +154,7 @@
         <details><summary>Does Guardian trade with real money?</summary><p>No. It only fetches Jupiter quotes. The only transactions are memos on Solana devnet.</p></details>
         <details><summary>What does “Not enough data” mean?</summary><p>Holder or authority data was missing (often with a free Demo key), so the confidence is below 50 and Guardian refuses to judge instead of guessing.</p></details>
         <details><summary>Why is a token name shown as “Unverified ticker”?</summary><p>Anyone can name a token. Names with hidden direction or control characters, or abusive words, are cleaned for display, and an empty name shows the short contract address.</p></details>
-        <details><summary>What is Snapshot mode?</summary><p>The public demo page reads data exported by the collector on GitHub Actions. The time of the export is shown at the top. Live AI chat needs the local server (see the README).</p></details>
+        <details><summary>What is Snapshot mode?</summary><p>The public demo page reads data exported by the collector on GitHub Actions. The time of the export is shown at the top. When the small server bridge is online, the chat adds a live AI explanation and can read a new token live from CoinGecko; its keys stay on that server, never in this page.</p></details>
         <h3>Risk</h3>
         <div class="warn">Not financial advice. Meme tokens are extremely risky. Safety is a screening signal, not a guarantee, and every score can be wrong.</div>
       </div>

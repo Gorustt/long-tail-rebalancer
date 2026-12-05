@@ -54,9 +54,19 @@ cp "$ROOT/tests/fixtures/security/state-clean.json" "$TMP/f4/state-demo/state.js
 cp "$ROOT/tests/fixtures/security/decisions-clean.jsonl" "$TMP/f4/state-demo/decisions.jsonl"
 expect "F4 state-clean passes" 0 node "$ROOT/scripts/check-state-schema.js" "$TMP/f4/state-demo"
 
+# F5: a Gemini-style key in Worker code fails (built at run time, never committed).
+mkdir -p "$TMP/f5/worker"
+printf 'const k = "%s%s";\n' "AIza" "$(head -c 35 /dev/zero | tr '\0' 'x')" > "$TMP/f5/worker/guardian-api.js"
+expect "F5 gemini-key fails" 1 bash "$ROOT/scripts/check-no-secrets.sh" "$TMP/f5"
+
+# F6: a wrangler .dev.vars file in the tree fails, even empty.
+mkdir -p "$TMP/f6/worker"
+touch "$TMP/f6/worker/.dev.vars"
+expect "F6 dev-vars-file fails" 1 bash "$ROOT/scripts/check-no-secrets.sh" "$TMP/f6"
+
 if [ "$FAIL" -eq 1 ]; then
   echo "test-security-checks: FAIL"
   exit 1
 fi
-echo "test-security-checks: OK — all 4 fixtures gave the expected verdict."
+echo "test-security-checks: OK — all 6 fixtures gave the expected verdict."
 exit 0

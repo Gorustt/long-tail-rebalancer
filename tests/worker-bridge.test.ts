@@ -1,0 +1,166 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as path from 'path';
+import { pathToFileURL } from 'url';
+
+// The Worker is a plain ES module with no dependencies (worker/guardian-api.mjs).
+// eslint-disable-next-line @typescript-eslint/no-implied-eval
+const load = new Function('u', 'return import(u)') as (u: string) => Promise<any>;
+const W = () => load(pathToFileURL(path.join(process.cwd(), 'worker', 'guardian-api.mjs')).href);
+
+const MINT = '8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ';
+const FAKE_CG = 'cg-test-value-not-a-key';
+const FAKE_AI = 'ai-test-value-not-a-key';
+const ORIGIN = 'https://gorustt.github.io';
+const ENV = { COINGECKO_API_KEY: FAKE_CG, CHAT_API_KEY: FAKE_AI, ALLOWED_ORIGINS: ORIGIN, SNAPSHOT_BASE: 'https://raw.example/snapshot/', COINGECKO_TIER: 'pro', CHAT_MODEL: 'test-model', CHAT_DAILY_LIMIT: '300' };
+
+const radar = {
+  generatedAt: '2026-12-05T22:00:00Z',
+  tokens: [
+    { mint: MINT, symbol: 'QI', safety: 86, safetyConfidence: 90, opportunity: 49.5, opportunityConfidence: 100, trendingRank: 3, liquidityUsd: 84323, marketCapUsd: 593430, top10Pct: 26.57, holders: 10067, ageHours: 1385, market: { chg24h: -44.9, buysH1: 73, sellsH1: 141 }, info: { devHoldingPct: 0, mintAuthority: false, freezeAuthority: false }, dangers: [], presets: { safe: { verdict: 'fail', reason: 'Opportunity 49.5 (confidence 100) < 70' }, balanced: { verdict: 'fail', reason: 'Opportunity 49.5 (confidence 100) < 60' }, degen: { verdict: 'pass', reason: 'ok' } }, brief: { reds: [{ text: 'Price -44.9% in 24h' }], greens: [{ text: 'LP burned' }] } },
+    { mint: 'BURNBURNBURNBURNBURNBURNBURNBURNBURN11111', symbol: 'BURN', dangers: ['t22:transferHook'], presets: { balanced: { verdict: 'fail' } }, trendingRank: 1 },
+  ],
+};
+
+type Call = { url: string; init: any };
+function mockFetch(handler: (url: string, init: any) => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  const prev = globalThis.fetch;
+  (globalThis as any).fetch = async (url: string, init: any) => { calls.push({ url: String(url), init }); return handler(String(url), init); };
+  return { calls, restore: () => { (globalThis as any).fetch = prev; } };
+}
+const keyAnswer = (pct: number) => new Response(JSON.stringify({ monthly_call_credit: 1000, current_total_monthly_calls: pct * 10 }), { status: 200 });
+
+test('cgRoute: allowlisted Solana onchain paths pass, others are refused', async () => {
+  const { cgRoute } = await W();
+  assert.equal(cgRoute(`/onchain/networks/solana/tokens/${MINT}/info`, new URLSearchParams()).path, `/onchain/networks/solana/tokens/${MINT}/info`);
+  assert.equal(cgRoute(`/onchain/networks/solana/pools/${MINT}/ohlcv/minute`, new URLSearchParams('aggregate=5&limit=100')).query, 'aggregate=5&limit=100');
+  assert.equal(cgRoute(`/onchain/networks/solana/pools/${MINT}/ohlcv/minute`, new URLSearchParams()).heavy, true);
+  assert.equal(cgRoute('/onchain/networks/eth/trending_pools', new URLSearchParams()).error, 'NOT_ALLOWED');
+  assert.equal(cgRoute('/onchain/wallets/abc/pnl', new URLSearchParams()).error, 'NOT_ALLOWED');
+  assert.equal(cgRoute('/coins/bitcoin', new URLSearchParams()).error, 'NOT_ALLOWED');
+  assert.equal(cgRoute('/onchain/networks/solana/tokens/notamint/info', new URLSearchParams()).error, 'NOT_ALLOWED');
+  assert.equal(cgRoute('/onchain/networks/solana/trending_pools', new URLSearchParams('x_cg_pro_api_key=abc')).error, 'BAD_QUERY');
+  assert.equal(cgRoute('/onchain/networks/solana/trending_pools', new URLSearchParams('page=1%26x=2')).error, 'BAD_QUERY');
+  // The cache key is per address and per sorted query.
+  assert.equal(cgRoute('/onchain/networks/solana/trending_pools', new URLSearchParams('page=2&duration=1h')).query, 'duration=1h&page=2');
+});
+
+test('brakeLevel: 70% used is brake 1, 80% is brake 2, unknown is no brake', async () => {
+  const { brakeLevel } = await W();
+  assert.deepEqual(brakeLevel({ monthly_call_credit: 1000, current_total_monthly_calls: 699 }), { level: 0, usedPct: 69.9 });
+  assert.equal(brakeLevel({ monthly_call_credit: 1000, current_total_monthly_calls: 700 }).level, 1);
+  assert.equal(brakeLevel({ monthly_call_credit: 1000, current_total_monthly_calls: 800 }).level, 2);
+  assert.equal(brakeLevel(null).level, 0);
+});
+
+test('memLimit: a per-IP minute window', async () => {
+  const { memLimit } = await W();
+  const m = new Map();
+  for (let i = 0; i < 3; i++) assert.equal(memLimit(m, 'ip', 3, 1000 + i), true);
+  assert.equal(memLimit(m, 'ip', 3, 1500), false);
+  assert.equal(memLimit(m, 'other', 3, 1500), true);
+  assert.equal(memLimit(m, 'ip', 3, 62000), true);
+});
+
+test('findToken, verdictWord and tokenFacts use Guardian words, never recompute', async () => {
+  const { findToken, verdictWord, tokenFacts, withFooter, FOOTER } = await W();
+  assert.equal(findToken('Is QI safe?', radar.tokens).symbol, 'QI');
+  assert.equal(findToken(`check ${MINT}`, radar.tokens).symbol, 'QI');
+  assert.equal(findToken('is it safe now', radar.tokens), null);
+  assert.equal(verdictWord(radar.tokens[0], 'balanced'), 'Wait');
+  assert.equal(verdictWord(radar.tokens[0], 'degen'), 'Pass');
+  assert.equal(verdictWord(radar.tokens[1], 'degen'), 'Avoid');
+  assert.equal(verdictWord({ ...radar.tokens[0], lowConfidence: true }, 'degen'), 'Not enough data');
+  const f = tokenFacts(radar.tokens[0]);
+  assert.match(f, /Verdict Balanced: Wait \(reason: Upside 49\.5/);
+  assert.match(f, /Safety: 86 \(confidence 90%\)/);
+  assert.match(f, /Mint: revoked · Freeze: revoked/);
+  assert.match(f, /Top 10: 26\.6%/);
+  assert.doesNotMatch(f, /Opportunity/);
+  assert.equal(withFooter('Hi'), `Hi\n\n${FOOTER}`);
+  assert.equal(withFooter(`Hi\n${FOOTER}`), `Hi\n${FOOTER}`);
+});
+
+test('worker: a foreign origin is refused, the allowed one gets CORS', async () => {
+  const w = (await W()).default;
+  (await W())._resetForTests();
+  const m = mockFetch(() => keyAnswer(10));
+  try {
+    const bad = await w.fetch(new Request('https://w.example/api/health', { headers: { origin: 'https://evil.example' } }), ENV, {});
+    assert.equal(bad.status, 403);
+    const ok = await w.fetch(new Request('https://w.example/api/health', { headers: { origin: ORIGIN } }), ENV, {});
+    assert.equal(ok.headers.get('access-control-allow-origin'), ORIGIN);
+    const body = await ok.text();
+    assert.equal(JSON.parse(body).chat, true);
+    assert.ok(!body.includes(FAKE_CG) && !body.includes(FAKE_AI), 'health never shows a key');
+  } finally { m.restore(); }
+});
+
+test('worker /api/cg: key goes only to CoinGecko, brakes stop reads at 70% (heavy) and 80% (all)', async () => {
+  const mod = await W();
+  const w = mod.default;
+  let pct = 50;
+  const m = mockFetch((url) => (url.endsWith('/key') ? keyAnswer(pct) : new Response(JSON.stringify({ data: { id: 'x' } }), { status: 200 })));
+  try {
+    mod._resetForTests();
+    const r = await w.fetch(new Request(`https://w.example/api/cg/onchain/networks/solana/tokens/${MINT}/info`), ENV, {});
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('x-data-source'), 'CoinGecko API');
+    const up = m.calls.find((c) => c.url.includes('/info'))!;
+    assert.ok(up.url.startsWith('https://pro-api.coingecko.com/api/v3/onchain/networks/solana/tokens/'));
+    assert.equal(up.init.headers['x-cg-pro-api-key'], FAKE_CG);
+    assert.ok(!(await r.text()).includes(FAKE_CG));
+    assert.equal((await w.fetch(new Request('https://w.example/api/cg/coins/bitcoin'), ENV, {})).status, 404);
+
+    mod._resetForTests(); pct = 75; m.calls.length = 0;
+    const heavy = await w.fetch(new Request(`https://w.example/api/cg/onchain/networks/solana/pools/${MINT}/trades`), ENV, {});
+    assert.equal(heavy.status, 503);
+    assert.equal((await heavy.json()).error, 'QUOTA_BRAKE');
+    const light = await w.fetch(new Request(`https://w.example/api/cg/onchain/networks/solana/tokens/${MINT}`), ENV, {});
+    assert.equal(light.status, 200);
+    assert.match(light.headers.get('cache-control') || '', /max-age=300/);
+
+    mod._resetForTests(); pct = 85; m.calls.length = 0;
+    const stop = await w.fetch(new Request(`https://w.example/api/cg/onchain/networks/solana/tokens/${MINT}`), ENV, {});
+    assert.equal(stop.status, 503);
+    assert.equal(m.calls.filter((c) => !c.url.endsWith('/key')).length, 0, 'no CoinGecko read past 80%');
+  } finally { m.restore(); }
+});
+
+test('worker /api/cg: per-IP limit', async () => {
+  const mod = await W();
+  mod._resetForTests();
+  const m = mockFetch((url) => (url.endsWith('/key') ? keyAnswer(10) : new Response('{}', { status: 200 })));
+  try {
+    let last = 0;
+    for (let i = 0; i < 31; i++) last = (await mod.default.fetch(new Request(`https://w.example/api/cg/onchain/networks/solana/tokens/${MINT}`, { headers: { 'cf-connecting-ip': '1.2.3.4' } }), ENV, {})).status;
+    assert.equal(last, 429);
+  } finally { m.restore(); }
+});
+
+test('worker /api/chat: answers from Guardian facts with the footer; checks input and keys', async () => {
+  const mod = await W();
+  mod._resetForTests();
+  let sent: any = null;
+  const m = mockFetch((url, init) => {
+    if (url.endsWith('radar.json')) return new Response(JSON.stringify(radar), { status: 200 });
+    if (url.endsWith('/chat/completions')) { sent = { url, init }; return new Response(JSON.stringify({ choices: [{ message: { content: 'QI is a Wait for Balanced.' } }] }), { status: 200 }); }
+    return new Response('{}', { status: 404 });
+  });
+  try {
+    const post = (b: unknown, env = ENV) => mod.default.fetch(new Request('https://w.example/api/chat', { method: 'POST', body: JSON.stringify(b), headers: { origin: ORIGIN } }), env, {});
+    const r = await post({ question: 'Is QI safe?' });
+    assert.equal(r.status, 200);
+    const b = await r.json();
+    assert.match(b.answer, /Simulation only · not financial advice · Data by CoinGecko API$/);
+    assert.equal(b.mint, MINT);
+    assert.equal(sent.init.headers.authorization, `Bearer ${FAKE_AI}`);
+    const msg = JSON.parse(sent.init.body).messages[1].content;
+    assert.match(msg, /Verdict Balanced: Wait/);
+    assert.ok(!msg.includes(FAKE_CG) && !msg.includes(FAKE_AI));
+    assert.equal((await post({ question: 'x'.repeat(301) })).status, 400);
+    assert.equal((await post({ question: 'hi' }, { ...ENV, CHAT_API_KEY: '' })).status, 503);
+    assert.equal((await post({ question: 'hi' }, { ...ENV, CHAT_DAILY_LIMIT: '1' })).status, 429);
+  } finally { m.restore(); }
+});

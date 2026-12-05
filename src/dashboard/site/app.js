@@ -17,6 +17,14 @@
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
+  /* Public demo bridge (P0-8): a small server (Cloudflare Worker) that keeps the
+     CoinGecko and AI keys. Its address comes from the page's guardian-api meta
+     tag, set at deploy time; empty means the page answers from the snapshot. */
+  var API = (function () {
+    var m = document.querySelector('meta[name="guardian-api"]');
+    var u = m ? String(m.getAttribute('content') || '').trim().replace(/\/+$/, '') : '';
+    return /^https:\/\/[a-z0-9.-]+(\/[A-Za-z0-9._-]+)*$/i.test(u) ? u : '';
+  })();
   var TZ = 'UTC';
   try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { TZ = 'UTC'; }
 
@@ -138,7 +146,24 @@
       return fetchJSON(RAW + 'meta.json', 6000).then(function (m) { S.base = RAW; return m; }, function () {
         return fetchJSON('snapshot/meta.json', 6000).then(function (m) { S.base = 'snapshot/'; return m; });
       }).then(function (m) { S.mode = 'snapshot'; S.meta = m; }, function () { S.mode = 'offline'; });
+    }).then(function () {
+      if (S.mode === 'live' || !API) return;
+      // Not waited on: the page opens from the snapshot, the bridge joins when it answers.
+      fetchJSON(API + '/api/health', 5000).then(function (h) { S.bridge = h && h.ok ? h : null; if (S.bridge && S.mode === 'snapshot') showMode(); }, function () { S.bridge = null; });
     });
+  }
+  /** The bridge's live AI chat; rejects when it is off, busy or out of quota (the snapshot answer stays). */
+  function bridgeChat(q) {
+    if (!API || !S.bridge || !S.bridge.chat) return Promise.reject(new Error('off'));
+    var ctl = window.AbortController ? new AbortController() : null;
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, 25000) : null;
+    return fetch(API + '/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ }), signal: ctl ? ctl.signal : undefined })
+      .then(function (r) { if (t) clearTimeout(t); return r.json().then(function (b) { if (!r.ok || !b.answer) throw new Error(b.error || ('HTTP ' + r.status)); return b; }); });
+  }
+  /** One live CoinGecko read through the bridge (allowlisted, cached 60 s there). */
+  function bridgeCg(path) {
+    if (!API || !S.bridge || !S.bridge.coingecko) return Promise.reject(new Error('off'));
+    return fetchJSON(API + '/api/cg' + path, 10000);
   }
   function showMode() {
     var el = $('mode');
@@ -153,9 +178,9 @@
       var stale = Date.now() - Date.parse(S.meta.exportedAt) > 3 * 3600000;
       $('banner').innerHTML = 'Snapshot of real radar data, exported ' + esc(fmtTime(S.meta.exportedAt)) + ' (' + esc(ago(S.meta.exportedAt)) + ')' +
         (stale ? '. The collector has not updated it since then.' : '.') +
-        ' Chat answers from this snapshot; the live AI chat runs on the local server (see the README).';
+        (S.bridge && S.bridge.chat ? ' Verdicts come from this snapshot; the chat adds a live AI explanation.' : ' Chat answers from this snapshot.');
       $('banner-wrap').hidden = false;
-      $('composer-note').textContent = 'Demo mode · answers use Guardian\'s saved data, updated every 15 min';
+      $('composer-note').textContent = S.bridge && S.bridge.chat ? 'Live AI chat · verdicts from Guardian\'s saved check, updated every 15 min' : 'Answers use Guardian\'s saved data, updated every 15 min';
     } else {
       el.className = 'mode off';
       label = 'Offline';
@@ -483,7 +508,22 @@
     th.appendChild(a);
     a.scrollIntoView({ block: 'end', behavior: 'smooth' });
     var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); fillAi(a); fillInv(a); fillEntry(a); fillExit(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
-    if (S.mode !== 'live') { snapshotAnswer(q).then(done, function () { done('<p>The snapshot could not be read. Try again in a moment.</p>'); }); return; }
+    if (S.mode !== 'live') {
+      snapshotAnswer(q).then(function (html) {
+        var generic = html.indexOf('<!--generic-->') === 0;
+        var aiOn = !!(S.bridge && S.bridge.chat);
+        if (!(generic && aiOn)) done(html);
+        if (!aiOn) return;
+        bridgeChat(q).then(function (b) {
+          var ai = '<div class="ai-text">' + md(b.answer) + '</div><p class="small muted">Written by ' + esc(b.model || 'AI') + ' just now from Guardian\'s numbers. The verdict comes from Guardian\'s rules, not the AI.</p>';
+          if (generic) done(ai); else { a.insertAdjacentHTML('beforeend', ai); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); }
+        }, function () {
+          var note = '<p class="small muted">Live AI is busy right now, so this answer uses Guardian\'s saved data only.</p>';
+          if (generic) done(html + note); else a.insertAdjacentHTML('beforeend', note);
+        });
+      }, function () { done('<p>The snapshot could not be read. Try again in a moment.</p>'); });
+      return;
+    }
     fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ }) })
       .then(function (r) { return r.json().then(function (b) { return { status: r.status, body: b }; }); })
       .then(function (res) {
@@ -894,6 +934,33 @@
     }, function () {});
   }
 
+  /** A token Guardian has not scored: live CoinGecko numbers through the bridge, no verdict (Not enough data). */
+  function liveTokenHtml(mint) {
+    var enc = encodeURIComponent(mint);
+    return Promise.all([
+      bridgeCg('/onchain/networks/solana/tokens/' + enc + '?include=top_pools').catch(function () { return null; }),
+      bridgeCg('/onchain/networks/solana/tokens/' + enc + '/info').catch(function () { return null; })
+    ]).then(function (r) {
+      var tok = r[0], info = r[1];
+      if (!tok && !info) throw new Error('no data');
+      var a = (tok && tok.data && tok.data.attributes) || {}, ia = (info && info.data && info.data.attributes) || {};
+      var pool = ((tok && tok.included) || []).filter(function (x) { return x && x.type === 'pool'; })[0];
+      var pa = (pool && pool.attributes) || {};
+      var f = function (x) { return x === null || x === undefined || x === '' ? null : Number(x); };
+      var hd = ia.holders || {}, dist = hd.distribution_percentage || {};
+      var top10 = f(dist.top_10);
+      var auth = function (x) { return x === 'no' ? 'revoked' : x === 'yes' ? 'not revoked' : '—'; };
+      var chg = f(pa.price_change_percentage && pa.price_change_percentage.h24);
+      var nm = a.symbol || ia.symbol || shortMint(mint);
+      return '<div class="brief"><p class="verdict-line unknown">' + esc(nm) + ': Not enough data. Guardian hasn\'t scored this token yet, so it gives no verdict.</p>' +
+        '<p><span class="vpill">Not enough data</span></p>' +
+        '<div class="mboxes">' + boxHtml('Liquidity', usd(f(a.total_reserve_in_usd)), TXT.riskCue('liquidity', f(a.total_reserve_in_usd))) + boxHtml('MC', usd(f(a.market_cap_usd) || f(a.fdv_usd)), '') +
+        boxHtml('24h %', pctTxt(chg), TXT.riskCue('chg24h', chg)) + boxHtml('Holders', isNum(f(hd.count)) ? Math.round(f(hd.count)).toLocaleString('en-US') : '\u2014', '') + '</div>' +
+        '<div class="pills"><span class="pill' + (isNum(top10) && top10 > 30 ? ' bad' : '') + '">Top 10 <b>' + (isNum(top10) ? esc(n1(top10)) + '%' : '\u2014') + '</b></span></div>' +
+        '<p class="small">Mint: ' + esc(auth(ia.mint_authority)) + ' · Freeze: ' + esc(auth(ia.freeze_authority)) + '</p>' +
+        '<p class="small muted">Live CoinGecko numbers for ' + esc(shortMint(mint)) + ', read just now. Guardian scores a token when it reaches its radar, usually within 15 minutes of trending. Data by CoinGecko API</p></div>';
+    });
+  }
   function snapshotAnswer(q) {
     return get('radar').then(function (rd) {
       var tokens = rd.tokens;
@@ -916,6 +983,8 @@
           '- **Liquidity:** ' + usd(hit.reserveUsd) + '\n- **Volume 24h:** ' + usd(hit.volumeH24Usd) + '\n\n' +
           'Not checked yet: who can print or freeze coins, holders, pool lock, honeypot. Guardian gives no answer until it checks it, usually within 15 minutes.' + foot);
       }
+      var ca = q.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+      if (ca && S.bridge && S.bridge.coingecko) return liveTokenHtml(ca[0]).then(function (h) { return h + md(foot); }, function () { return md('Guardian hasn\'t checked this token yet, and the live CoinGecko read did not answer just now. Try again in a minute.' + foot); });
       var preset = TXT.presetIn(q, null);
       var list = null, title = '';
       if (/trending/i.test(q)) {
@@ -935,7 +1004,7 @@
       }
       var g = glossary(q);
       if (g) return md(g + '\n\nAsk about any token on the radar by name or contract address and I\'ll check it.');
-      return md('In this demo I can answer about a token by name or address, what is trending, a setting (Safe, Balanced, Degen), or a word like rug pull, honeypot, mint authority or price impact. The full AI chat runs when you start Guardian yourself (see the README).');
+      return '<!--generic-->' + md('Ask about a token by name or contract address, what is trending, a setting (Safe, Balanced, Degen), or a word like rug pull, honeypot, mint authority or price impact.');
     });
   }
 
@@ -2006,7 +2075,10 @@
       var m = S.meta;
       el.innerHTML = row('Mode', 'Snapshot (read-only)') + row('Exported', esc(fmtTime(m.exportedAt))) + row('Radar scored', esc(fmtTime(m.radarAt))) +
         row('Flags in the log', esc(m.flagRows)) + row('Flag hash chain', m.chainOk ? 'verified' : 'NOT verified') +
-        row('Source', S.base === RAW ? 'guardian-data branch (updated by the collector)' : 'copy bundled with this page') + row('Your time zone', esc(TZ));
+        row('Source', S.base === RAW ? 'guardian-data branch (updated by the collector)' : 'copy bundled with this page') +
+        row('Live AI chat', S.bridge && S.bridge.chat ? 'On · ' + esc(S.bridge.model || 'AI') : 'Off') +
+        row('Live CoinGecko reads', S.bridge && S.bridge.coingecko ? (S.bridge.brake ? 'Paused to save quota' : 'On · cached ' + esc(S.bridge.cacheSec || 60) + ' s') : 'Off') +
+        row('Your time zone', esc(TZ));
       appendPlanCard(el);
       return;
     }

@@ -13,6 +13,8 @@
 #     chars, or a bare token of 16+ chars. `= prev`, `= JSON.stringify(..)`,
 #     `: undefined` and empty placeholders do NOT match (they carry no
 #     literal secret).
+#   - CHAT_API_KEY / CLOUDFLARE_API_TOKEN assigned a literal value; Google
+#     (Gemini) keys (AIza…)
 #   - CoinGecko keys (CG- + 8 or more key chars), GitHub tokens (gho_/ghp_/
 #     github_pat_), OpenAI keys (sk-), Slack tokens (xox[baprs]-)
 #   - PEM private-key headers
@@ -34,7 +36,7 @@ cd "$ROOT" || exit 1
 # value after it, so prose ("WALLET_SECRET_KEY is set"), reads
 # (process.env.X) and test assignments (`= prev`, `: undefined`,
 # `= JSON.stringify(...)`) never match.
-PATTERN='(COINGECKO_API_KEY|WALLET_SECRET_KEY|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)[\"'\'']?[[:space:]]*[=:][[:space:]]*([\"'\''][^\"'\'',[:space:]]{8,}[\"'\'']|[A-Za-z0-9_/${}:]{16,})|CG-[A-Za-z0-9_-]{8,}|gho_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY'
+PATTERN='(COINGECKO_API_KEY|CHAT_API_KEY|CLOUDFLARE_API_TOKEN|WALLET_SECRET_KEY|TELEGRAM_BOT_TOKEN|TELEGRAM_CHAT_ID)[\"'\'']?[[:space:]]*[=:][[:space:]]*([\"'\''][^\"'\'',[:space:]]{8,}[\"'\'']|[A-Za-z0-9_/${}:]{16,})|CG-[A-Za-z0-9_-]{8,}|AIza[A-Za-z0-9_-]{30,}|gho_[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY'
 
 FOUND=0
 while IFS= read -r -d '' file; do
@@ -54,7 +56,7 @@ done < <(find . -type f \
 
 # An env file must never be in the tree at all (even an empty one is a
 # trip hazard for the next edit).
-for f in .env .env.local; do
+for f in .env .env.local .dev.vars worker/.dev.vars; do
   if [ -f "$f" ]; then
     echo "SECRET RISK: $f exists in the tree (env files must never be committed)."
     FOUND=1
