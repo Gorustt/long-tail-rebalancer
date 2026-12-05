@@ -217,6 +217,38 @@
     if (!num(score)) return name + ': n/a';
     return name + ' ' + Math.round(score) + ' (' + (num(confidence) ? Math.round(confidence) : '?') + '% checked)';
   }
+  // Upside (Opportunity) weights: the locked config/radar.json opportunity.weights
+  // (tests/site-text.test.ts checks they match).
+  var UPSIDE_WEIGHTS = { age: 15, buySellRatio: 10, holderGrowth: 20, liquidityTrend: 10, trending: 5, txTrend: 10, uniqueBuyers: 15, volumeTrend: 15 };
+  var UPSIDE_LABELS = { age: 'Young pool', buySellRatio: 'Buys vs sells', holderGrowth: 'Holder growth', liquidityTrend: 'Pool money trend', trending: 'Trending', txTrend: 'Trade count trend', uniqueBuyers: 'Distinct buyers', volumeTrend: 'Volume trend' };
+  /**
+   * The points behind Safety and Upside, from what the radar already carries:
+   * Safety starts at 100, loses the points named in its reasons, then any cap;
+   * Upside is the weighted average of its parts, less any fading penalty.
+   */
+  function scoreBreakdown(t) {
+    var out = { safety: [], safetyCaps: [], safetyTotal: num(t && t.safety) ? Math.round(t.safety) : null, upside: [], fade: 0, upsideTotal: num(t && t.opportunity) ? Math.round(t.opportunity * 10) / 10 : null };
+    (t && t.safetyReasons || []).forEach(function (r) {
+      var m = /^(.*?)\s*\((-\d+(?:\.\d+)?)\)\s*$/.exec(r);
+      if (/^Capped at /.test(r)) out.safetyCaps.push(r);
+      else if (m) out.safety.push({ label: m[1], pts: Number(m[2]) });
+      else out.safety.push({ label: r, pts: 0 });
+    });
+    var parts = (t && t.opportunityParts || []).filter(function (p) { return num(p.score) && UPSIDE_WEIGHTS[p.key]; });
+    var w = parts.reduce(function (a, p) { return a + UPSIDE_WEIGHTS[p.key]; }, 0);
+    var sum = 0;
+    parts.forEach(function (p) {
+      var pts = w ? p.score * UPSIDE_WEIGHTS[p.key] / w : 0;
+      sum += pts;
+      out.upside.push({ label: UPSIDE_LABELS[p.key] || p.key, pts: Math.round(pts * 10) / 10, why: p.reason || '' });
+    });
+    out.upside.sort(function (a, b) { return b.pts - a.pts; });
+    if (out.upsideTotal !== null && parts.length) {
+      var gap = Math.round((sum - out.upsideTotal) * 10) / 10;
+      if (gap >= 0.5) out.fade = -gap;
+    }
+    return out;
+  }
   function flagCardText(c) {
     var s = c && c.scores;
     var conf = function (x) { return num(x) ? Math.round(x) : '?'; };
@@ -309,7 +341,7 @@
   }
 
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
-    rowVerdict: rowVerdict, presetGap: presetGap, scoreWords: scoreWords, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
+    rowVerdict: rowVerdict, presetGap: presetGap, scoreWords: scoreWords, scoreBreakdown: scoreBreakdown, UPSIDE_WEIGHTS: UPSIDE_WEIGHTS, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;
