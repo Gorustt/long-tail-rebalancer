@@ -32,7 +32,7 @@ Safety is a screening signal, not a guarantee. Simulation only, not financial ad
 
 **Simulated (real prices, no real money):**
 - Scoreboard: $100 paper buys of every flag, sold after 6 hours, with 3% costs.
-- Practice portfolio (`pf1`): $1,000 of play money that Guardian buys and sells by locked rules, next to a "buy every trending token" book. Every trade is in a hash-chained log anchored on devnet.
+- Practice portfolio (`pf1`, then `pf2`): $1,000 of play money that Guardian buys and sells by locked rules, next to a "buy every trending token" book. `pf2` adds one rule: no entry into a token whose Guardian Watch said get out in the last 24 hours, or that Guardian sold in the last 6 hours. Every trade is in a hash-chained log anchored on devnet.
 - Backtest and the 24-hour Strategy replay.
 
 **Not built:**

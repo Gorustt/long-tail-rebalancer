@@ -133,3 +133,36 @@ test('portfolio: after an exit, a later 80% price drop counts as a rug Guardian 
   assert.match(String(msg), /Guardian exited <b>AAA<\/b> \(-\$3\): Guardian Watch said get out/);
   assert.equal(P.exitAlertText([{ ...sell, book: 'trending' }], String), null);
 });
+
+const pf2 = loadPortfolioConfig(path.join(process.cwd(), P.PORTFOLIO_CONFIG_PATH));
+
+test('portfolio pf2: new version, same money rules, guard hours set, pf1 file untouched', () => {
+  assert.equal(pf2.cfg.version, 'pf2');
+  assert.notEqual(pf2.sha256, sha256);
+  assert.equal(pf2.cfg.stakeUsd, cfg.stakeUsd);
+  assert.deepEqual(pf2.cfg.exit, cfg.exit);
+  assert.equal(pf2.cfg.entry.guardian.skipWatchExitHours, 24);
+  assert.equal(pf2.cfg.entry.guardian.skipAfterExitHours, 6);
+  assert.ok((pf2.cfg as unknown as { changelog: string[] }).changelog.some((l) => l.startsWith('pf2')));
+  assert.equal(cfg.entry.guardian.skipWatchExitHours, undefined);
+});
+
+test('portfolio pf2: no Guardian entry after a Watch get-out; the trending book still buys; pf1 unchanged', () => {
+  const t = tok('QAU', { trendingRank: 3, presets: { balanced: { verdict: 'pass' } } });
+  const inp = inputs([t], { watchExits: { QAU: [new Date(T0 - 60_000).toISOString()] } });
+  const rows2 = planRun([], inp, pf2.cfg);
+  assert.deepEqual(rows2.map((r) => r.book), ['trending']);
+  assert.deepEqual(P.planSkips([], inp, pf2.cfg), [{ mint: 'QAU', symbol: 'QAU', reason: 'Watch says get out' }]);
+  assert.deepEqual(planRun([], inp, cfg).map((r) => r.book).sort(), ['guardian', 'trending']);
+  assert.deepEqual(P.planSkips([], inp, cfg), []);
+});
+
+test('portfolio pf2: an old or future Watch alert does not block; a fresh Guardian exit does', () => {
+  const t = tok('OLD', { presets: { balanced: { verdict: 'pass' } } });
+  const old = inputs([t], { watchExits: { OLD: [new Date(T0 - 25 * 3_600_000).toISOString(), new Date(T0 + 60_000).toISOString()] } });
+  assert.equal(P.entryBlock(t, [], old, pf2.cfg), null);
+  const sold = [{ ts: new Date(T0 - 2 * 3_600_000).toISOString(), book: 'guardian', kind: 'sell', mint: 'OLD' } as TradeRow];
+  assert.equal(P.entryBlock(t, sold, inputs([t]), pf2.cfg), 'Guardian exited it in the last 6 hours');
+  const longAgo = [{ ...sold[0], ts: new Date(T0 - 7 * 3_600_000).toISOString() }];
+  assert.equal(P.entryBlock(t, longAgo, inputs([t]), pf2.cfg), null);
+});

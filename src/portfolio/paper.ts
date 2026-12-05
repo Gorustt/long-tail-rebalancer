@@ -11,7 +11,10 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const PORTFOLIO_CONFIG_PATH = 'config/portfolio.json';
+/** pf2 (2026-12-05): no entry after a Watch get-out or a recent Guardian exit. */
+export const PORTFOLIO_CONFIG_PATH = 'config/portfolio-pf2.json';
+/** pf1 stays as written; it keeps running until pf2 is locked on devnet. */
+export const PORTFOLIO_PREV_CONFIG_PATH = 'config/portfolio.json';
 export const GENESIS = '0'.repeat(64);
 
 export type BookName = 'guardian' | 'trending';
@@ -24,7 +27,15 @@ export interface PortfolioConfig {
   maxOpen: number;
   costPctPerSide: number;
   entry: {
-    guardian: { preset: string; minConfidence: number; skipExitStatus: string[] };
+    guardian: {
+      preset: string;
+      minConfidence: number;
+      skipExitStatus: string[];
+      /** pf2: no entry when Guardian Watch said get out within these hours. */
+      skipWatchExitHours?: number;
+      /** pf2: no entry when the Guardian book sold the token within these hours. */
+      skipAfterExitHours?: number;
+    };
     trending: { trendingOnly: boolean };
   };
   exit: { stopLossPct: number; takeProfitPct: number; poolDropPct: number; maxHoldHours: number; maxStaleHours: number };
@@ -222,6 +233,29 @@ export function entryReason(book: BookName, t: RadarLike, inp: RunInputs, cfg: P
   return `Passes the ${e.preset[0].toUpperCase()}${e.preset.slice(1)} preset with enough data`;
 }
 
+/** Why the Guardian book must not enter a token it would otherwise buy (pf2), or null. */
+export function entryBlock(t: { mint: string }, rows: TradeRow[], inp: RunInputs, cfg: PortfolioConfig): string | null {
+  const e = cfg.entry.guardian;
+  const within = (ts: string, h: number | undefined) => typeof h === 'number' && Date.parse(ts) <= inp.nowMs && inp.nowMs - Date.parse(ts) <= h * 3_600_000;
+  if ((inp.watchExits[t.mint] ?? []).some((ts) => within(ts, e.skipWatchExitHours))) return 'Watch says get out';
+  if (rows.some((r) => r.book === 'guardian' && r.kind === 'sell' && r.mint === t.mint && within(r.ts, e.skipAfterExitHours))) {
+    return `Guardian exited it in the last ${e.skipAfterExitHours} hours`;
+  }
+  return null;
+}
+
+/** Tokens the Guardian book would have bought this run but its pf2 guard blocked. */
+export function planSkips(rows: TradeRow[], inp: RunInputs, cfg: PortfolioConfig): { mint: string; symbol: string | null; reason: string }[] {
+  const bought = replayBooks(rows, cfg).guardian.bought;
+  const out: { mint: string; symbol: string | null; reason: string }[] = [];
+  for (const t of inp.radar) {
+    if (bought.has(t.mint) || t.priceUsd === null || !(t.priceUsd > 0) || entryReason('guardian', t, inp, cfg) === null) continue;
+    const why = entryBlock(t, rows, inp, cfg);
+    if (why) out.push({ mint: t.mint, symbol: t.symbol, reason: why });
+  }
+  return out;
+}
+
 /** One run: sells first (so freed cash can be reused), then buys. Pure: returns the new rows. */
 export function planRun(rows: TradeRow[], inp: RunInputs, cfg: PortfolioConfig): NewRow[] {
   const books = replayBooks(rows, cfg);
@@ -251,6 +285,7 @@ export function planRun(rows: TradeRow[], inp: RunInputs, cfg: PortfolioConfig):
     const cands = inp.radar
       .map((t) => ({ t, why: entryReason(book, t, inp, cfg) }))
       .filter((c) => c.why !== null && !b.bought.has(c.t.mint) && c.t.priceUsd !== null && c.t.priceUsd > 0)
+      .filter((c) => book !== 'guardian' || entryBlock(c.t, rows, inp, cfg) === null)
       .sort((a, b2) => (a.t.trendingRank ?? 999) - (b2.t.trendingRank ?? 999));
     for (const { t, why } of cands) {
       if (b.open.length >= cfg.maxOpen || b.cash < cfg.stakeUsd) break;
