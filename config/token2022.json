@@ -1,0 +1,24 @@
+{
+  "version": "t22-v1",
+  "comment": "Guardian Token-2022 trap scan t22-v1 (P0-6). One Solana RPC read per mint (getMultipleAccounts, jsonParsed): if the mint belongs to the Token-2022 program, its extensions are read. A trap extension is a hard danger: the token shows Avoid in every preset, whatever its scores. A transfer fee is flagged with its rate and who can change it, but is not a danger by itself. Locked: the sha256 of this file is anchored on Solana devnet before any result is applied; a change ships as a NEW version with a changelog line. The Scoreboard's recorded flags keep the locked radar rules until a later radar version adopts this scan.",
+  "changelog": [
+    "t22-v1 (2026-12-05): first version, written before any result was applied. Traps are the extensions that let someone other than the holder take, freeze, block or reroute tokens: permanent delegate, non-transferable, new accounts frozen by default, pausable, and a transfer hook that runs a program. Chosen from what each extension does on-chain, not fitted to any outcome. Backtest comparison: see the PR body (re-read of the mints in the flag log)."
+  ],
+  "programs": {
+    "token": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+    "token2022": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"
+  },
+  "traps": {
+    "permanentDelegate": "A permanent delegate can move or burn tokens out of any wallet",
+    "nonTransferable": "The token can't be transferred, so it can't be sold",
+    "defaultAccountStateFrozen": "New wallets start frozen: buyers can't move what they buy until the issuer unfreezes them",
+    "pausable": "The issuer can pause all transfers, which would block selling",
+    "transferHook": "Every transfer runs a program the issuer chose, which can block or change sells"
+  },
+  "knownTransferHookPrograms": [],
+  "read": {
+    "batchSize": 100,
+    "maxMints": 400,
+    "spacingMs": 400
+  }
+}

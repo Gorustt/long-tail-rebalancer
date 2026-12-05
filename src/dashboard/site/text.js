@@ -31,7 +31,12 @@
     freezeAuthorityActive: 'wallets can be frozen',
     topHolderPctOver30: 'one wallet holds over 30%',
     lpCreatorHeldUnlocked: 'creator holds unlocked liquidity',
-    honeypotFlagged: 'CoinGecko flags a honeypot'
+    honeypotFlagged: 'CoinGecko flags a honeypot',
+    't22:permanentDelegate': 'someone can take tokens from any wallet (Token-2022)',
+    't22:nonTransferable': 'the token can\'t be transferred or sold (Token-2022)',
+    't22:defaultAccountStateFrozen': 'new wallets start frozen (Token-2022)',
+    't22:pausable': 'the issuer can pause all transfers (Token-2022)',
+    't22:transferHook': 'every transfer runs the issuer\'s program (Token-2022)'
   };
   function dangerText(code) {
     if (Object.prototype.hasOwnProperty.call(DANGER_TEXT, code)) return DANGER_TEXT[code];

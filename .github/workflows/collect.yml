@@ -252,7 +252,7 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
           rm -f "$KEYFILE"
 
-      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy and Holdings rules (once per version)
+      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy, Holdings and Token-2022 rules (once per version)
         if: steps.data.outputs.ok == 'true'
         env:
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
@@ -299,6 +299,12 @@ jobs:
           node dist/src/scoreboard/export.js --stateDir state --out snapshot
           node dist/src/activity/summary.js --stateDir state --watch snapshot/watch.json --out snapshot/activity.json || echo "activity count failed"
           node dist/src/server/mask-names.js --dir snapshot
+
+      - name: Token-2022 trap scan t22-v1 (Solana RPC read of every radar mint; marks traps as Avoid after the rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
+        run: timeout 3m node dist/scripts/token2022.js --radar snapshot/radar.json --stateDir state --out snapshot/token2022.json || echo "token-2022 scan failed (retried next run)"
 
       - name: Exit check xc1 (Jupiter quote-only sells into SOL, after the rules lock)
         if: steps.data.outputs.ok == 'true'

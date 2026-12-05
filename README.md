@@ -23,6 +23,7 @@ Safety is a screening signal, not a guarantee. Simulation only, not financial ad
 - Jupiter quotes at decision time, and the exit check (`xc1`): sell quotes back to SOL at $100, $1,000 and $10,000. Quote only, nothing is ever swapped. The exit check runs in test mode and does not change any verdict yet.
 - Guardian Watch exit alerts in the browser, and on Telegram when a bot token is set. A "Get out" alert links to Guardian's exit page: Jupiter's own swap box with the token preset to sell for SOL, where you connect your wallet and sign yourself.
 - Devnet memo receipts for every decision.
+- Token-2022 trap scan (`t22-v1`): every radar mint is read with Solana RPC. A Token-2022 extension that lets someone take, freeze, block or reroute tokens (permanent delegate, non-transferable, frozen by default, pausable, transfer hook) makes the token Avoid in every preset. A transfer fee is shown with its rate and who can change it.
 - AI investigator (`inv1`): after a flag or a Watch exit alert, the AI picks up to 3 extra checks (sell quote, top traders, real volume, creator wallet), Guardian runs them, and the AI writes a short report. The locked rules keep the verdict. Every step is in a hash-chained log anchored on devnet and shown in the 24-hour Agent log on the Strategy tab. Without an AI key the same checks run and the report is a labelled template.
 
 **Simulated (real prices, no real money):**
@@ -325,6 +326,17 @@ check actually ran on. Data by CoinGecko API.
   `SOLANA_MAINNET_RPC_URL` (default: the public mainnet endpoint).
   These feed the Safety score; missing data lowers confidence, never
   the score.
+- **Token-2022 trap scan `t22-v1`.** Every collector run reads every
+  radar mint with `getMultipleAccounts` (jsonParsed, read-only). For a
+  Token-2022 mint it reads the extensions: a permanent delegate,
+  non-transferable, frozen-by-default accounts, a pause authority or a
+  transfer hook program is a hard danger (Avoid in every preset); a
+  transfer fee is flagged with its rate and the wallet that can change
+  it. An unreadable mint or extension list is "not checked", never a
+  danger. Locked on devnet before it applies; the same read over the
+  flag log is the backtest comparison (`snapshot/token2022.json`). The
+  Scoreboard's recorded flags keep the locked radar rules until a later
+  radar version adopts this scan.
 - **Exit check `xc1`: can you get out?** For the tokens Guardian shows
   first, every collector run asks Jupiter for taker-less, quote-only
   sells of the token into SOL at $100, $1,000 and $10,000
