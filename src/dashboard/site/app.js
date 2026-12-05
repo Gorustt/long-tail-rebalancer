@@ -308,12 +308,22 @@
   });
 
   /* ---------- caught early (chat hero) ---------- */
+  function fmtDateWib(iso) {
+    if (!iso) return '—';
+    try {
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta', month: 'short', day: 'numeric', year: 'numeric',
+      }).format(new Date(iso));
+    } catch (e) { return String(iso); }
+  }
   function loadCaughtEarly() {
     var body = $('caught-early-body');
     getJSON('/api/backtest').then(function (bt) {
       state.backtest = bt;
-      var now = Date.now();
-      var rows = (bt.caughtEarly || []).filter(function (r) { return Date.parse(r.ts) >= now - 24 * 3600 * 1000; });
+      // All-time: every caught-early row under the locked rules
+      // (flagged before the 2x run, not late, full scoring), newest
+      // first. No 24h window — the header says since when.
+      var rows = (bt.caughtEarly || []).slice().sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
       if (!bt.chainOk) {
         body.innerHTML = '<p class="muted">Backtest data is UNVERIFIED — the flag hash chain failed. Numbers are not shown.</p>';
         return;
@@ -324,12 +334,17 @@
       }
       var leads = rows.map(function (r) { return r.leadTimeMin; }).filter(function (x) { return x !== null; }).sort(function (a, b) { return a - b; });
       var median = leads.length > 0 ? leads[Math.floor(leads.length / 2)] : null;
-      body.innerHTML = rows.slice(0, 5).map(function (r) {
+      body.innerHTML = rows.map(function (r) {
+        // Display-only sanity note: an extreme peak (>100x) is shown
+        // with a "verify" flag until it passes the audit. A real
+        // outcome is never hidden or edited.
+        var extreme = r.peakMultiple !== null && r.peakMultiple > 100;
+        var peak = r.peakMultiple === null ? '—' : r.peakMultiple + 'x';
         return '<div class="erow"><div><b>' + esc(r.symbol) + '</b><small>flagged ' + esc(fmtWib(r.ts)) + ' · ' + esc(r.preset) + '</small></div>' +
           '<div><span class="lead">' + (r.leadTimeMin === null ? '—' : r.leadTimeMin + ' min') + '</span><br><small>before the run</small></div>' +
-          '<div class="hide"><span class="up">+' + (r.peakMultiple === null ? '—' : Math.round((r.peakMultiple - 1) * 100) + '%') + '</span><br><small>peak after flag</small></div></div>';
+          '<div class="hide"><span class="up">' + peak + '</span><br><small>peak after flag</small>' + (extreme ? '<br><span class="lowconf">verify: extreme move</span>' : '') + '</div></div>';
       }).join('') +
-        '<div class="replay"><span>' + rows.length + ' caught early in the last 24h' + (median !== null ? ' · median lead ' + median + ' min' : '') + '</span><span>Full scoring only · late flags excluded</span></div>';
+        '<div class="replay"><span>' + rows.length + ' caught early since ' + esc(fmtDateWib(bt.windowStart)) + (median !== null ? ' · median lead ' + median + ' min' : '') + '</span><span>Full scoring only · late flags excluded</span></div>';
     }).catch(function () {
       body.innerHTML = errorBox('Could not load the backtest.', 'caught');
     });

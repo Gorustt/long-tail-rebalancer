@@ -313,22 +313,22 @@ limits) and are not changed after seeing data.
 
 Measured 2026-12-05 ~11:35 WIB with `npm run backtest` (reproducible:
 it reads `state/flags`, `state/outcomes`, `state/universe` and
-verifies the flag hash chain first — chain PASS, 75 flag rows).
-Window 01:25–11:25 WIB, 4,816 universe rows, 248 outcome rows.
-Latest outcomes: RUN 5 · RUG 8 · PENDING 60 · EXPIRED 0.
-Outcome checker **v2** on all 73 rows used (the v1 rows are
-archived in `state/outcomes-archive-v1/`).
+verifies the flag hash chain first — chain PASS, 90 flag rows).
+Window 01:25–13:09 WIB, 5,649 universe rows, 435 outcome rows.
+Latest outcomes: RUN 3 · RUG 10 · PENDING 71 · EXPIRED 0.
+Outcome checker **v3** on all 84 rows used (the v2 rows are
+archived in `state/outcomes-archive-v2/`).
 N < 30 shows "Collecting data" and no percentage, per the locked
 rule. Light scoring: 0 flags in the live log (Analyst = full).
 
 | Preset | N flags | N resolved | Precision (RUN rate) | Median lead | Late | RUGs avoided | False blocks |
 |---|---|---|---|---|---|---|---|
-| Safe | 7 | 2 | Collecting data · N=7 | 95 min (1 RUN) | 0 | 0 | 0 |
-| Balanced | 19 | 3 | Collecting data · N=19 | 50 min (2 RUNs) | 0 | 0 | 0 |
-| Degen | 48 | 8 | 25.0% | 50 min (2 RUNs) | 0 | 0 | 0 |
+| Safe | 10 | 2 | Collecting data · N=10 | 95 min (1 RUN) | 0 | 0 | 0 |
+| Balanced | 23 | 2 | Collecting data · N=23 | 95 min (1 RUN) | 0 | 0 | 0 |
+| Degen | 56 | 9 | 11.1% | 95 min (1 RUN) | 0 | 0 | 0 |
 
-Recall: 24 universe RUNs (2x in 24h), 1 flagged before the
-crossing — Collecting data · N=24. Random baseline 2.7% (n=75,
+Recall: 27 universe RUNs (2x in 24h), 1 flagged before the
+crossing — Collecting data · N=27. Random baseline 0.0% (n=90,
 seeded); CoinGecko trending baseline Collecting data · N=29.
 
 **RUG audit (2026-12-05, checker v1 → v2):** the v1 backtest
@@ -343,22 +343,40 @@ had already been confirmed low at the +3h check). After the fix
 and re-computation (`npm run recompute-outcomes`, v1 rows archived):
 8 RUGs, Degen precision 25.0%.
 
-Low-confidence Degen flags that later RUGged: 6 — wind, FLOBSTR,
-QEPE (+125 min), GTAVI, P=NIS (+5 min), ROSES (+5 min). All 6 had
-Safety or Opportunity confidence below 50: under d1-v2 the chat
-refuses these as "Not enough data" instead of allowing them. The
-claim holds on the verified real RUGs; the 3 removed cases were
-artifacts of the same thin-data problem the guard addresses.
+**RUN audit (2026-12-05, checker v2 → v3):** the v2 backtest
+reported 5 RUNs and 25.0% Degen precision, with a 4611.4x peak on
+VIDA (lead 5 min). Auditing each RUN against re-fetched pool data
+showed VIDA was an artifact — the flag paired a bonding-curve
+price ($0.00000606) with the post-migration Raydium pool ($0.0272
+before the flag); the token is +2.6% on that pool since the flag,
+it never ran. The v2 continuity guard only fired on a pool switch
++ a drop, never on a jump, never when the checker used the flag's
+pool directly. v3 verifies the flag price against the pool's traded
+range in the bucket containing the flag (more than 2x outside it
+means a different pool), and on a switch also refuses a first
+candle opening far above the flag price. After the fix and
+re-computation (v2 rows archived): 3 RUNs (SQI only, peak 2.2x,
+lead 95 min), Degen precision 11.1%. SQI's RUN is real — its flag
+price is within 7% of its pool's price in the flag bucket, and it
+rose gradually to 2.2x over 170 min. Caught early is now 3 rows
+(SQI safe/balanced/degen), all-time, newest first in the Chat hero.
+
+Low-confidence Degen flags that later RUGged: 8 — wind, FLOBSTR,
+QEPE (+125 min), GTAVI, P=NIS (+5 min), ROSES (+5 min), CASSIE
+(+5 min), bro (+5 min). All 8 had Safety or Opportunity confidence
+below 50: under d1-v2 the chat refuses these as "Not enough data"
+instead of allowing them. The claim holds on the verified real RUGs;
+the 3 removed cases were artifacts of the same thin-data problem
+the guard addresses.
 
 BB84: flagged 01:25 WIB (Balanced + Degen; Safe blocked), Safety
 80 (conf 50), Opportunity 70.8 (conf 75), outcome PENDING, peak
 1.1x, late=false. "Caught early" not established — the +24h
 window closes ~01:25 WIB 6 Dec.
 
-Quota: 3,961 / 500,000 credits used this month (0.8%). Projected
-monthly 46.9% at the measured flag rate (180.0/day, first hours
-include the initial backlog) and 45.4% at the 160/day design
-figure — both under the 70% cap.
+Quota: 4,823 / 500,000 credits used this month (1.0%). Projected
+monthly 47.2% at the measured flag rate (183.9/day) and 45.4% at
+the 160/day design figure — both under the 70% cap.
 
 ## Safety & keys
 

@@ -53,8 +53,22 @@ import { CoinGeckoClient } from './coingecko';
  * never count as a -80% drop) and stamps a liquidity RUG at the
  * checkpoint that first confirmed it. The RUG definition itself
  * (config p2-v2) is unchanged.
+ *
+ * v3 (owner 2026-12-05, RUN audit): the flag price must be continuous
+ * with the check pool's price at the flag time — SYMMETRICALLY, whether
+ * or not the pool switched. VIDA was a bonding-curve flag price
+ * ($0.00000606) paired with the post-migration Raydium pool ($0.0272
+ * before the flag): the checker divided a Raydium price by a curve
+ * price and reported a 4611x "run" in the first candle. The v2 guard
+ * never fired — it only runs on a pool switch, and only on a drop.
+ * v3 checks the flag price against the pool's traded range in the
+ * bucket containing the flag (more than 2x outside it means the flag
+ * price came from a different pool), and on a switch also checks the
+ * new pool's first candle does not open far above the flag price
+ * (more than 10x). A real flag price sits inside the flag bucket's
+ * range, so a 2x band is an order of magnitude of slack.
  */
-export const OUTCOME_CHECKER_VERSION = 'v2';
+export const OUTCOME_CHECKER_VERSION = 'v3';
 
 /**
  * Whether the checker should follow a migration to the destination
@@ -150,9 +164,58 @@ export function evaluateOutcome(
   // price series is broken — the token did not "drop" 80%, the
   // checker changed pools. No price verdict can be drawn from it.
   let seriesBroken = false;
+  let seriesBrokenReason = '';
   if (opts.poolSwitched === true && after.length > 0) {
     const first = after[0];
-    if (first.high < flagPrice * (1 - o.rugPriceDropPct / 100)) seriesBroken = true;
+    if (first.high < flagPrice * (1 - o.rugPriceDropPct / 100)) {
+      seriesBroken = true;
+      seriesBrokenReason = 'pool changed; price series not continuous — cannot judge price drop';
+    }
+  }
+  // Symmetric switch guard (v3): the same continuity rule in the
+  // other direction. When the pool switched, the new pool's first
+  // candle must not already be far ABOVE the flag price either —
+  // a first candle already 10x above the flag is a pool change
+  // (a migration repricing), not a run inside a market. A genuine
+  // pump rises within the new pool's candles, from its creation
+  // price upward; it does not start 10x above the flag.
+  if (!seriesBroken && opts.poolSwitched === true && after.length > 0) {
+    const first = after[0];
+    const firstLow = first.low > 0 ? first.low : first.close;
+    if (firstLow > flagPrice * 10) {
+      seriesBroken = true;
+      seriesBrokenReason = 'pool changed; new pool opened far above the flag price — cannot judge price run';
+    }
+  }
+  // Flag-price continuity (v3): the flag price must be a price THIS
+  // pool traded at near the flag time, whether or not the pool
+  // switched. The reference is the bucket containing the flag (the
+  // last before-candle, when its start is < 15 min before the flag).
+  // The bucket's [low, high] covers every price the pool traded at
+  // in that 15 minutes, including the flag moment — so a real flag
+  // price sits inside it (or within a few percent). More than 2x
+  // outside that range means the flag price came from a different
+  // pool: VIDA's flag price ($0.00000606) is 3.9x below the Raydium
+  // pool's lowest price in the flag bucket ($0.0000235), while the
+  // pool closed the bucket at $0.0272 (4487x the flag price). The
+  // "run" would be a pool change, not a price move. No price verdict
+  // can be drawn from it, and `late` (computed from the same broken
+  // comparison) is cleared with it. Only the before-candle is used
+  // here: with no candle before the flag the pool's price at the flag
+  // time is unknown, and a first after-candle far from the flag price
+  // can also be a genuine fast crash on the same pool (v2 RC1b) —
+  // that case is judged by the switch guards above, not by this one.
+  if (!seriesBroken) {
+    const bucketMs = 15 * 60_000;
+    const lastBefore = before.length > 0 ? before[before.length - 1] : null;
+    if (lastBefore !== null && flagTs - lastBefore.ts * 1000 < bucketMs) {
+      const lo = lastBefore.low > 0 ? lastBefore.low : lastBefore.close;
+      const hi = lastBefore.high > 0 ? lastBefore.high : lastBefore.close;
+      if (flagPrice < lo / 2 || flagPrice > hi * 2) {
+        seriesBroken = true;
+        seriesBrokenReason = 'flag price does not match this pool — cannot judge price move';
+      }
+    }
   }
   if (seriesBroken) late = false;
 
@@ -215,7 +278,7 @@ export function evaluateOutcome(
       late: false,
       runAtMin: null,
       rugAtMin: null,
-      reason: 'pool changed; price series not continuous — cannot judge price drop',
+      reason: seriesBrokenReason,
     };
   }
   const windowOver = nowMs - flagTs > runWindowMs;

@@ -174,7 +174,8 @@ export function computeBacktest(stateDir: string, configPath?: string): Backtest
   for (const o of outcomesByFlagId.values()) latestCounts[o.status] += 1;
 
   // Checker version of the rows actually used (latest per flag).
-  // v1 rows carry no checkerVersion; v2 rows carry 'v2' (RUG audit).
+  // v1 rows carry no checkerVersion; v2 rows carry 'v2' (RUG audit);
+  // v3 rows carry 'v3' (RUN audit — flag-price continuity).
   const usedVersions = new Map<string, number>();
   const latestByFlag = new Map<string, OutcomeRow>();
   for (const r of sortedOutcomes) latestByFlag.set(r.flagId, r);

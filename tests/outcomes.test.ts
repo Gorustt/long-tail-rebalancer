@@ -457,6 +457,99 @@ test('v2 RC1b: a pool switch to a price that never traded near the flag is not a
   assert.equal(c.rugAtMin, 15);
 });
 
+test('v3: a flag price that does not match the pool never counts as RUN or peak', () => {
+  // VIDA: a bonding-curve flag price ($0.00000606) paired with the
+  // post-migration Raydium pool (already $0.0272 in the bucket
+  // containing the flag). The pool's price at the flag time is 4487x
+  // the flag price — the "run" is a pool change, not a price move.
+  // No switch happened (the checker used the flag's pool directly),
+  // so the v2 guard never fired. v3 refuses to judge it: PENDING,
+  // no lead, no peak, no run.
+  const candles = [
+    candle(-10, 0.0272, 0.0273, 0.0269, 0.0272), // bucket containing the flag: $0.027
+    candle(5, 0.0272, 0.0276, 0.0269, 0.0274), // first candle after the flag: already 4555x
+    candle(20, 0.0274, 0.0275, 0.0273, 0.0273),
+  ];
+  const r = evaluateOutcome(
+    flag({ priceUsd: 0.0000060629 }),
+    candles,
+    322_082,
+    CFG,
+    FLAG_MS + 60 * 60_000,
+  );
+  assert.equal(r.status, 'PENDING');
+  assert.equal(r.peakMultiple, null);
+  assert.equal(r.leadTimeMin, null);
+  assert.equal(r.runAtMin, null);
+  assert.equal(r.rugAtMin, null);
+  assert.match(r.reason, /does not match this pool/);
+  // Control: the SAME candles with a flag price that IS this pool's
+  // price ($0.0272) are judged normally — flat, no run, PENDING.
+  const same = evaluateOutcome(
+    flag({ priceUsd: 0.0272 }),
+    [
+      candle(-10, 0.0272, 0.0273, 0.0269, 0.0272),
+      candle(5, 0.0272, 0.0276, 0.0269, 0.0274),
+      candle(20, 0.0274, 0.03, 0.0273, 0.0273),
+    ],
+    322_082,
+    CFG,
+    FLAG_MS + 60 * 60_000,
+  );
+  assert.equal(same.status, 'PENDING');
+  assert.equal(same.peakMultiple, 1.1);
+  // Control: a flag price inside the pool's bucket that then runs
+  // 2.2x still counts as a RUN (SQI) — the v3 check only fires on a
+  // mismatch, not on a real move.
+  const runCandles = [
+    candle(-10, 0.0000737, 0.0000799, 0.00007, 0.0000788),
+    candle(5, 0.0000788, 0.000097, 0.0000707, 0.000077),
+    candle(95, 0.0001, 0.000115, 0.00009, 0.0001089),
+    candle(170, 0.00011, 0.000162, 0.0001, 0.00015),
+  ];
+  const run = evaluateOutcome(flag({ priceUsd: 0.0000737 }), runCandles, 19_141, CFG, FLAG_MS + 3 * 3_600_000);
+  assert.equal(run.status, 'RUN');
+  assert.equal(run.peakMultiple, 2.2);
+  assert.equal(run.leadTimeMin, 95);
+  assert.equal(run.runAtMin, 170);
+});
+
+test('v3: a pool switch whose first candle opens far above the flag never counts as RUN or peak', () => {
+  // The symmetric counterpart of the v2 drop guard: on a migration
+  // the new pool's first candle must not already be far above the
+  // flag price. A first candle opening at 20x the flag is a
+  // repricing (a pool change), not a run inside a market.
+  // (No candle before the flag: the new pool did not exist yet, so
+  // its first observation is the +15 min bucket.)
+  const jumped = [
+    candle(15, 0.02, 0.021, 0.02, 0.0205), // first candle: 20x the flag price
+    candle(30, 0.0205, 0.021, 0.02, 0.0208),
+  ];
+  const r = evaluateOutcome(flag(), jumped, 50_000, CFG, FLAG_MS + 60 * 60_000, { poolSwitched: true });
+  assert.equal(r.status, 'PENDING');
+  assert.equal(r.peakMultiple, null);
+  assert.equal(r.leadTimeMin, null);
+  assert.equal(r.runAtMin, null);
+  assert.match(r.reason, /opened far above/);
+  // Control: the SAME candles on the SAME pool (no switch) are judged
+  // normally — a genuine 20x pump in the first bucket counts as a RUN.
+  // The jump guard is about the pool change, not the size of the move.
+  const same = evaluateOutcome(flag(), jumped, 50_000, CFG, FLAG_MS + 60 * 60_000, { poolSwitched: false });
+  assert.equal(same.status, 'RUN');
+  assert.equal(same.peakMultiple, 21);
+  assert.equal(same.runAtMin, 15);
+  // Control: a switch whose first candle opened NEAR the flag price
+  // and then ran 2x still counts — the run happened inside the new pool.
+  const continuous = [
+    candle(15, 0.001, 0.0011, 0.0009, 0.00105),
+    candle(30, 0.00105, 0.0021, 0.001, 0.002),
+  ];
+  const c = evaluateOutcome(flag(), continuous, 50_000, CFG, FLAG_MS + 60 * 60_000, { poolSwitched: true });
+  assert.equal(c.status, 'RUN');
+  assert.equal(c.peakMultiple, 2.1);
+  assert.equal(c.runAtMin, 30);
+});
+
 test('v2 RC2: a liquidity RUG is stamped at the checkpoint that confirmed it, never at +5 min', () => {
   // QEPE: price flat, reserve 58,198 at +1h, 2,334 at +3h. The drop was
   // confirmed at the +3h check — the RUG is stamped +180, not +5.

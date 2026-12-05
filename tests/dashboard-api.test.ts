@@ -688,3 +688,28 @@ test('dashboard: the served static assets contain no secret values', async () =>
     await s.close();
   }
 });
+
+test('dashboard: the Caught-early hero is all-time, newest first, with an extreme-move note', async () => {
+  // Owner decision (2026-12-05): the hero shows EVERY caught-early
+  // row under the locked rules, newest first — no 24h window. The
+  // header says "N caught early since <first flag date>". A peak
+  // over 100x is shown with "verify: extreme move" (display only).
+  const stateDir = tmpDir('lt-dash-');
+  const s = await startServer(stateDir);
+  try {
+    const res = await get(s.port, '/app.js');
+    assert.equal(res.status, 200);
+    const js = res.text;
+    // No 24h filter on the caught-early rows.
+    assert.ok(!js.includes('24 * 3600 * 1000'), 'no 24h window on the hero');
+    // All-time, newest first.
+    assert.match(js, /caught early since/, 'the header says since when');
+    assert.match(js, /sort\(function \(a, b\) \{ return Date\.parse\(b\.ts\) - Date\.parse\(a\.ts\); \}\)/, 'newest first');
+    assert.match(js, /windowStart/, 'the since-date comes from the backtest window');
+    // Extreme peaks get the verify note, never hidden.
+    assert.match(js, /peakMultiple > 100/, 'the extreme-peak threshold is 100x');
+    assert.match(js, /verify: extreme move/, 'the extreme-move note');
+  } finally {
+    await s.close();
+  }
+});

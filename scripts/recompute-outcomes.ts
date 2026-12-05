@@ -1,26 +1,29 @@
 #!/usr/bin/env node
 /**
  * Re-compute all outcome rows with the fixed outcome checker
- * (OUTCOME_CHECKER_VERSION, v2 — see src/intelligence/outcomes.ts).
+ * (OUTCOME_CHECKER_VERSION, v3 — see src/intelligence/outcomes.ts).
  *
- * The v1 checker marked 5 of the first 12 RUGs on artifacts (a pool
- * switch judged as a price drop, a migration followed to a dust pool
- * while the flag pool was still the live market, and a liquidity drop
- * observed at +3h backdated to +5 min). Outcomes are derived data —
- * the flag log is never touched (its hash chain stays intact) — so
- * they are re-computed in place:
+ * The v2 checker marked VIDA as a 4611x RUN on an artifact: a
+ * bonding-curve flag price ($0.00000606) paired with the post-migration
+ * Raydium pool ($0.0272 before the flag). The v2 continuity guard only
+ * fired on a pool switch + a drop, never on a jump, never when the
+ * checker used the flag's pool directly. v3 verifies the flag price is
+ * continuous with the check pool's price at the flag time, in both
+ * directions, whether or not the pool switched. Outcomes are derived
+ * data — the flag log is never touched (its hash chain stays intact) —
+ * so they are re-computed in place:
  *
  *   1. The current outcome files are copied to
- *      state/outcomes-archive-v1/ (the v1 verdicts stay preserved
- *      for the audit trail). The live log is append-only, so the v1
+ *      state/outcomes-archive-v2/ (the v2 verdicts stay preserved
+ *      for the audit trail). The live log is append-only, so the v2
  *      rows stay in place as priors.
  *   2. checkOpenOutcomes runs with force=true: every flag in the
  *      window is re-evaluated with the fixed checker, including
- *      ones the v1 checker had closed as terminal RUGs. Each new
- *      row carries checkerVersion 'v2' and supersedes the v1 row
+ *      ones the v2 checker had closed as terminal RUNs. Each new
+ *      row carries checkerVersion 'v3' and supersedes the v2 row
  *      for that flag (the backtest reads the latest row per flag).
- *   3. The cron then continues from the v2 rows on its normal
- *      schedule (a v2 PENDING re-opens a flag a v1 RUG had closed).
+ *   3. The cron then continues from the v3 rows on its normal
+ *      schedule (a v3 PENDING re-opens a flag a v2 RUN had closed).
  *
  * Usage: npm run recompute-outcomes [-- --stateDir <dir>] [--config <path>]
  * Needs the same CoinGecko credentials as the radar (COINGECKO_HELPER
@@ -44,7 +47,7 @@ async function main(): Promise<void> {
   const cfg = loadRadarConfig(configPath);
 
   const outcomesDir = path.join(stateDir, 'outcomes');
-  const archiveDir = path.join(stateDir, 'outcomes-archive-v1');
+  const archiveDir = path.join(stateDir, 'outcomes-archive-v2');
   fs.mkdirSync(archiveDir, { recursive: true });
   let archived = 0;
   if (fs.existsSync(outcomesDir)) {
@@ -56,7 +59,7 @@ async function main(): Promise<void> {
       }
     }
   }
-  console.log(`Archived ${archived} outcome file(s) to ${archiveDir} (v1 preserved).`);
+  console.log(`Archived ${archived} outcome file(s) to ${archiveDir} (v2 preserved).`);
 
   const client = buildClient();
   const nowMs = Date.now();
