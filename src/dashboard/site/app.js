@@ -1044,6 +1044,32 @@
   }
 
   /** A token Guardian has not scored: live CoinGecko numbers through the bridge, no verdict (Not enough data). */
+  /** A short token name in the question (1-2 words once filler is dropped), else null. */
+  function nameIn(q) {
+    var stop = { is: 1, the: 1, a: 1, an: 1, for: 1, safe: 1, check: 1, about: 1, what: 1, whats: 1, how: 1, token: 1, coin: 1, price: 1, of: 1, it: 1, this: 1, should: 1, i: 1, buy: 1, sell: 1, exit: 1, me: 1, tell: 1, on: 1, now: 1, today: 1, any: 1, risk: 1, risky: 1, can: 1, you: 1, please: 1, and: 1, ok: 1, good: 1, bad: 1, legit: 1, scam: 1, rug: 1 };
+    var w = q.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(function (x) { return x && !stop[x]; });
+    if (w.length < 1 || w.length > 2) return null;
+    var n = w.join(' ');
+    return n.length >= 2 && n.length <= 32 ? n : null;
+  }
+  /** Find a Solana token by name with CoinGecko's pool search, then read it live. */
+  function nameLookup(nm, liveFoot, foot) {
+    return bridgeCg('/onchain/search/pools?network=solana&query=' + encodeURIComponent(nm)).then(function (r) {
+      var key = nm.replace(/\s+/g, '');
+      var pools = ((r && r.data) || []).filter(function (p) {
+        var base = String((p.attributes && p.attributes.name) || '').split(' / ')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+        return base === key && p.relationships && p.relationships.base_token && p.relationships.base_token.data;
+      });
+      if (!pools.length) return '<!--generic-->' + md('Guardian found no Solana token named "' + nm + '" on CoinGecko. Paste its contract address and I\'ll check it.' + foot);
+      var mint = String(pools[0].relationships.base_token.data.id).replace(/^solana_/, '');
+      var mints = {};
+      pools.forEach(function (p) { mints[p.relationships.base_token.data.id] = 1; });
+      var others = Object.keys(mints).length - 1;
+      var head = '**' + String(pools[0].attributes.name).split(' / ')[0] + '** · ' + mint.slice(0, 4) + '…: Guardian hasn\'t checked this token yet, so here is a live CoinGecko read of the top Solana match.' +
+        (others > 0 ? ' ' + others + ' other token' + (others > 1 ? 's use' : ' uses') + ' this name too, so paste the contract address to check a specific one.' : '');
+      return liveTokenHtml(mint).then(function (h) { return md(head) + h + md(liveFoot); });
+    }).catch(function () { return '<!--generic-->' + md('Guardian couldn\'t search CoinGecko for "' + nm + '" just now. Paste its contract address or try again in a minute.' + foot); });
+  }
   function liveTokenHtml(mint) {
     var enc = encodeURIComponent(mint);
     return Promise.all([
@@ -1114,6 +1140,8 @@
         return md('**' + title + '**\n\n| Token | Safety | Upside | |\n|---|---|---|---|\n' + rows.join('\n') + '\n' + foot);
       }
       var g = glossary(q);
+      var nm = !g && S.bridge && S.bridge.coingecko ? nameIn(q) : null;
+      if (nm) return nameLookup(nm, liveFoot, foot);
       // A glossary answer is the fallback; with live AI on, the AI's answer replaces it (one answer, not two).
       if (g) return '<!--generic-->' + md(g + '\n\nAsk about any token on the radar by name or contract address and I\'ll check it.');
       return '<!--generic-->' + md('Ask about a token by name or contract address, what is trending, a setting (Safe, Balanced, Degen), or a word like rug pull, honeypot, mint authority or price impact.');

@@ -33,6 +33,10 @@ const keyAnswer = (pct: number) => new Response(JSON.stringify({ monthly_call_cr
 
 test('cgRoute: allowlisted Solana onchain paths pass, others are refused', async () => {
   const { cgRoute } = await W();
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('network=solana&query=triple t')).query, 'network=solana&query=triple%20t');
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('network=eth&query=triplet')).error, 'BAD_QUERY');
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('query=triplet')).error, 'BAD_QUERY');
+  assert.equal(cgRoute('/onchain/search/pools', new URLSearchParams('network=solana&query=a<b')).error, 'BAD_QUERY');
   assert.equal(cgRoute(`/onchain/networks/solana/tokens/${MINT}/info`, new URLSearchParams()).path, `/onchain/networks/solana/tokens/${MINT}/info`);
   assert.equal(cgRoute(`/onchain/networks/solana/pools/${MINT}/ohlcv/minute`, new URLSearchParams('aggregate=5&limit=100')).query, 'aggregate=5&limit=100');
   assert.equal(cgRoute(`/onchain/networks/solana/pools/${MINT}/ohlcv/minute`, new URLSearchParams()).heavy, true);
