@@ -13,6 +13,7 @@ import { checkOpenOutcomes } from './outcomes';
 import { RadarConfig } from './radar-scores';
 import type { RadarRun } from './radar';
 import { readTokenInfo } from './token-info';
+import { readFarmMarks } from './funnel';
 import { launchFeatures, readLaunchCache, writeLaunchCache } from './launch-trades';
 import { snapshotRowFor } from './snapshots';
 import { lockedAt, readRulesLock } from '../scoreboard/rules-lock';
@@ -74,6 +75,16 @@ export async function runP4Cycle(args: {
       if (seen.has(t.mint)) continue;
       const li = run.liveInputs?.get(t.mint);
       inputs.push({ token: t, safetyInput: li?.safetyInput ?? null, early: li?.early ?? null, oldest: li?.oldest ?? null, info: info[t.mint] ?? null, launch: null, source: 'live' });
+    }
+  }
+  // p4-v3: a token the funnel's farm checks dropped (equal balances, thin pool, buyer burst, twin, look-alike) is left out of every lane.
+  const farm = cfg.funnel.safety.farm;
+  if (farm) {
+    const marks = readFarmMarks(stateDir, nowMs, farm.markTtlHours * 3_600_000);
+    const out = inputs.filter((i) => marks.has(i.token.mint));
+    if (out.length > 0) {
+      notes.push(`farm checks left out ${out.map((i) => i.token.symbol ?? i.token.mint.slice(0, 6)).join(', ')}`);
+      for (const i of out) inputs.splice(inputs.indexOf(i), 1);
     }
   }
   res.tokens = inputs.length;

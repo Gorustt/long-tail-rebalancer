@@ -16,6 +16,14 @@ import {
   readFunnelLatest,
   funnelLatestPath,
   FUNNEL_PARTS,
+  farmHolderFacts,
+  farmSafetyFails,
+  buyerBurstFail,
+  findTwins,
+  lookalikeFail,
+  parseSearchCoins,
+  parseCoinLinks,
+  readFarmMarks,
 } from '../src/intelligence/funnel';
 import { parseCandidateList, freshEntries, stageProofs, evaluateShadow, runDiscoveryShadow, readShadowRows, loadDiscoveryConfig, FUNNEL_BASKETS, type ShadowRow, type BasketStats, type BasketName } from '../src/intelligence/discovery-v2';
 import { loadP4Config, p4LaneCandidates } from '../src/intelligence/radar-p4';
@@ -26,7 +34,9 @@ import { wilson } from '../src/watch/replay';
 const M = (c: string): string => c.repeat(43) + '1';
 const NOW = Date.parse('2026-12-05T12:00:00Z');
 const AT = new Date(NOW).toISOString();
-const { cfg: P4, sha256: P4SHA } = loadP4Config();
+// p4-v2 rules (anchored); the current config (p4-v3) is P4V3 below.
+const { cfg: P4, sha256: P4SHA } = loadP4Config(path.join('config', 'radar-p4-v2.json'));
+const { cfg: P4V3, sha256: P4V3SHA } = loadP4Config();
 const F = P4.funnel;
 // The anchored p4-v1 rules (holder-growth gate), kept byte-for-byte for its devnet memo.
 const { cfg: P4V1, sha256: P4V1SHA } = loadP4Config(path.join('config', 'radar-p4-v1.json'));
@@ -422,4 +432,144 @@ test('p4 lane: the funnel top 4 first, then the Guardian list top 4, one per tok
   assert.match(l.note, /2 from the new-pair funnel; 4 from the Guardian list/);
   fs.rmSync(funnelLatestPath(dir));
   assert.equal(p4LaneCandidates(dir, P4, NOW).sources.get(M('A')), 'guardian');
+});
+
+// ------------------------------------------------------------ p4-v3 bot-farm checks
+
+const FA = P4V3.funnel.safety.farm!;
+const addr = (c: string, i: number): string => c.repeat(41) + 'ABCDEFGHJKLMNPQRSTUVWXYZ'[i % 24] + 'abcdefghijk'[Math.floor(i / 24)];
+// 5 Dec 15:00 UTC, USFF / QRL: the pool (LP, 0.19%) then 39 wallets at exactly 0.0499%.
+const farmList = (poolAddr: string, n = 39) => ({
+  fetchedAt: AT,
+  lastUpdatedAt: null,
+  holders: [{ address: poolAddr, label: 'LP', pct: 0.19 }, ...Array.from({ length: n }, (_, i) => ({ address: addr('f', i), label: null, pct: 0.0499 }))],
+});
+// An ordinary young token: a falling tail of balances.
+const normalList = (poolAddr: string) => ({
+  fetchedAt: AT,
+  lastUpdatedAt: null,
+  holders: [{ address: poolAddr, label: 'LP', pct: 12 }, ...Array.from({ length: 39 }, (_, i) => ({ address: addr('n', i), label: null, pct: Math.round(4000 / (i + 2)) / 1000 }))],
+});
+
+test('p4-v3 config: farm checks added, every other rule is p4-v2, the anchored p4-v2 file is unchanged', () => {
+  assert.equal(P4V3.version, 'p4-v3');
+  assert.equal(P4SHA, '7670c5ece3ebc2cc61b9042619302688b34d6acbc9d171cabd52c5d065ae188c', 'the anchored p4-v2 file must not change');
+  assert.notEqual(P4V3SHA, P4SHA);
+  assert.deepEqual(P4V3.changelog.slice(0, P4.changelog.length), P4.changelog);
+  assert.ok(P4V3.changelog[P4V3.changelog.length - 1].startsWith('p4-v3 (2026-12-05)'));
+  assert.deepEqual([FA.holdersFetched, FA.maxEqualHolders, FA.maxFdvToReserve, FA.thinPoolSharePct, FA.burstMinAgeHours], [40, 30, 50, 1, 6]);
+  const strip = (c: typeof P4) => {
+    const { farm: _f, ...safety } = c.funnel.safety;
+    return JSON.stringify({ ...c, version: 0, note: 0, changelog: 0, funnel: { ...c.funnel, safety, maxCallsPerCycle: 0 } });
+  };
+  assert.equal(strip(P4V3), strip(P4));
+  assert.equal(P4.funnel.safety.farm, undefined);
+});
+
+test('farmHolderFacts: the USFF pattern is 39 equal balances; an ordinary tail is not', () => {
+  const P = M('p');
+  assert.deepEqual(farmHolderFacts(farmList(P), P, FA.equalTolerancePct), { equalHolders: 39, holdersRead: 39, poolSharePct: 0.19 });
+  const n = farmHolderFacts(normalList(P), P, FA.equalTolerancePct);
+  assert.ok(n.equalHolders < 5, String(n.equalHolders));
+  assert.equal(n.poolSharePct, 12);
+  // holderFacts keeps the locked gate on the first 10 and adds the farm facts only when asked.
+  const h = holderFacts(farmList(P), P, AT, FA);
+  assert.equal(h.top10ExclPool, 0.4);
+  assert.equal(h.equalHolders, 39);
+  assert.equal(holderFacts(farmList(P), P, AT).equalHolders, undefined);
+});
+
+test('farmSafetyFails: equal balances and a pool too thin for its FDV', () => {
+  const c = cand({ key: 'a' });
+  const P = c.pool.address;
+  c.pool.fdvUsd = 280_000_000;
+  c.pool.reserveUsd = 1_041_000;
+  const fails = farmSafetyFails(c, holderFacts(farmList(P), P, AT, FA), FA);
+  assert.match(fails[0], /holders look farmed: 39 of the top 39 hold the same balance/);
+  assert.match(fails[1], /FDV is 269x the pool, which holds 0.19% of supply/);
+  assert.deepEqual(farmSafetyFails(c, holderFacts(normalList(P), P, AT, FA), FA), []);
+  assert.deepEqual(farmSafetyFails(c, null, FA), []);
+  c.pool.fdvUsd = 2_000_000;
+  assert.equal(farmSafetyFails(c, holderFacts(farmList(P), P, AT, FA), FA).length, 1);
+});
+
+test('buyerBurstFail: every 6h buyer arrived in the last hour on a pool 12h old', () => {
+  const c = cand({ key: 'a', ageMin: 12 * 60, buyers: 1600 });
+  c.pool.windows.h6.buyers = 1610;
+  assert.match(buyerBurstFail(c, FA, NOW)!, /1600 of 1610 buyers in 6h came in the last hour, on a pool 12h old/);
+  c.pool.windows.h6.buyers = 4000;
+  assert.equal(buyerBurstFail(c, FA, NOW), null);
+  const young = cand({ key: 'a', ageMin: 3 * 60, buyers: 1600 });
+  young.pool.windows.h6.buyers = 1600;
+  assert.equal(buyerBurstFail(young, FA, NOW), null, 'a 3h pool can have all its buyers in the last hour');
+  const fresh = cand({ key: 'a', ageMin: 12 * 60 });
+  assert.equal(buyerBurstFail(fresh, FA, NOW), null, 'no 6h buyers read = no verdict');
+});
+
+test('findTwins: USFF and QRL match each other, an ordinary pool matches neither', () => {
+  const t = findTwins(
+    [
+      { mint: 'U', symbol: 'USFF', holders: 2020, b24: 1704, b1: 1702 },
+      { mint: 'Q', symbol: 'QRL', holders: 2026, b24: 1781, b1: 1777 },
+      { mint: 'X', symbol: 'X', holders: 2000, b24: 9000, b1: 1700 },
+      { mint: 'S', symbol: 'S', holders: 120, b24: 100, b1: 99 },
+    ],
+    FA.twin,
+  );
+  assert.deepEqual([...t.entries()].sort(), [['Q', 'USFF'], ['U', 'QRL']]);
+});
+
+test('look-alike: listing the real project website or X account of a ranked coin with the same symbol', () => {
+  const found = parseSearchCoins(
+    { coins: [{ id: 'quantum-resistant-ledger', name: 'Quantum Resistant Ledger', symbol: 'QRL', market_cap_rank: 900 }, { id: 'qrl-meme', name: 'qrl meme', symbol: 'QRL', market_cap_rank: null }, { id: 'other', name: 'Other', symbol: 'QRLX', market_cap_rank: 5 }] },
+    'qrl',
+    FA.lookalike.maxRank,
+  );
+  assert.deepEqual(found.map((f) => f.id), ['quantum-resistant-ledger']);
+  const links = parseCoinLinks({ links: { homepage: ['https://www.theqrl.org/', ''], twitter_screen_name: 'QRLedger' } });
+  assert.deepEqual(links, { hosts: ['theqrl.org'], twitter: 'QRLedger' });
+  const coins = [{ ...found[0], ...links }];
+  const fake = info({ links: { websites: ['https://theqrl.org'], twitter: 'QRLedger', telegram: null, discord: null }, coingeckoCoinId: null });
+  assert.match(lookalikeFail(fake, coins)!, /look-alike: uses the website theqrl.org of Quantum Resistant Ledger \(CoinGecko #900\)/);
+  assert.match(lookalikeFail(info({ links: { websites: [], twitter: 'qrledger', telegram: null, discord: null } }), coins)!, /X account @QRLedger/);
+  assert.equal(lookalikeFail(info({ ...fake, coingeckoCoinId: 'quantum-resistant-ledger' }), coins), null, 'the real coin is not its own look-alike');
+  assert.equal(lookalikeFail(info({ links: { websites: ['https://qrlmeme.fun'], twitter: 'qrlmeme', telegram: null, discord: null } }), coins), null);
+});
+
+test('runFunnel (p4-v3): a farm pool is dropped at safe, marked for the p4 lane, the rest ranks as under p4-v2', async () => {
+  const dir = tmp();
+  const pools: Record<string, P> = { ...POOLS, f: { key: 'f', reserve: 1_000_000 } };
+  const calls: { p: string; q?: Record<string, string> }[] = [];
+  const client = {
+    tier: 'pro' as const,
+    get: async (p: string, q?: Record<string, string>): Promise<unknown> => {
+      calls.push({ p, q });
+      if (p.endsWith('/trending_pools')) return listBody([pools.g]);
+      if (p === '/onchain/pools/megafilter') return q?.sort === 'pool_created_at_desc' ? listBody(Object.values(pools)) : listBody([]);
+      const m = /tokens\/(\w+)\/(info|top_holders)$/.exec(p);
+      if (m) {
+        const key = m[1][0].toLowerCase();
+        if (m[2] === 'info') return { data: { attributes: { holders: { count: '500', distribution_percentage: { top_10: '35' } }, developer_holding_percentage: key === 'c' ? '20' : '1', mint_authority: 'no', freeze_authority: 'no', is_honeypot: 'unknown', ...(key === 'a' ? { websites: ['https://sa.fun'] } : {}) } } };
+        if (key === 'f') return { data: { attributes: { holders: farmList(M('f')).holders.map((h) => ({ address: h.address, label: h.label, percentage: String(h.pct) })) } } };
+        return holdersBody(18);
+      }
+      if (p === '/search') return { coins: [] };
+      const t = /pools\/(\w+)\/trades$/.exec(p);
+      if (t) return trades(t[1][0] === 'd');
+      throw new Error(`unexpected ${p}`);
+    },
+  };
+  const r = await runFunnel({ client, stateDir: dir, nowMs: NOW, cfg: P4V3.funnel, rv: RV, version: P4V3.version, sha256: P4V3SHA });
+  assert.deepEqual(r.shortList.map((t) => t.mint).sort(), [mint(POOLS.a), mint(POOLS.e)].sort(), 'the same short list as p4-v2');
+  const latest = readFunnelLatest(dir, NOW + 60_000, 45 * 60_000)!;
+  assert.equal(latest.config, 'p4-v3');
+  const left = (latest.leftOut as { mint: string; reasons: string[] }[]).find((t) => t.mint === mint(pools.f));
+  assert.ok(left, 'the farm pool is shown as left out');
+  assert.match(left!.reasons.join(), /holders look farmed: 39 of the top 39/);
+  assert.ok(calls.filter((c) => c.p.endsWith('/top_holders')).every((c) => c.q?.holders === '40'));
+  assert.deepEqual(calls.filter((c) => c.p === '/search').map((c) => c.q?.query), ['SA'], 'only a token with links is looked up');
+  const marks = readFarmMarks(dir, NOW + 60_000, FA.markTtlHours * 3_600_000);
+  assert.deepEqual([...marks.keys()], [mint(pools.f)]);
+  assert.equal(readFarmMarks(dir, NOW + 49 * 3_600_000, FA.markTtlHours * 3_600_000).size, 0);
+  assert.ok(r.calls <= P4V3.funnel.maxCallsPerCycle);
 });

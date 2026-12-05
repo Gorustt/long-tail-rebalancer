@@ -119,7 +119,7 @@ const goodLaunch: LaunchFeatures = {
 };
 
 test('p4 config: version, changelog with the v0 ordering regression, confidence guard 50/50', () => {
-  assert.equal(cfg.version, 'p4-v2');
+  assert.equal(cfg.version, 'p4-v3');
   assert.equal(cfg.status, 'test');
   assert.ok(cfg.changelog.some((l) => /v0 composite/.test(l) && /not rewritten/.test(l)));
   assert.deepEqual(cfg.confidenceMin, { safety: 50, opportunity: 50 });

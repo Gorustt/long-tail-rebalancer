@@ -154,7 +154,7 @@ export function parsePoolStats(item: unknown, fetchedAt: string): PoolStats | nu
   };
 }
 
-export function parseTopHolders(body: unknown, fetchedAt: string): HolderList {
+export function parseTopHolders(body: unknown, fetchedAt: string, keep = 20): HolderList {
   const a = rec(rec(rec(body)?.data)?.attributes) ?? {};
   const raw = Array.isArray(a.holders) ? (a.holders as unknown[]) : [];
   const holders: TopHolder[] = [];
@@ -166,7 +166,7 @@ export function parseTopHolders(body: unknown, fetchedAt: string): HolderList {
     holders.push({ address, label: cleanLabel(r?.label), pct });
   }
   holders.sort((x, y) => y.pct - x.pct);
-  return { fetchedAt, lastUpdatedAt: iso(a.last_updated_at), holders: holders.slice(0, 20) };
+  return { fetchedAt, lastUpdatedAt: iso(a.last_updated_at), holders: holders.slice(0, keep) };
 }
 
 export function parseCandles(body: unknown): Candle[] {

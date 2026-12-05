@@ -43,6 +43,8 @@ export interface TokenInfo {
   links?: { websites: string[]; twitter: string | null; telegram: string | null; discord: string | null };
   categories: string[];
   imageUrl: string | null;
+  /** CoinGecko coin id the token is listed under, if any (p4-v3 look-alike check). Absent on older cache entries. */
+  coingeckoCoinId?: string | null;
 }
 
 type Rec = Record<string, unknown>;
@@ -136,6 +138,7 @@ export function parseTokenInfo(body: unknown, fetchedAt: string): TokenInfo {
       .filter(Boolean)
       .slice(0, 4),
     imageUrl: safeImageUrl(a.image_url),
+    coingeckoCoinId: typeof a.coingecko_coin_id === 'string' && /^[a-z0-9-]{1,100}$/.test(a.coingecko_coin_id) ? a.coingecko_coin_id : null,
   };
 }
 

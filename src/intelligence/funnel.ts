@@ -76,6 +76,8 @@ export interface FunnelConfig {
     infoTtlHours: number;
     maxHolderCalls: number;
     holdersTtlHours: number;
+    /** p4-v3: bot-farm checks. Absent (p4-v1/v2) = none of them run, byte-for-byte the older funnel. */
+    farm?: FarmConfig;
   };
   organic: {
     dropRealVolume: RealVolumeVerdict[];
@@ -93,6 +95,32 @@ export interface FunnelConfig {
   shortList: number;
   test: { random: number; samplePerStage: number };
   maxCallsPerCycle: number;
+}
+
+/** p4-v3 bot-farm checks (docs/radar-p4.md, "Bot farms"). */
+export interface FarmConfig {
+  /** Top holders asked for (Solana max 40); the locked gate still reads the first 10. */
+  holdersFetched: number;
+  /** Holders within this % of each other count as one equal-balance group. */
+  equalTolerancePct: number;
+  /** Drop when this many non-pool holders of the fetched list sit in one equal-balance group. */
+  maxEqualHolders: number;
+  /** Drop when FDV is at least this many times the pool reserve ... */
+  maxFdvToReserve: number;
+  /** ... and the pool holds under this % of supply. */
+  thinPoolSharePct: number;
+  /** Buyer burst: a pool this old ... */
+  burstMinAgeHours: number;
+  /** ... with this many 1h buyers ... */
+  burstMinBuyersH1: number;
+  /** ... and 6h buyers at most this multiple of 1h buyers (everyone arrived in the last hour). */
+  burstMaxH6PerH1: number;
+  /** Twins: two pools whose holders, 24h buyers and 1h buyers all match within tolerancePct. */
+  twin: { minHolders: number; minBuyersH24: number; tolerancePct: number };
+  /** Look-alike: a symbol that a CoinGecko-listed coin of this rank or better uses, and the token lists that coin's website or X account. */
+  lookalike: { maxRank: number; maxCalls: number; ttlHours: number };
+  /** How long a farm verdict keeps a mint out of the p4 lane. */
+  markTtlHours: number;
 }
 
 export type FunnelPart = 'activity' | 'organic' | 'holderGrowth' | 'buyPressure' | 'depth' | 'momentum' | 'freshness';
@@ -166,12 +194,17 @@ export interface HolderFacts {
   excluded: number;
   /** SHADOW, never a gate: the same top 10 over 20 fetched holders (docs/api-audit.md). */
   top10ExclPoolOf20?: number | null;
+  /** p4-v3: the largest group of non-pool holders with equal balances (within the tolerance), and how many were read. */
+  equalHolders?: number;
+  holdersRead?: number;
+  /** p4-v3: % of supply held by the pool, LP and curve accounts in the fetched list. */
+  poolSharePct?: number;
 }
 
 const POOL_LABEL = /\b(lp|pool|liquidity|bonding|curve|vault|burn)\b/i;
 
 /** Top 10 holders with the pool, its LP-labelled accounts, pool programs and burn left out. */
-export function holderFacts(list: HolderList, poolAddress: string, at: string): HolderFacts {
+export function holderFacts(list: HolderList, poolAddress: string, at: string, farm?: Pick<FarmConfig, 'equalTolerancePct'>): HolderFacts {
   const keep = (h: HolderList['holders'][number]): boolean =>
     !POOL_PROGRAM_HOLDER_EXCLUSIONS.has(h.address) && h.address !== poolAddress && !(h.label && POOL_LABEL.test(h.label));
   // The rules (p4-v1/v2) read CoinGecko's default 10 holders; the call now asks for 20,
@@ -180,14 +213,133 @@ export function holderFacts(list: HolderList, poolAddress: string, at: string): 
   const out = first10.filter(keep);
   const all = list.holders.filter(keep);
   const shadow = list.holders.length > 10 && all.length > 0 ? r1(all.slice(0, 10).reduce((s, h) => s + h.pct, 0)) : undefined;
-  if (out.length === 0) return { at, top10ExclPool: null, largestExclPool: null, excluded: first10.length, ...(shadow !== undefined ? { top10ExclPoolOf20: shadow } : {}) };
+  const extra = { ...(shadow !== undefined ? { top10ExclPoolOf20: shadow } : {}), ...(farm ? farmHolderFacts(list, poolAddress, farm.equalTolerancePct) : {}) };
+  if (out.length === 0) return { at, top10ExclPool: null, largestExclPool: null, excluded: first10.length, ...extra };
   return {
     at,
     top10ExclPool: r1(out.reduce((s, h) => s + h.pct, 0)),
     largestExclPool: r1(Math.max(...out.map((h) => h.pct))),
     excluded: first10.length - out.length,
-    ...(shadow !== undefined ? { top10ExclPoolOf20: shadow } : {}),
+    ...extra,
   };
+}
+
+const POOL_SHARE_LABEL = /\b(lp|pool|liquidity|bonding|curve|vault)\b/i;
+
+/**
+ * p4-v3. A bot farm spreads supply over hundreds of fresh wallets with the
+ * same balance (5 Dec: USFF and QRL, 39 of the top 40 non-pool holders at
+ * exactly 0.0499%), which makes "top 10 hold 0.4%" look like healthy spread.
+ */
+export function farmHolderFacts(list: HolderList, poolAddress: string, tolerancePct: number): { equalHolders: number; holdersRead: number; poolSharePct: number } {
+  const isPool = (h: HolderList['holders'][number]): boolean => h.address === poolAddress || !!(h.label && POOL_SHARE_LABEL.test(h.label));
+  const rest = list.holders.filter((h) => !isPool(h) && !POOL_PROGRAM_HOLDER_EXCLUSIONS.has(h.address) && h.pct > 0).map((h) => h.pct);
+  let equal = 0;
+  for (const v of rest) {
+    const n = rest.filter((w) => Math.abs(w - v) <= (v * tolerancePct) / 100).length;
+    if (n > equal) equal = n;
+  }
+  return { equalHolders: equal, holdersRead: rest.length, poolSharePct: Math.round(list.holders.filter(isPool).reduce((s, h) => s + h.pct, 0) * 100) / 100 };
+}
+
+/** p4-v3 safe-stage farm checks (0 calls): equal balances, and a pool too thin for its valuation. */
+export function farmSafetyFails(c: Candidate, h: HolderFacts | null, f: FarmConfig): string[] {
+  const out: string[] = [];
+  if (h && h.equalHolders !== undefined && h.equalHolders >= f.maxEqualHolders) {
+    out.push(`holders look farmed: ${h.equalHolders} of the top ${h.holdersRead} hold the same balance`);
+  }
+  const fdv = c.pool.fdvUsd;
+  const res = c.pool.reserveUsd;
+  if (h && h.poolSharePct !== undefined && fdv !== null && res !== null && res > 0 && fdv / res >= f.maxFdvToReserve && h.poolSharePct < f.thinPoolSharePct) {
+    out.push(`pool too thin to sell into: FDV is ${Math.round(fdv / res)}x the pool, which holds ${h.poolSharePct}% of supply`);
+  }
+  return out;
+}
+
+/** p4-v3 organic-stage buyer burst (0 calls): a pool hours old whose 6h buyers all arrived in the last hour. */
+export function buyerBurstFail(c: Candidate, f: FarmConfig, nowMs: number): string | null {
+  const age = ageMinutes(c, nowMs);
+  const b1 = c.pool.windows.h1.buyers;
+  const b6 = c.pool.windows.h6.buyers;
+  if (age === null || b1 === null || b6 === null) return null;
+  if (age < f.burstMinAgeHours * 60 || b1 < f.burstMinBuyersH1 || b6 > b1 * f.burstMaxH6PerH1) return null;
+  return `buyer burst: ${b1} of ${b6} buyers in 6h came in the last hour, on a pool ${Math.floor(age / 60)}h old`;
+}
+
+const near = (a: number, b: number, tolPct: number): boolean => Math.abs(a - b) <= (Math.max(a, b) * tolPct) / 100;
+
+/**
+ * p4-v3 twins (0 calls): pools in one cycle whose holder count, 24h buyers
+ * and 1h buyers all match within the tolerance are one operator's pattern.
+ * Returns, per mint, the symbol of the first twin found.
+ */
+export function findTwins(xs: { mint: string; symbol: string | null; holders: number | null; b24: number | null; b1: number | null }[], t: FarmConfig['twin']): Map<string, string> {
+  const out = new Map<string, string>();
+  const ok = xs.filter((x) => x.holders !== null && x.holders >= t.minHolders && x.b24 !== null && x.b24 >= t.minBuyersH24 && x.b1 !== null);
+  for (let i = 0; i < ok.length; i++) {
+    for (let j = i + 1; j < ok.length; j++) {
+      const a = ok[i];
+      const b = ok[j];
+      if (near(a.holders!, b.holders!, t.tolerancePct) && near(a.b24!, b.b24!, t.tolerancePct) && near(a.b1!, b.b1!, t.tolerancePct)) {
+        if (!out.has(a.mint)) out.set(a.mint, b.symbol ?? b.mint.slice(0, 6));
+        if (!out.has(b.mint)) out.set(b.mint, a.symbol ?? a.mint.slice(0, 6));
+      }
+    }
+  }
+  return out;
+}
+
+export interface ListedCoin {
+  id: string;
+  name: string;
+  symbol: string;
+  rank: number | null;
+  hosts: string[];
+  twitter: string | null;
+}
+
+const hostOf = (u: string): string | null => {
+  try {
+    return new URL(u).hostname.toLowerCase().replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+};
+
+/** p4-v3 look-alike: the token lists the website or X account of a listed coin it is not. */
+export function lookalikeFail(info: TokenInfo | null, coins: ListedCoin[]): string | null {
+  if (!info?.links) return null;
+  const hosts = new Set(info.links.websites.map(hostOf).filter((h): h is string => !!h));
+  const tw = info.links.twitter?.toLowerCase() ?? null;
+  for (const coin of coins) {
+    if (info.coingeckoCoinId && info.coingeckoCoinId === coin.id) continue;
+    const site = coin.hosts.find((h) => hosts.has(h));
+    const x = tw && coin.twitter && coin.twitter.toLowerCase() === tw ? coin.twitter : null;
+    if (site || x) return `look-alike: uses ${site ? `the website ${site}` : `the X account @${x}`} of ${coin.name} (CoinGecko #${coin.rank ?? '?'}), but is not that coin`;
+  }
+  return null;
+}
+
+/** /search body -> listed coins with this exact symbol and rank at or better than maxRank. */
+export function parseSearchCoins(body: unknown, symbol: string, maxRank: number): { id: string; name: string; symbol: string; rank: number | null }[] {
+  const coins = Array.isArray((body as { coins?: unknown })?.coins) ? ((body as { coins: unknown[] }).coins) : [];
+  const out: { id: string; name: string; symbol: string; rank: number | null }[] = [];
+  for (const c of coins) {
+    const r = c as Record<string, unknown>;
+    const rank = typeof r.market_cap_rank === 'number' ? r.market_cap_rank : null;
+    if (typeof r.id !== 'string' || typeof r.symbol !== 'string' || r.symbol.toLowerCase() !== symbol.toLowerCase()) continue;
+    if (rank === null || rank > maxRank) continue;
+    out.push({ id: r.id, name: typeof r.name === 'string' ? r.name.slice(0, 40) : r.id, symbol: r.symbol, rank });
+  }
+  return out.slice(0, 2);
+}
+
+/** /coins/{id} body -> website hosts and X handle. */
+export function parseCoinLinks(body: unknown): { hosts: string[]; twitter: string | null } {
+  const links = ((body as { links?: Record<string, unknown> })?.links ?? {}) as Record<string, unknown>;
+  const home = Array.isArray(links.homepage) ? links.homepage.filter((u): u is string => typeof u === 'string' && u.length > 0) : [];
+  const tw = typeof links.twitter_screen_name === 'string' && links.twitter_screen_name ? links.twitter_screen_name : null;
+  return { hosts: home.map(hostOf).filter((h): h is string => !!h).slice(0, 3), twitter: tw };
 }
 
 export function safetyCheck(info: TokenInfo | null, holders: HolderFacts | null, copyOf: string | undefined, s: FunnelConfig['safety']): StageCheck {
@@ -322,6 +474,10 @@ export interface FunnelCache {
   holders: Record<string, HolderFacts & { pool: string }>;
   rv: Record<string, RealVolumeFacts & { pool: string }>;
   growth: Record<string, GrowthFacts>;
+  /** p4-v3: mints the farm checks dropped, kept out of the p4 lane for markTtlHours. */
+  farm?: Record<string, { at: string; symbol: string | null; reason: string }>;
+  /** p4-v3: listed coins by upper-case symbol (look-alike check). */
+  coins?: Record<string, { at: string; coins: ListedCoin[] }>;
 }
 
 export const funnelDir = (stateDir: string): string => path.join(stateDir, 'discovery', 'p4', 'funnel');
@@ -331,10 +487,19 @@ export const funnelLatestPath = (stateDir: string): string => path.join(funnelDi
 function readCache(stateDir: string): FunnelCache {
   try {
     const c = JSON.parse(fs.readFileSync(cachePath(stateDir), 'utf8')) as Partial<FunnelCache>;
-    return { holders: c.holders ?? {}, rv: c.rv ?? {}, growth: c.growth ?? {} };
+    return { holders: c.holders ?? {}, rv: c.rv ?? {}, growth: c.growth ?? {}, ...(c.farm ? { farm: c.farm } : {}), ...(c.coins ? { coins: c.coins } : {}) };
   } catch {
     return { holders: {}, rv: {}, growth: {} };
   }
+}
+
+/** p4-v3: mints a farm check dropped within maxAgeMs (the p4 lane leaves them out). */
+export function readFarmMarks(stateDir: string, nowMs: number, maxAgeMs: number): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [mint, v] of Object.entries(readCache(stateDir).farm ?? {})) {
+    if (nowMs - Date.parse(v.at) <= maxAgeMs) out.set(mint, v.reason);
+  }
+  return out;
 }
 
 function writeAtomic(file: string, body: unknown): void {
@@ -559,32 +724,108 @@ export async function runFunnel(args: {
   }
   for (const r of alive) r.info = info[r.c.mint] && fresh(info[r.c.mint].fetchedAt, infoTtl, nowMs) ? info[r.c.mint] : null;
   const holdersTtl = cfg.safety.holdersTtlHours * 3_600_000;
+  const fa = cfg.safety.farm;
+  const farmOut = new Map<Row, string[]>();
   let holderCalls = 0;
   for (const r of alive) {
     const pre = safetyCheck(r.info, { at, top10ExclPool: 0, largestExclPool: 0, excluded: 0 }, copies.get(r.c.mint), cfg.safety);
     if (pre.fails.length > 0 || pre.missing.length > 0) continue; // no holder call for a token already out
     const hc = cache.holders[r.c.mint];
-    if (hc && hc.pool === r.c.pool.address && fresh(hc.at, holdersTtl, nowMs)) {
+    if (hc && hc.pool === r.c.pool.address && fresh(hc.at, holdersTtl, nowMs) && (!fa || hc.equalHolders !== undefined)) {
       r.holders = hc;
       continue;
     }
     if (holderCalls >= cfg.safety.maxHolderCalls || left() <= 0) continue;
     holderCalls += 1;
     try {
-      const list = parseTopHolders(await get(`/onchain/networks/solana/tokens/${r.c.mint}/top_holders`, { holders: String(TOP_HOLDERS_FETCHED) }), at);
-      r.holders = holderFacts(list, r.c.pool.address, at);
+      const list = parseTopHolders(await get(`/onchain/networks/solana/tokens/${r.c.mint}/top_holders`, { holders: String(fa ? fa.holdersFetched : TOP_HOLDERS_FETCHED) }), at, fa ? fa.holdersFetched : undefined);
+      r.holders = holderFacts(list, r.c.pool.address, at, fa);
       cache.holders[r.c.mint] = { ...r.holders, pool: r.c.pool.address };
     } catch (err) {
       notes.push(`top holders ${r.c.symbol ?? r.c.mint.slice(0, 6)}: ${(err as Error).message.slice(0, 40)}`);
     }
   }
-  const safe = alive.filter((r) => settle(r, 'safe', safetyCheck(r.info, r.holders, copies.get(r.c.mint), cfg.safety)));
+  // p4-v3 farm checks: equal balances and a thin pool (0 calls), then the look-alike check (capped calls, cached by symbol).
+  const safeChecks = new Map<Row, StageCheck>();
+  for (const r of alive) {
+    const chk = safetyCheck(r.info, r.holders, copies.get(r.c.mint), cfg.safety);
+    if (fa && r.t.droppedAt === null && r.t.notCheckedAt === null) {
+      const ff = farmSafetyFails(r.c, r.holders, fa);
+      if (ff.length > 0) farmOut.set(r, ff);
+      chk.fails.push(...ff);
+    }
+    safeChecks.set(r, chk);
+  }
+  if (fa) {
+    cache.coins = cache.coins ?? {};
+    const coinsTtl = fa.lookalike.ttlHours * 3_600_000;
+    let lookCalls = 0;
+    for (const r of alive) {
+      const chk = safeChecks.get(r)!;
+      if (chk.fails.length > 0 || chk.missing.length > 0) continue;
+      const sym = (r.c.symbol ?? '').trim().toUpperCase();
+      const hasLinks = !!r.info?.links && (r.info.links.websites.length > 0 || !!r.info.links.twitter);
+      if (!sym || !hasLinks) continue; // nothing to impersonate with
+      let entry = cache.coins[sym];
+      if (!entry || !fresh(entry.at, coinsTtl, nowMs)) {
+        if (lookCalls >= fa.lookalike.maxCalls || left() <= 0) {
+          chk.missing.push('look-alike check');
+          continue;
+        }
+        try {
+          lookCalls += 1;
+          const found = parseSearchCoins(await get('/search', { query: sym }), sym, fa.lookalike.maxRank);
+          const coins: ListedCoin[] = [];
+          for (const f of found) {
+            if (lookCalls >= fa.lookalike.maxCalls || left() <= 0) break;
+            lookCalls += 1;
+            const l = parseCoinLinks(await get(`/coins/${f.id}`, { localization: 'false', tickers: 'false', market_data: 'false', community_data: 'false', developer_data: 'false' }));
+            coins.push({ ...f, ...l });
+          }
+          if (coins.length < found.length) {
+            chk.missing.push('look-alike check');
+            continue;
+          }
+          entry = { at, coins };
+          cache.coins[sym] = entry;
+        } catch (err) {
+          notes.push(`look-alike ${sym.slice(0, 10)}: ${(err as Error).message.slice(0, 40)}`);
+          chk.missing.push('look-alike check');
+          continue;
+        }
+      }
+      const la = lookalikeFail(r.info, entry.coins);
+      if (la) {
+        chk.fails.push(la);
+        farmOut.set(r, [...(farmOut.get(r) ?? []), la]);
+      }
+    }
+    for (const [k, v] of Object.entries(cache.coins)) if (!fresh(v.at, coinsTtl, nowMs)) delete cache.coins[k];
+  }
+  const safe = alive.filter((r) => settle(r, 'safe', safeChecks.get(r)!));
 
   // ---- Stage 3: organic. One-sided check (0 calls), then trades (Real Volume), then the holders chart.
   const o = cfg.organic;
+  // p4-v3: buyer burst and twins (0 calls). Twins are matched across every alive pool with token info, not only the safe ones.
+  const farmOrganic = new Map<Row, string[]>();
+  if (fa) {
+    const twins = findTwins(
+      alive.map((r) => ({ mint: r.c.mint, symbol: r.c.symbol, holders: r.info?.holdersCount ?? null, b24: r.c.pool.windows.h24.buyers, b1: r.c.pool.windows.h1.buyers })),
+      fa.twin,
+    );
+    for (const r of safe) {
+      const f: string[] = [];
+      const b = buyerBurstFail(r.c, fa, nowMs);
+      if (b) f.push(b);
+      const tw = twins.get(r.c.mint);
+      if (tw) f.push(`same bot pattern as ${tw} (holders and buyers match within ${fa.twin.tolerancePct}%)`);
+      if (f.length > 0) farmOrganic.set(r, f);
+    }
+  }
   let tradeCalls = 0;
   let chartCalls = 0;
   for (const r of safe) {
+    if (farmOrganic.has(r)) continue;
     if (organicCheck(r.c, { at, verdict: 'low', label: '', washSharePct: 0 }, { at, growthPct: Infinity, why: '' }, o).fails.length > 0) continue;
     const rc = cache.rv[r.c.mint];
     if (rc && rc.pool === r.c.pool.address && fresh(rc.at, o.tradesTtlMinutes * 60_000, nowMs)) {
@@ -616,6 +857,11 @@ export async function runFunnel(args: {
   const organic: Row[] = [];
   for (const r of safe) {
     const chk = organicCheck(r.c, r.rv, r.growth, o);
+    const ff = farmOrganic.get(r);
+    if (ff) {
+      chk.fails.push(...ff);
+      farmOut.set(r, [...(farmOut.get(r) ?? []), ...ff]);
+    }
     if (settle(r, 'organic', chk)) {
       organic.push(r);
       r.t.notChecked = chk.notCheckedParts;
@@ -631,6 +877,13 @@ export async function runFunnel(args: {
   for (const r of rows) r.t.path = pathText(r.c, r.info, r.holders, r.rv, r.growth, nowMs, o.minHolderGrowthPct !== null);
   const ranked = organic.filter((r) => r.t.score !== null).sort((a, b) => b.t.score! - a.t.score! || (b.c.pool.reserveUsd ?? 0) - (a.c.pool.reserveUsd ?? 0));
   const short = ranked.slice(0, cfg.shortList);
+
+  // ---- Farm marks for the p4 lane (p4-v3).
+  if (fa) {
+    cache.farm = cache.farm ?? {};
+    for (const [r, why] of farmOut) if (r.t.droppedAt !== null) cache.farm[r.c.mint] = { at, symbol: r.c.symbol, reason: why[0] };
+    for (const [mint, v] of Object.entries(cache.farm)) if (nowMs - Date.parse(v.at) > fa.markTtlHours * 3_600_000) delete cache.farm[mint];
+  }
 
   // ---- Cache (pruned after 48h).
   for (const k of ['holders', 'rv', 'growth'] as const) {

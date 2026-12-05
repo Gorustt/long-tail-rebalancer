@@ -1,7 +1,7 @@
 {
-  "version": "p4-v2",
+  "version": "p4-v3",
   "status": "test",
-  "note": "Radar p4-v2 runs in test mode beside the locked radar (p3-v1 on p2-v2, decisions d1-v2). It writes its own hash-chained flag log under state/discovery/p4 and changes no locked flag, Safety score or decision. It writes flags only after this exact file's sha256 is anchored on Solana devnet (rules lock 'p4-v2'; config/radar-p4-v1.json keeps the anchored p4-v1 rules so their memo still verifies). It is promoted only if its flags, and the new-pair funnel's short list, beat GeckoTerminal 1h trending and the live radar after costs on the later half of the shadow log, with N and Wilson 95% intervals (docs/radar-p4.md).",
+  "note": "Radar p4-v3 runs in test mode beside the locked radar (p3-v1 on p2-v2, decisions d1-v2). It writes its own hash-chained flag log under state/discovery/p4 and changes no locked flag, Safety score or decision. It writes flags only after this exact file's sha256 is anchored on Solana devnet (rules lock 'p4-v3'; config/radar-p4-v1.json and config/radar-p4-v2.json keep the anchored p4-v1 and p4-v2 rules so their memos still verify). It is promoted only if its flags, and the new-pair funnel's short list, beat GeckoTerminal 1h trending and the live radar after costs on the later half of the shadow log, with N and Wilson 95% intervals (docs/radar-p4.md).",
   "changelog": [
     "p4-v1 (2026-12-05), from the radar audit of 5 Dec:",
     "1. Universe: the flag candidates are the Guardian list (discovery dsc-v1, tokens that pass its gates), top 8 by its pre-rank, plus the live radar's own scored tokens. Flags are ordered by Opportunity, then Safety. The locked radar takes the GeckoTerminal trending order plus the newest pools.",
@@ -10,7 +10,8 @@
     "4. Presets differ in kind, not only in score: Safe = graduated or plain pools only, 24h old or more, LP burned or locked, reserve $50k+. Balanced = no bonding curve, 1h old or more, reserve $20k+. Degen = bonding curve allowed, reserve $10k+, but a bonding-curve token must pass the launch check.",
     "Regression on record: since about 07:10 UTC on 5 Dec the locked radar's flag step reads only the top 8 by the old v0 composite plus the trending fill, so new-pair tokens scored by the full path never reached a flag. This was not a planned rule change and the locked log is not rewritten; p4-v1 removes that ordering from its own flag step.",
     "Revision before anchoring (2026-12-05, owner 'Bangun', no p4 flag or funnel result existed yet): new-pair funnel added. Stage 0 universe = pools under 24h from two megafilter searches (reserve $8k+, 100+ trades in 1h, 100+ holders, top 10 at most 40%) plus GeckoTerminal trending under the same floors. Stage 1 alive = 30 min old or more, a trade in the last 5 min, 30+ traders in 1h, not up 400%+ in 1h. Stage 2 safe = mint and freeze revoked, not a honeypot, developer at most 5%, 100+ holders, top 10 at most 30% with pools left out, no copycat symbol. Stage 3 organic = Real Volume rv1 not 'Mostly fake' (and enough trades to tell), not one-sided bot buying, holders up 10%+ in about an hour. Stage 4 = fixed weights, top 8. Missing data at a stage = not checked, never passed. The p4 lane now takes the funnel's top 4 and the Guardian list's top 4. Each stage logs samples of the tokens it dropped and kept; a stage that does not drop more rugs than it keeps (Wilson intervals apart, 30+ each) is reported as not earning its place. Thresholds come from the research note (published studies and trading-tool presets), set before any Guardian funnel data existed.",
-    "p4-v2 (2026-12-05), funnel organic stage only, from the funnel's own log: holders growth was read for about 3 pairs per cycle (3 holders-chart calls), and the chart has fewer than 2 points for most pools under a few hours old, so the +10% gate dropped young pools it could measure and let through, as 'not checked', the ones it could not. Holder growth is no longer a gate (minHolderGrowthPct null) and no longer a score part (weight 0; the other weights are scaled by 1/0.85 and rounded to sum to 1, so a token's score matches what p4-v1 gave it when growth was not measured, up to rounding). The 3 chart calls go to trades (maxTradeCalls 4 -> 7, maxChartCalls 3 -> 0), so Real Volume is read for more pairs. The per-cycle cap (20 calls) is unchanged. Every other rule, threshold, preset and the Guardian-list lane is byte-for-byte p4-v1. Test mode, no locked flag or score changes; side-by-side on the same cycles in docs/radar-p4.md."
+    "p4-v2 (2026-12-05), funnel organic stage only, from the funnel's own log: holders growth was read for about 3 pairs per cycle (3 holders-chart calls), and the chart has fewer than 2 points for most pools under a few hours old, so the +10% gate dropped young pools it could measure and let through, as 'not checked', the ones it could not. Holder growth is no longer a gate (minHolderGrowthPct null) and no longer a score part (weight 0; the other weights are scaled by 1/0.85 and rounded to sum to 1, so a token's score matches what p4-v1 gave it when growth was not measured, up to rounding). The 3 chart calls go to trades (maxTradeCalls 4 -> 7, maxChartCalls 3 -> 0), so Real Volume is read for more pairs. The per-cycle cap (20 calls) is unchanged. Every other rule, threshold, preset and the Guardian-list lane is byte-for-byte p4-v1. Test mode, no locked flag or score changes; side-by-side on the same cycles in docs/radar-p4.md.",
+    "p4-v3 (2026-12-05), funnel bot-farm checks, from the 15:00 UTC short list: two of its top 3 (USFF 78.7, QRL 69.1) were one sybil farm. After the pool, 39 of their top 40 holders held exactly 0.0499% each, so 'top 10 hold 0.4%' passed the safe stage as healthy spread; about 1,600 buyers arrived inside one hour on pools 12h old; FDV was about 270x the pool reserve with the pool holding 0.19% of supply; and QRL lists the website and X account of the real Quantum Resistant Ledger. New, all under funnel.safety.farm: (1) top_holders asks for 40 (Solana's maximum) and a token is dropped when 30+ of the non-pool holders read hold the same balance within 2%; (2) dropped when FDV is 50x+ the pool reserve while the pool holds under 1% of supply; (3) organic stage: dropped when a pool 6h+ old with 200+ buyers in 1h has no more than 1.1x that many buyers in 6h; (4) organic stage: two pools in one cycle whose holder count, 24h buyers and 1h buyers all match within 5% (500+ holders and 24h buyers) are dropped together as one operator; (5) safe stage: dropped as a look-alike when the token lists the website or X account of a CoinGecko-listed coin ranked 1,500 or better with the same symbol that it is not (CoinGecko /search and /coins/{id}, at most 4 calls a cycle, cached 24h per symbol; until checked the token is 'not checked'). A mint any of these drop is left out of the p4 lane for 48h. Thresholds were set from the 124 tokens in the shadow log before this version wrote anything: the most equal-balance holders of any non-farm token was 24 of 40 (QI), every farm token had 39; no non-farm token met (2) or (3). Per-cycle call cap 20 -> 26 for the look-alike calls. Every other rule, threshold, preset and weight is byte-for-byte p4-v2. Test mode; side-by-side in docs/radar-p4.md."
   ],
   "universe": {
     "guardianListMaxAgeMinutes": 45,
@@ -102,7 +103,29 @@
       "maxInfoCalls": 6,
       "infoTtlHours": 6,
       "maxHolderCalls": 4,
-      "holdersTtlHours": 1
+      "holdersTtlHours": 1,
+      "farm": {
+        "comment": "p4-v3 bot-farm checks (docs/radar-p4.md, Bot farms). Absent in p4-v1/v2.",
+        "holdersFetched": 40,
+        "equalTolerancePct": 2,
+        "maxEqualHolders": 30,
+        "maxFdvToReserve": 50,
+        "thinPoolSharePct": 1,
+        "burstMinAgeHours": 6,
+        "burstMinBuyersH1": 200,
+        "burstMaxH6PerH1": 1.1,
+        "twin": {
+          "minHolders": 500,
+          "minBuyersH24": 500,
+          "tolerancePct": 5
+        },
+        "lookalike": {
+          "maxRank": 1500,
+          "maxCalls": 4,
+          "ttlHours": 24
+        },
+        "markTtlHours": 48
+      }
     },
     "organic": {
       "dropRealVolume": [
@@ -135,7 +158,7 @@
       "samplePerStage": 4,
       "promotion": "Goes live only as a new version with a changelog if, on the test half at +24h with 30+ resolved trades per basket, f2 beats GeckoTerminal 1h trending top 8 (gtH1) and dsc-v1 (d2) on median return after costs with a rug rate no higher, and beats random new pools (rnd) on rug rate. Otherwise the Radar keeps GeckoTerminal's list as the default and says so."
     },
-    "maxCallsPerCycle": 20
+    "maxCallsPerCycle": 26
   },
   "presets": {
     "safe": {

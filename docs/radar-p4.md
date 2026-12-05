@@ -1,4 +1,4 @@
-# Radar p4 (in test): p4-v1, now p4-v2
+# Radar p4 (in test): p4-v1, p4-v2, now p4-v3
 
 Radar p4-v1 is a new, versioned flag config built from the radar audit of 5 Dec 2026. It runs in **test mode** beside the locked radar: the locked config (`config/radar.json`, p3-v1 on p2-v2), the locked flag log and decision config d1-v2 do not change. p4-v1 is promoted only if it beats GeckoTerminal trending and the live radar after costs on the later half of the test log.
 
@@ -90,6 +90,33 @@ The p4-v2 column is a lower bound: with 7 trade calls instead of 4, some pairs t
 
 **What this does and does not show.** It shows the gate was the stage's main drop and that it fell on measurable pairs only. It does not show that the pairs p4-v1 dropped do better or worse: none has a 24h outcome yet (the first resolve from about 13:00 UTC on 6 Dec), so this is **too early to call**. The organicDrop / organicKeep baskets keep testing whether the organic stage earns its place, and the promotion rule above is unchanged. p4-v2 writes no flag until the collector's rules lock records its exact hash on devnet.
 
+## p4-v3 (5 Dec): bot-farm checks
+
+**Why.** At 15:00 UTC on 5 Dec the funnel's two top picks, USFF and QRL, were one bot farm. Each pool had about 2,000 holders, and 39 of the first 40 wallets after the pool held exactly 0.0499% of supply. The pool itself held 0.19% to 0.67% of supply, so FDV was 75x to 271x what it held. About 1,700 to 1,950 buyers arrived in the last hour on pools 10 to 13 hours old. The two pools had nearly the same holder and buyer counts. QRL also listed the website of Quantum Resistant Ledger (theqrl.org, CoinGecko #184), a different coin. Every check p4-v2 had passed them: the top 10 held only 0.5%, and Real Volume rv1 read the farm's own buys as real.
+
+**What changed** (`config/radar-p4.json`, changelog line "p4-v3"; `config/radar-p4-v2.json` keeps the anchored p4-v2 bytes):
+
+- top_holders is read with 40 holders instead of 20 (same call).
+- **Equal holders** (safe stage): out when 30 or more of the first 40 non-pool holders hold the same balance within ±2%.
+- **Thin pool** (safe stage): out when FDV is over 50x the pool's reserve and the pool holds under 1% of supply.
+- **Look-alike** (safe stage): out when the token lists the website or X account of a ranked coin (CoinGecko top 1,500) with the same symbol and is not that coin. At most 4 lookups a cycle, cached 24h by symbol; only tokens that list links and pass every other safe check are looked up.
+- **Buyer burst** (organic stage, 0 calls): out when a pool at least 6h old had 200+ buyers in the last hour and its 6h buyers are at most 1.1x that.
+- **Twins** (organic stage, 0 calls): out when two pairs in the same cycle have holders, 24h buyers and 1h buyers all within 5% (each with 500+ holders and 500+ 24h buyers).
+- A pair dropped for a farm check is marked for 48h and kept out of the p4 lane. The call cap goes from 20 to 26 a cycle.
+- Everything else is byte-for-byte p4-v2 (a test checks this).
+
+**Thresholds from the shadow log.** 124 tokens logged on 5 Dec up to 15:10 UTC, measured with the same calls at 15:10. The highest equal-balance count among tokens that were not farms was 24 of 40 (QI); the farms had 39, so the cut is 30. Burst starts at 6h so a real 4.6h-old runner (TROLLF5, +30%) is not caught. The thin-pool check would hit RAY, TRUMP, JLP, KMNO, ORCA and MET if they were in the funnel: their liquidity is spread over many pools. They are not, because the funnel only screens pools under 24h old.
+
+| Check | Logged tokens it removes | On a short list (f2) | Since logged |
+|---|---|---|---|
+| Equal holders | 9 (8 farm pools + BQPCoin) | USFF, QRL | farms −1% to +7%; BQPCoin −97% |
+| Thin pool | 7 (all farm pools) | USFF, QRL | −1% to +7% |
+| Buyer burst | 5 (all farm pools) | USFF, QRL | −1% to +7% |
+| Twins | 12, in batches: the USFF/QRL/OTF/ACR farm (6 pools), 4 tokens launched together with 1,114 to 1,116 holders each (Sonic, Terrorist, tttt, a frog token), 2 QC pools | USFF, QRL | mixed: tttt −99%, the rest −1% to +32%, the frog token's price is not usable |
+| Look-alike | QRL (theqrl.org, checked live) | QRL | +2% to +7% |
+
+**What this does and does not show.** The farms did not crash in the hours after they were logged (they are held flat by the farm), so p4-v3 does not claim it avoided a loss here. It claims the short list stops showing pairs whose holders and buyers are not real people. Whether that improves returns is **too early to call** and is tested by the same promotion rule. Real Volume rv1 is a locked config and still reads farm buys as real; a fix needs a new version (rv2). p4-v3 writes no flag until the collector's rules lock records its exact hash on devnet.
+
 ## Launch check
 
 From the pool's first minute of trades (`/onchain/networks/solana/pools/{pool}/trades/range`), one call per token, cached for good in `state/discovery/p4/launch.json`.
@@ -101,7 +128,7 @@ The endpoint returns at most 100 trades, the latest in the window (probed live 5
 
 ## Pre-registration on devnet
 
-The rules lock (`src/scoreboard/rules-lock.ts`, run by the collector) sends one devnet memo per version, `guardian-radar-rules|<version>:<sha256 of config/radar-p4.json>` (p4-v1 on 5 Dec 12:45 UTC; `config/radar-p4-v1.json` keeps its exact bytes so that memo still verifies; p4-v2 is sent by the first collector run after it merges) (and `guardian-discovery-rules|dsc-v1:<sha256>`). The p4 lane writes **no flag until that exact hash is recorded** in `state/scoreboard/rules-lock.json`. Any rule change has to ship as a new version with a changelog.
+The rules lock (`src/scoreboard/rules-lock.ts`, run by the collector) sends one devnet memo per version, `guardian-radar-rules|<version>:<sha256 of config/radar-p4.json>` (p4-v1 on 5 Dec 12:45 UTC; `config/radar-p4-v1.json` keeps its exact bytes so that memo still verifies; p4-v2 on 5 Dec 15:01 UTC, kept in `config/radar-p4-v2.json`; p4-v3 is sent by the first collector run after it merges) (and `guardian-discovery-rules|dsc-v1:<sha256>`). The p4 lane writes **no flag until that exact hash is recorded** in `state/scoreboard/rules-lock.json`. Any rule change has to ship as a new version with a changelog.
 
 ## What it writes
 
