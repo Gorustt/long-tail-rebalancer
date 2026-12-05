@@ -24,7 +24,7 @@
 import { applySafetyScreen, screenContextFor } from './safety-screen';
 import { readTokenInfo } from './token-info';
 import { CoinGeckoClient, CoinGeckoError } from './coingecko';
-import { QuotaGuard, QuotaCheck } from '../analysis/quota';
+import { QuotaGuard, QuotaCheck, isOverSlowCeiling } from '../analysis/quota';
 import {
   applyDiscoveryToCheckpoint,
   emptyCheckpoint,
@@ -748,6 +748,10 @@ export interface RadarRun {
   tradesPages?: Map<string, TradesPage>;
   /** The quota-guard check for this poll (when a guard was passed) — the CLI reads it for the 70% slow ceiling. */
   quotaCheck?: QuotaCheck;
+  /** Radar p4-v1 (test): the extra lane, scored apart from the live radar. */
+  extra?: LaneToken[];
+  /** Radar p4-v1 (test): Safety inputs and early trades of the live scored tokens (mint -> inputs). */
+  liveInputs?: Map<string, Omit<LaneToken, 'token'>>;
 }
 
 function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfig = DEFAULT_RADAR_CONFIG): {
@@ -1212,6 +1216,32 @@ export interface RadarOptions {
    * The CLI computes it; tests pass 'test-config' or omit it.
    */
   configHash?: string;
+  /**
+   * Radar p4-v1 (test mode, owner 2026-12-05): extra candidates from
+   * Guardian's own list. They are fetched, Safety-gathered and scored
+   * with exactly the same code as the live candidates, but they never
+   * enter `scored`, the snapshot, the snapshot rows or the locked flag
+   * log: they come back in `run.extra` only.
+   */
+  extraCandidates?: TrendingCandidate[];
+  /** Past snapshot rows for the extra lane (its own log), merged into the trend history. */
+  extraHistory?: (mints: Set<string>) => Map<string, SnapshotRow[]>;
+}
+
+/** One scored token of the extra (p4 test) lane, or a live token seen by p4, with the inputs p4 checks. */
+export interface LaneToken {
+  token: ScoredToken;
+  safetyInput: SafetyInput | null;
+  early: EarlyTradeSummary | null;
+  /** The token's oldest pool (its launch pool), for the p4 launch check and age. */
+  oldest: { address: string; createdAt: string | null } | null;
+}
+
+/** The oldest pool of a token's datasets (falls back to the discovery pool). */
+function oldestOf(ds: TokenDatasets): { address: string; createdAt: string | null } | null {
+  const pools = ds.pools.length > 0 ? ds.pools : [ds.candidate.discoveryPool];
+  const o = oldestPool(pools);
+  return o && o.address ? { address: o.address, createdAt: o.createdAt ?? null } : null;
 }
 
 export async function runRadar(
@@ -1275,18 +1305,25 @@ export async function runRadar(
   // P2-4: previous snapshot rows for the trend + fade inputs. Read
   // BEFORE scoring: the snapshot file is written by the CLI after
   // runRadar returns, so it holds only PAST cycles (no lookahead).
+  const liveMints = new Set(candidates.map((c) => c.mint));
+  const extraCandidates = (opts.extraCandidates ?? []).filter((c) => !liveMints.has(c.mint));
   const historyByMint: Map<string, SnapshotRow[]> = opts.stateDir
-    ? readSnapshotHistory(opts.stateDir, new Set([...candidates.map((c) => c.mint), ...lightMints]))
+    ? readSnapshotHistory(opts.stateDir, new Set([...candidates.map((c) => c.mint), ...lightMints, ...extraCandidates.map((c) => c.mint)]))
     : new Map();
+  if (opts.extraHistory && extraCandidates.length > 0) {
+    // The extra lane's own past rows: merged by time, one row per cycle.
+    const own = opts.extraHistory(new Set(extraCandidates.map((c) => c.mint)));
+    for (const [mint, rows] of own) {
+      const merged = [...(historyByMint.get(mint) ?? []), ...rows];
+      const byTs = new Map(merged.map((r) => [r.ts, r]));
+      historyByMint.set(mint, [...byTs.values()].sort((a, b) => a.ts.localeCompare(b.ts)));
+    }
+  }
 
   // Fetch per-token data, 4 at a time (gentle on the API). When an RPC
   // is provided (P2-3), the safety inputs are gathered per token right
   // after its CoinGecko fetches resolve (they need the primary pool).
-  const datasets: TokenDatasets[] = [];
-  for (let i = 0; i < candidates.length; i += 4) {
-    const batch = candidates.slice(i, i + 4);
-    const results = await Promise.all(
-      batch.map(async (c) => {
+  const assemble = async (c: TrendingCandidate): Promise<TokenDatasets> => {
         const ds = await fetchOneToken(client, c, nowMs);
         ds.history = historyByMint.get(c.mint) ?? [];
         if (opts.rpc) {
@@ -1318,10 +1355,15 @@ export async function runRadar(
           ds.poolKind = gathered.poolKind;
         }
         return ds;
-      }),
-    );
-    datasets.push(...results);
-  }
+  };
+  const assembleAll = async (list: TrendingCandidate[]): Promise<TokenDatasets[]> => {
+    const out: TokenDatasets[] = [];
+    for (let i = 0; i < list.length; i += 4) {
+      out.push(...(await Promise.all(list.slice(i, i + 4).map(assemble))));
+    }
+    return out;
+  };
+  const datasets: TokenDatasets[] = await assembleAll(candidates);
 
   const scored: ScoredToken[] = [];
   const observations: RadarObservation[] = [];
@@ -1408,6 +1450,43 @@ export async function runRadar(
     for (const t of scored) {
       if (!t.safety) continue;
       t.safety = applySafetyScreen(t.safety, screenContextFor(t, infoByMint[t.mint], nowMs), radarConfig.safetyScreen);
+    }
+  }
+
+  // Radar p4-v1 (test): the extra lane. Same fetch, Safety gather,
+  // scorer and Safety screen as above; the result stays in run.extra.
+  // A failure here never touches the live cycle.
+  const extra: LaneToken[] = [];
+  const quotaHigh =
+    discovery.quotaCheck !== undefined &&
+    (discovery.quotaCheck.decision !== 'ok' || isOverSlowCeiling(discovery.quotaCheck));
+  if (extraCandidates.length > 0 && quotaHigh) {
+    discoveryWarnings.push('p4-extra-lane-skipped: quota over the 70% slow ceiling');
+  } else if (extraCandidates.length > 0) {
+    try {
+      const extraSets = await assembleAll(extraCandidates);
+      const infoByMint = radarConfig.safetyScreen && opts.stateDir ? readTokenInfo(opts.stateDir) : {};
+      for (const ds of extraSets) {
+        const { scored: s } = scoreOneToken(ds, nowMs, radarConfig);
+        if (!s) continue;
+        if (radarConfig.safetyScreen && s.safety) {
+          s.safety = applySafetyScreen(s.safety, screenContextFor(s, infoByMint[s.mint], nowMs), radarConfig.safetyScreen);
+        }
+        extra.push({
+          token: s,
+          safetyInput: ds.safetyInput ?? null,
+          early: ds.earlyTrades
+            ? {
+                uniqueBuyers: ds.earlyTrades.uniqueBuyers,
+                buySellRatio: ds.earlyTrades.buySellRatio,
+                top3BuyerConcentrationPct: ds.earlyTrades.top3BuyerConcentrationPct,
+              }
+            : null,
+          oldest: oldestOf(ds),
+        });
+      }
+    } catch (err) {
+      discoveryWarnings.push(`p4-extra-lane-failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -1498,6 +1577,20 @@ export async function runRadar(
     flagRows,
     tradesPages,
     quotaCheck: discovery.quotaCheck,
+    extra,
+    liveInputs: new Map(
+      scored.map((t) => {
+        const ds = datasetsByMint.get(t.mint);
+        const early = ds?.earlyTrades
+          ? {
+              uniqueBuyers: ds.earlyTrades.uniqueBuyers,
+              buySellRatio: ds.earlyTrades.buySellRatio,
+              top3BuyerConcentrationPct: ds.earlyTrades.top3BuyerConcentrationPct,
+            }
+          : lightEarlyByMint.get(t.mint) ?? null;
+        return [t.mint, { safetyInput: ds?.safetyInput ?? null, early, oldest: ds ? oldestOf(ds) : null }];
+      }),
+    ),
   };
 }
 

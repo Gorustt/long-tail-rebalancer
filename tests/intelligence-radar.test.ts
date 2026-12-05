@@ -2673,3 +2673,37 @@ test('SP3: normal token (single pool, prices agree) — price from the pool, no 
   assert.ok(!scored.flags.includes('PRICE_SOURCE_MISMATCH'), `no mismatch flag: ${scored.flags.join(', ')}`);
   assert.equal(scored.confidencePct, 100);
 });
+
+// Radar p4-v1 (test mode): the extra lane scores Guardian-list tokens
+// with the same code but never adds them to the live snapshot, the
+// scored list or the locked flag rows.
+test('p4 extra lane: Guardian-list tokens are scored apart from the live radar', async () => {
+  const routes = stubRoutes();
+  const x = fixtureToken('XTRAAA', 'PoolX1', '2026-12-01T10:00:00Z');
+  addTokenRoutes(routes, x);
+  const pool = discoveryEntry(x).item.attributes as Record<string, unknown>;
+  const extra = {
+    mint: x.mint,
+    symbol: x.symbol,
+    name: `${x.symbol} Token`,
+    discoveryPool: {
+      address: x.poolAddress, name: null, createdAt: x.createdAt, reserveUsd: pool.reserve_in_usd as number,
+      marketCapUsd: null, fdvUsd: null, priceChangeH1: null, priceChangeH24: null, volumeH24: null,
+      uniqueTradersH24: null, buysH24: null, sellsH24: null,
+    },
+    discoverySource: 'new_pools' as const,
+    discoveryFetchedAt: new Date(NOW).toISOString(),
+    discoveryPoolAddress: x.poolAddress,
+    alsoInOtherSource: false,
+    trendingRank: null,
+    firstSeenAt: new Date(NOW).toISOString(),
+  };
+  const run = await runRadar(new CoinGeckoClient(new StubTransport(routes)), { nowMs: NOW, extraCandidates: [extra, { ...extra, mint: MINT_A }] });
+  assert.equal(run.extra?.length, 1); // MINT_A is already live: not scored twice
+  assert.equal(run.extra?.[0].token.mint, x.mint);
+  assert.equal(run.extra?.[0].oldest?.address, x.poolAddress);
+  assert.ok(!run.scored.some((t) => t.mint === x.mint));
+  assert.ok(!run.snapshot.tokens.some((t) => t.mint === x.mint));
+  assert.ok(!run.flagRows.some((r) => r.mint === x.mint));
+  assert.equal(run.liveInputs?.size, run.scored.length);
+});

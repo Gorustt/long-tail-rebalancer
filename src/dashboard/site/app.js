@@ -739,7 +739,19 @@
   /* ---------- Guardian list (discovery v2, shadow) ---------- */
   var SRC_NAMES = { 'trend-5m': 'GT 5m', 'trend-1h': 'GT 1h', 'trend-6h': 'GT 6h', 'trend-24h': 'GT 24h', 'mf-runners-1h': 'Runners', 'mf-fresh-5m': 'Fresh' };
   var PART_NAMES = { activity: 'activity', buyPressure: 'buy pressure', depth: 'depth', momentum: 'momentum', freshness: 'freshness' };
+  function p4Test(rep) {
+    var p = rep && rep.test && rep.test.p4, t = rep && rep.tuning && rep.tuning.p4;
+    var entries = (p ? p.entries : 0) + (t ? t.entries : 0);
+    if (!entries) return '';
+    var h = p && p.horizons['24h'], th = t && t.horizons['24h'];
+    var n = (h ? h.n : 0) + (th ? th.n : 0);
+    if (!h || h.tooEarly) return ' Radar p4-v1 (in test): ' + entries + ' flag' + (entries === 1 ? '' : 's') + ' logged, ' + n + ' resolved at 24h, too early to call.';
+    return ' Radar p4-v1 flags (in test), 24h: median ' + (h.medianNetPct > 0 ? '+' : '') + n1(h.medianNetPct) + '% after costs, ' + h.win.k + ' of ' + h.win.n + ' up (95% CI ' + h.win.lo + '-' + h.win.hi + '%), rugs ' + h.rug.k + '.';
+  }
   function discTest(rep) {
+    return discTest0(rep) + p4Test(rep);
+  }
+  function discTest0(rep) {
     if (!rep || !rep.cycles) return 'The test starts with the first logged cycle.';
     var b = rep.test && rep.test.d2 && rep.test.d2.horizons['24h'];
     var g = rep.test && rep.test.gtH1 && rep.test.gtH1.horizons['24h'];

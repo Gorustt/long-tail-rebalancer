@@ -1,0 +1,75 @@
+{
+  "version": "p4-v1",
+  "status": "test",
+  "note": "Radar p4-v1 runs in test mode beside the locked radar (p3-v1 on p2-v2, decisions d1-v2). It writes its own hash-chained flag log under state/discovery/p4 and changes no locked flag, Safety score or decision. It writes flags only after this exact file's sha256 is anchored on Solana devnet (rules lock 'p4-v1'). It is promoted only if its flags beat GeckoTerminal 1h trending and the live radar after costs on the later half of the shadow log, with N and Wilson 95% intervals (docs/radar-p4.md).",
+  "changelog": [
+    "p4-v1 (2026-12-05), from the radar audit of 5 Dec:",
+    "1. Universe: the flag candidates are the Guardian list (discovery dsc-v1, tokens that pass its gates), top 8 by its pre-rank, plus the live radar's own scored tokens. Flags are ordered by Opportunity, then Safety. The locked radar takes the GeckoTerminal trending order plus the newest pools.",
+    "2. Confidence guard: no flag when Safety confidence or Opportunity confidence is under 50 (the same line as decision config d1-v2). In the audit 85% of locked flags were under it.",
+    "3. New checks, per preset: top 10 holders (pools and vaults left out), largest holder, holder count, developer holding (CoinGecko token info), launch snipers and bundles (the pool's first minute of trades: buy volume in the first 4 blocks and blocks with 3 or more different buyers).",
+    "4. Presets differ in kind, not only in score: Safe = graduated or plain pools only, 24h old or more, LP burned or locked, reserve $50k+. Balanced = no bonding curve, 1h old or more, reserve $20k+. Degen = bonding curve allowed, reserve $10k+, but a bonding-curve token must pass the launch check.",
+    "Regression on record: since about 07:10 UTC on 5 Dec the locked radar's flag step reads only the top 8 by the old v0 composite plus the trending fill, so new-pair tokens scored by the full path never reached a flag. This was not a planned rule change and the locked log is not rewritten; p4-v1 removes that ordering from its own flag step."
+  ],
+  "universe": {
+    "guardianListMaxAgeMinutes": 45,
+    "guardianListTop": 8,
+    "includeLiveRadar": true
+  },
+  "order": ["opportunity", "safety"],
+  "confidenceMin": { "safety": 50, "opportunity": 50 },
+  "launch": {
+    "windowSeconds": 60,
+    "earlyBlocks": 4,
+    "bundleBuyers": 3,
+    "comment": "trades/range returns at most 100 trades, the latest in the window (probe 5 Dec). The first minute counts as measured when it holds under 100 trades, or when its earliest trade is within startToleranceSeconds of the pool's creation.",
+    "startToleranceSeconds": 10,
+    "maxTrades": 100
+  },
+  "presets": {
+    "safe": {
+      "opportunityMin": 70,
+      "safetyMin": 85,
+      "phases": ["migrated", "other"],
+      "minAgeHours": 24,
+      "requireLpBurnedOrLocked": true,
+      "minReserveUsd": 50000,
+      "maxTop10Pct": 30,
+      "maxTopHolderPct": 10,
+      "minHolders": 300,
+      "maxDevHoldingPct": 5,
+      "maxSniperBuySharePct": 20,
+      "maxBundledBlocks": 0,
+      "launchCheckRequired": false
+    },
+    "balanced": {
+      "opportunityMin": 60,
+      "safetyMin": 70,
+      "phases": ["migrated", "other"],
+      "minAgeHours": 1,
+      "requireLpBurnedOrLocked": false,
+      "minReserveUsd": 20000,
+      "maxTop10Pct": 40,
+      "maxTopHolderPct": 15,
+      "minHolders": 150,
+      "maxDevHoldingPct": 5,
+      "maxSniperBuySharePct": 30,
+      "maxBundledBlocks": 1,
+      "launchCheckRequired": false
+    },
+    "degen": {
+      "opportunityMin": 50,
+      "safetyMin": 50,
+      "phases": ["bonding-curve", "migrated", "other"],
+      "minAgeHours": 0,
+      "requireLpBurnedOrLocked": false,
+      "minReserveUsd": 10000,
+      "maxTop10Pct": 50,
+      "maxTopHolderPct": 20,
+      "minHolders": 50,
+      "maxDevHoldingPct": 10,
+      "maxSniperBuySharePct": 40,
+      "maxBundledBlocks": 1,
+      "launchCheckRequired": "bonding-curve"
+    }
+  }
+}

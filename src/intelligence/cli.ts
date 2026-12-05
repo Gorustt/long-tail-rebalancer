@@ -59,6 +59,9 @@ import { appendSnapshotRows } from './snapshots';
 import { appendUniverseRows } from './universe';
 import { appendFlagRows, sha256Hex } from './flags';
 import { checkOpenOutcomes } from './outcomes';
+import { loadP4Config, guardianListCandidates, readP4History, P4Config, P4_CONFIG_PATH } from './radar-p4';
+import { runP4Cycle, P4CycleResult } from './radar-p4-cycle';
+import type { TrendingCandidate } from './fetch';
 import { loadRealVolumeConfig } from './real-volume';
 import { runRealVolumeCycle } from './real-volume-cycle';
 import { DEFAULT_RADAR_CONFIG, loadRadarConfig, RadarConfig } from './radar-scores';
@@ -324,6 +327,12 @@ export interface RadarCommandOptions {
   configHash?: string;
   /** P2-4: radar config (loaded from config/radar.json by main(); defaults when absent). */
   radarConfig?: RadarConfig;
+  /**
+   * Radar p4-v1 (TEST MODE, owner 2026-12-05): score the Guardian
+   * list's top tokens in a separate lane and write the p4 log under
+   * state/discovery/p4. Never touches the locked flags.
+   */
+  p4?: boolean;
 }
 
 /**
@@ -428,6 +437,24 @@ export async function runRadarCommand(
   // in-flight error. The retry path, the checkpoint-corrupt path and
   // the lock-guard-failure path never reach this finally (no API
   // calls, delta 0).
+  // Radar p4-v1 (test): its config and the Guardian list (written by
+  // the previous cycle's discovery shadow). A missing config or list
+  // only turns the lane off.
+  let p4: { cfg: P4Config; sha256: string } | null = null;
+  let p4Extra: TrendingCandidate[] = [];
+  let p4Note = '';
+  if (opts.p4 === true) {
+    try {
+      p4 = loadP4Config(path.join(process.cwd(), P4_CONFIG_PATH));
+      const g = guardianListCandidates(stateDir, p4.cfg, nowMs);
+      p4Extra = g.candidates;
+      p4Note = g.note;
+    } catch (err) {
+      console.warn(`WARNING: radar p4 config not loaded: ${(err as Error).message}`);
+    }
+  }
+  let p4Flagged: P4CycleResult['flagged'] = [];
+
   const callsBefore = client.callCount;
   let accountingError: Error | null = null;
   let accounted = false;
@@ -445,6 +472,8 @@ export async function runRadarCommand(
         rpc: opts.rpc,
         configHash: opts.configHash,
         radarConfig: opts.radarConfig,
+        extraCandidates: p4Extra,
+        extraHistory: p4Extra.length > 0 ? (mints) => readP4History(stateDir, mints, nowMs) : undefined,
       });
     } finally {
       const delta = client.callCount - callsBefore;
@@ -528,6 +557,41 @@ export async function runRadarCommand(
         console.warn(`WARNING: outcome check failed: ${(err as Error).message}`);
       }
     }
+    // Radar p4-v1 (TEST MODE): its own flag log, launch checks and
+    // outcomes under state/discovery/p4, written only once its rules
+    // are anchored on devnet. Never fails the cycle.
+    if (p4) {
+      const before = client.callCount;
+      try {
+        const cfg = opts.radarConfig ?? DEFAULT_RADAR_CONFIG;
+        const r = await runP4Cycle({
+          client,
+          stateDir,
+          run,
+          runId,
+          cfg: p4.cfg,
+          sha256: p4.sha256,
+          radarConfig: cfg,
+          nowMs,
+          allowCalls: !(run.quotaCheck && isOverSlowCeiling(run.quotaCheck)),
+          candidatesNote: p4Note,
+        });
+        p4Flagged = r.flagged;
+        console.log(
+          `Radar ${p4.cfg.version} (test): ${r.tokens} tokens, ${r.flags} flag(s), ${r.blocks} block(s), ${r.written} written, ${r.launchCalls} launch check(s), ${r.outcomesChecked} outcome(s)${r.notes.length ? `; ${r.notes.join('; ')}` : ''}`,
+        );
+      } catch (err) {
+        console.warn(`WARNING: radar p4 step failed: ${(err as Error).message}`);
+      }
+      const used = client.callCount - before;
+      if (opts.quotaGuard && used > 0) {
+        try {
+          await opts.quotaGuard.recordCalls(used);
+        } catch (err) {
+          console.warn(`WARNING: radar p4 quota accounting failed: ${(err as Error).message}`);
+        }
+      }
+    }
     // Real Volume rv1 (owner 2026-12-05): wash-trading share from the
     // trades page this cycle already fetched (0 calls) + a capped raw
     // compare (include_anomalous=true). Display/research only — no
@@ -586,6 +650,7 @@ export async function runRadarCommand(
               opportunity: t.opportunity?.score ?? null,
               confidence: t.opportunity?.confidence ?? null,
             })),
+            p4: p4Flagged,
           });
           console.log(`Discovery ${dc.cfg.version} (shadow): ${ds.universe} tokens, ${ds.passed} pass, ${ds.picks} picks, ${ds.marks} marks, ${ds.calls} call(s)${ds.skipped.length ? `; skipped: ${ds.skipped.join('; ')}` : ''}`);
         } catch (err) {
@@ -767,6 +832,7 @@ async function main(): Promise<number> {
     realVolume: true,
     radarConfig,
     configHash,
+    p4: true,
   });
 }
 

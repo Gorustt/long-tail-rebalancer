@@ -286,8 +286,13 @@ export function rankUniverse(cands: Candidate[], cfg: DiscoveryConfig, nowMs: nu
 
 // ---------------------------------------------------------------- shadow log
 
-export type BasketName = 'd2' | 'gtH1' | 'live';
-export const BASKETS: BasketName[] = ['d2', 'gtH1', 'live'];
+/**
+ * p4 (added with radar p4-v1, 2026-12-05): the new p4-v1 flags of the
+ * cycle (any preset, one entry per token), priced like 'live'. Rows
+ * written before p4 existed simply have no p4 basket (counted as 0).
+ */
+export type BasketName = 'd2' | 'gtH1' | 'live' | 'p4';
+export const BASKETS: BasketName[] = ['d2', 'gtH1', 'live', 'p4'];
 export const HORIZONS = [1, 6, 24] as const;
 export type Horizon = (typeof HORIZONS)[number];
 
@@ -297,7 +302,7 @@ export interface BasketEntry {
   symbol: string | null;
   priceUsd: number | null;
   reserveUsd: number | null;
-  /** d2: pre-rank score; gtH1: GeckoTerminal rank; live: Opportunity score. */
+  /** d2: pre-rank score; gtH1: GeckoTerminal rank; live and p4: Opportunity score. */
   score: number | null;
 }
 
@@ -310,7 +315,7 @@ export interface ShadowRow {
   passed: number;
   /** Lists read this cycle, with how many tokens each gave. */
   lists: { tag: string; n: number }[];
-  baskets: Record<BasketName, BasketEntry[]>;
+  baskets: Partial<Record<BasketName, BasketEntry[]>> & Record<'d2' | 'gtH1' | 'live', BasketEntry[]>;
 }
 
 export interface Mark {
@@ -541,7 +546,7 @@ export function evaluateShadow(rows: ShadowRow[], marks: Mark[], nowMs: number):
     tuning,
     test,
     method: [
-      'Three baskets of the same size each cycle: Guardian discovery (d2), GeckoTerminal 1h trending top N (gtH1) and the live radar by Opportunity (live).',
+      'Baskets each cycle: Guardian discovery (d2), GeckoTerminal 1h trending top N (gtH1), the live radar by Opportunity (live), and the new radar p4-v1 flags (p4, test mode, from 5 Dec).',
       'Entry at the cycle price of the basket pool; exits read at +1h, +6h and +24h through the CoinGecko API (pools/multi).',
       'Costs on every trade: $100 size, impact size/(reserve/2+size) on entry and exit, 0.25% fee + 0.1% network each way.',
       'Rug and run are spot checks at the marks: rug = price at 20% of entry or less, or reserve down 70%+; run = price 2x or more. A rugged trade exits at the rug mark.',
@@ -560,6 +565,8 @@ export interface ShadowCycleInput {
   live: { mint: string; pool: string | null; symbol: string | null; opportunity: number | null; confidence: number | null }[];
   /** Trending bodies already read this cycle, by duration ('5m', '1h', ...), reused at no cost. */
   bodies?: Map<string, unknown>;
+  /** Radar p4-v1 (test): this cycle's new p4 flags, one per token. */
+  p4?: { mint: string; pool: string | null; symbol: string | null; opportunity: number | null }[];
   /** Cap on pools/multi calls for marks this cycle. */
   maxMarkCalls?: number;
 }
@@ -644,15 +651,21 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
     .filter((t) => t.pool && t.opportunity !== null && (t.confidence ?? 0) >= 50)
     .sort((a, b) => (b.opportunity ?? 0) - (a.opportunity ?? 0))
     .slice(0, cfg.picks);
+  const p4Sel = (input.p4 ?? []).filter((t) => t.pool).slice(0, 30);
+  const entryPools = [...new Set([...liveSel.map((t) => t.pool!), ...p4Sel.map((t) => t.pool!)])].slice(0, 30);
   const liveStats = new Map<string, PoolStats>();
-  if (liveSel.length > 0) {
+  if (entryPools.length > 0) {
     try {
       res.calls += 1;
-      for (const [k, v] of await poolsMulti(client, liveSel.map((t) => t.pool!), at)) liveStats.set(k, v);
+      for (const [k, v] of await poolsMulti(client, entryPools, at)) liveStats.set(k, v);
     } catch (err) {
       res.skipped.push(`live entry prices: ${(err as Error).message.slice(0, 80)}`);
     }
   }
+  const p4: BasketEntry[] = p4Sel.map((t) => {
+    const p = liveStats.get(t.pool!);
+    return { mint: t.mint, pool: t.pool!, symbol: t.symbol, priceUsd: p?.priceUsd ?? null, reserveUsd: p?.reserveUsd ?? null, score: t.opportunity };
+  });
   const live: BasketEntry[] = liveSel.map((t) => {
     const p = liveStats.get(t.pool!);
     return { mint: t.mint, pool: t.pool!, symbol: t.symbol, priceUsd: p?.priceUsd ?? null, reserveUsd: p?.reserveUsd ?? null, score: t.opportunity };
@@ -704,7 +717,7 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
     universe: universe.length,
     passed: ranked.length,
     lists: res.lists,
-    baskets: { d2, gtH1, live },
+    baskets: { d2, gtH1, live, p4 },
   };
   appendJsonl(stateDir, 'rows-', at, [row]);
 
