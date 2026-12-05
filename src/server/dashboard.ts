@@ -12,7 +12,7 @@
  * UTC day of the caller's nowMs (injectable for tests).
  */
 import { safeImageUrl } from '../intelligence/token-image';
-import { readHot5m, readTokenInfo, type Hot5m, type TokenInfo } from '../intelligence/token-info';
+import { readHot5m, readTokenInfo, readTrendingWindows, type Hot5m, type TokenInfo, type TrendItem } from '../intelligence/token-info';
 import type { MarketPulse } from '../intelligence/fetch';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -26,6 +26,7 @@ import { DEFAULT_RADAR_CONFIG, loadRadarConfig, type RadarConfig } from '../inte
 import { presetVerdicts, type PresetVerdicts } from '../chat/radar-tools';
 import { displayName } from './display-name';
 import { buildTokenBrief, type TokenBrief } from './token-brief';
+import { readTokenPages, type TokenPage } from '../intelligence/token-page';
 
 /** One token as the Radar screen shows it (latest snapshot row per mint). */
 export interface RadarToken {
@@ -89,6 +90,8 @@ export interface RadarToken {
   safetyCaps?: string[];
   opportunityParts?: { key: string; score: number; reason: string }[];
   fading?: boolean | null;
+  /** When the token page's pool stats were read (null = no page yet). */
+  pageAt?: string | null;
   /** Guardian brief: reds/greens with sources, what would change it, peers, watch, all details. */
   brief?: TokenBrief;
   ts: string;
@@ -101,6 +104,13 @@ export interface RadarData {
   generatedAt: string | null;
   tokens: RadarToken[];
   counts: { tracked: number; runners: number; blocks: number };
+  /**
+   * GeckoTerminal's trending lists for 5m, 1h and 6h, in its order, as
+   * read this cycle (the 24h list is the tokens' trendingRank). A token
+   * Guardian scored is matched by mint on the client; the rest show
+   * GeckoTerminal's numbers with "Not scored yet".
+   */
+  trending?: Partial<Record<'m5' | 'h1' | 'h6', { fetchedAt: string; items: (TrendItem & { name: string; nameUnverified: boolean })[] }>>;
 }
 
 /** One flag (or block) in the 24h Replay, with its outcome and its hourly devnet anchor. */
@@ -311,15 +321,27 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
       ts: r.ts,
     }))
     .sort((a, b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
-  // The brief compares each token with the others of the same snapshot.
-  for (const t of tokens as RadarToken[]) t.brief = buildTokenBrief(t, tokens, cfg);
+  // The brief compares each token with the others of the same snapshot,
+  // and reads the token page (pool stats per window, top holders).
+  const pages = readTokenPages(stateDir);
+  for (const t of tokens as RadarToken[]) {
+    const pg = pages[t.mint];
+    t.pageAt = pg?.pool?.fetchedAt ?? null;
+    t.brief = buildTokenBrief(t, tokens, cfg, pg);
+  }
   const generatedAt = rows.length > 0 ? rows.reduce((m, r) => (r.ts > m ? r.ts : m), rows[0].ts) : null;
 
   const tracked = new Set(universe.map((u) => u.mint)).size;
   const flagsToday = readJsonl<FlagRow>(dayFile(path.join(stateDir, 'flags'), today));
   const runners = flagsToday.filter((f) => f.kind === 'flag').length;
   const blocks = flagsToday.filter((f) => f.kind === 'block').length;
-  return { day, generatedAt, tokens, counts: { tracked, runners, blocks } };
+  const trending: RadarData['trending'] = {};
+  for (const [k, l] of Object.entries(readTrendingWindows(stateDir)) as [keyof NonNullable<RadarData['trending']>, { fetchedAt: string; items: TrendItem[] }][]) {
+    // Lists older than 2h are stale: not shown.
+    if (!l || nowMs - Date.parse(l.fetchedAt) > 2 * 3_600_000) continue;
+    trending[k] = { fetchedAt: l.fetchedAt, items: l.items.map((i) => ({ ...i, ...displayName(i.symbol, i.mint) })) };
+  }
+  return { day, generatedAt, tokens, counts: { tracked, runners, blocks }, trending };
 }
 
 /**
@@ -583,4 +605,19 @@ export function readPriceHistory(
     out[mint] = thinned;
   }
   return out;
+}
+
+/**
+ * Token pages for the Radar drawer and the chat (GeckoTerminal-standard
+ * details): pool stats per window, top holders and the hourly chart,
+ * each with the time it was read. Pages older than 24h are left out.
+ */
+export function readPages(stateDir: string, nowMs: number = Date.now()): { pages: Record<string, TokenPage> } {
+  const all = readTokenPages(stateDir);
+  const pages: Record<string, TokenPage> = {};
+  for (const [mint, p] of Object.entries(all)) {
+    const newest = Math.max(...[p.pool?.fetchedAt, p.holders?.fetchedAt, p.chart?.fetchedAt].map((t) => (t ? Date.parse(t) : 0)));
+    if (nowMs - newest <= 24 * 3_600_000) pages[mint] = p;
+  }
+  return { pages };
 }

@@ -79,10 +79,10 @@ test('readPriceHistory: last 24h only, oldest first, bad prices dropped, thinned
   assert.equal(h.M2, undefined);
 });
 
-test('buildSnapshot: all seven files, snapshot mode, chain status from the backtest', () => {
+test('buildSnapshot: all eight files, snapshot mode, chain status from the backtest', () => {
   const dir = tmpDir('snap-');
   const snap = buildSnapshot(dir, path.join(dir, 'no-config.json'), NOW);
-  assert.deepEqual(Object.keys(snap).sort(), ['backtest.json', 'config.json', 'decisions.json', 'flags.json', 'meta.json', 'prices.json', 'radar.json']);
+  assert.deepEqual(Object.keys(snap).sort(), ['backtest.json', 'config.json', 'decisions.json', 'flags.json', 'meta.json', 'pages.json', 'prices.json', 'radar.json']);
   const meta = snap['meta.json'] as { mode: string; exportedAt: string; chainOk: boolean; dataBy: string };
   assert.equal(meta.mode, 'snapshot');
   assert.equal(meta.exportedAt, new Date(NOW).toISOString());
@@ -101,5 +101,5 @@ test('export main writes the files and refuses nothing on clean data', () => {
   const out = path.join(dir, 'out');
   const code = exportMain(['--stateDir', dir, '--out', out]);
   assert.equal(code, 0);
-  assert.equal(fs.readdirSync(out).length, 7);
+  assert.equal(fs.readdirSync(out).length, 8);
 });

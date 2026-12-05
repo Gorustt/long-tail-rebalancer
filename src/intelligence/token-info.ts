@@ -35,6 +35,10 @@ export interface TokenInfo {
   honeypot: 'yes' | 'no' | 'unknown' | null;
   nsfw: boolean | null;
   hasSocials: boolean;
+  /** Holder distribution (% of supply) as CoinGecko splits it: top 10, ranks 11-20, ranks 21-40, rest. Absent on older cache entries. */
+  holdersDist?: { top10: number | null; p11to20: number | null; p21to40: number | null; rest: number | null } | null;
+  /** Links the project lists on CoinGecko (https only, cleaned). Absent on older cache entries. */
+  links?: { websites: string[]; twitter: string | null; telegram: string | null; discord: string | null };
   categories: string[];
   imageUrl: string | null;
 }
@@ -49,6 +53,24 @@ function yesNo(v: unknown): boolean | null {
   if (v === true || v === 'yes') return true;
   if (v === false || v === 'no') return false;
   return null;
+}
+
+/** An https URL with a plain host, at most 200 chars; else null. */
+function httpsUrl(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length > 200) return null;
+  try {
+    const u = new URL(v);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port || !/^[a-z0-9.-]+$/i.test(u.hostname)) return null;
+    return u.toString();
+  } catch {
+    return null;
+  }
+}
+/** A social handle: letters, digits and underscore only. */
+function handle(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const h = v.trim().replace(/^@/, '');
+  return /^[A-Za-z0-9_]{1,32}$/.test(h) ? h : null;
 }
 
 export function parseTokenInfo(body: unknown, fetchedAt: string): TokenInfo {
@@ -77,6 +99,15 @@ export function parseTokenInfo(body: unknown, fetchedAt: string): TokenInfo {
     honeypot: hp === 'yes' || hp === true ? 'yes' : hp === 'no' || hp === false ? 'no' : hp === 'unknown' ? 'unknown' : null,
     nsfw: typeof a.is_nsfw === 'boolean' ? a.is_nsfw : null,
     hasSocials: Boolean(a.twitter_handle || a.telegram_handle || a.discord_url || websites.length > 0),
+    holdersDist: dist
+      ? { top10: num(dist.top_10), p11to20: num(dist['11_20']), p21to40: num(dist['21_40']), rest: num(dist.rest) }
+      : null,
+    links: {
+      websites: websites.map(httpsUrl).filter((u): u is string => u !== null).slice(0, 3),
+      twitter: handle(a.twitter_handle),
+      telegram: handle(a.telegram_handle),
+      discord: httpsUrl(a.discord_url),
+    },
     categories: (Array.isArray(a.categories) ? a.categories : [])
       .filter((c): c is string => typeof c === 'string')
       .map((c) => c.replace(/[^\p{L}\p{N} .&+-]/gu, '').slice(0, 32))
@@ -188,5 +219,126 @@ export function readHot5m(stateDir: string): Hot5m | null {
     return { fetchedAt: r.fetchedAt, mints: r.mints.filter((m): m is string => typeof m === 'string') };
   } catch {
     return null;
+  }
+}
+
+/**
+ * GeckoTerminal's trending lists for 5m, 1h and 6h
+ * (trending_pools?duration=..., one call each a cycle; the 24h list is
+ * the radar's own discovery). Stored as GeckoTerminal ranks them, with
+ * each pool's own numbers, so the Radar can show the same lists a
+ * GeckoTerminal user sees and put Guardian's scores next to the tokens
+ * it scored. Display only. Also rewrites trending-5m.json (Hot 5m).
+ */
+export type TrendWindow = 'm5' | 'h1' | 'h6';
+export const TREND_WINDOWS: { key: TrendWindow; duration: string }[] = [
+  { key: 'm5', duration: '5m' },
+  { key: 'h1', duration: '1h' },
+  { key: 'h6', duration: '6h' },
+];
+
+export interface TrendItem {
+  rank: number;
+  mint: string;
+  pool: string;
+  symbol: string | null;
+  name: string | null;
+  imageUrl: string | null;
+  priceUsd: number | null;
+  reserveUsd: number | null;
+  volumeH24Usd: number | null;
+  chg1h: number | null;
+  chg24h: number | null;
+  createdAt: string | null;
+}
+
+export interface TrendList {
+  fetchedAt: string;
+  items: TrendItem[];
+}
+
+export function trendingWindowsPath(stateDir: string): string {
+  return path.join(stateDir, 'trending-windows.json');
+}
+
+export function parseTrendList(body: unknown, fetchedAt: string): TrendList {
+  const root = rec(body);
+  const data = Array.isArray(root?.data) ? (root?.data as unknown[]) : [];
+  const included = Array.isArray(root?.included) ? (root?.included as unknown[]) : [];
+  const byId = new Map<string, Rec>();
+  for (const inc of included) {
+    const r = rec(inc);
+    if (r && typeof r.id === 'string') byId.set(r.id, rec(r.attributes) ?? {});
+  }
+  const items: TrendItem[] = [];
+  const seen = new Set<string>();
+  for (const it of data) {
+    const r = rec(it);
+    const a = rec(r?.attributes) ?? {};
+    const id = rec(rec(rec(r?.relationships)?.base_token)?.data)?.id;
+    if (typeof id !== 'string') continue;
+    const mint = id.startsWith('solana_') ? id.slice(7) : id;
+    const pool = typeof a.address === 'string' ? a.address : '';
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint) || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(pool) || seen.has(mint)) continue;
+    seen.add(mint);
+    const b = byId.get(id) ?? {};
+    const pc = rec(a.price_change_percentage) ?? {};
+    const vol = rec(a.volume_usd) ?? {};
+    const created = typeof a.pool_created_at === 'string' && Number.isFinite(Date.parse(a.pool_created_at)) ? new Date(Date.parse(a.pool_created_at)).toISOString() : null;
+    items.push({
+      rank: items.length + 1,
+      mint,
+      pool,
+      symbol: typeof b.symbol === 'string' ? b.symbol : null,
+      name: typeof b.name === 'string' ? b.name : null,
+      imageUrl: safeImageUrl(b.image_url),
+      priceUsd: num(a.base_token_price_usd),
+      reserveUsd: num(a.reserve_in_usd),
+      volumeH24Usd: num(vol.h24),
+      chg1h: num(pc.h1),
+      chg24h: num(pc.h24),
+      createdAt: created,
+    });
+  }
+  return { fetchedAt, items: items.slice(0, 20) };
+}
+
+export async function refreshTrendingWindows(client: CoinGeckoClient, stateDir: string, nowMs: number): Promise<{ calls: number; lists: number }> {
+  const at = new Date(nowMs).toISOString();
+  const out: Partial<Record<TrendWindow, TrendList>> = readTrendingWindows(stateDir);
+  let calls = 0;
+  let lists = 0;
+  for (const w of TREND_WINDOWS) {
+    calls += 1;
+    try {
+      const body = await client.get('/onchain/networks/solana/trending_pools', { duration: w.duration, page: '1', include: 'base_token' });
+      out[w.key] = parseTrendList(body, at);
+      lists += 1;
+      if (w.key === 'm5') {
+        fs.mkdirSync(stateDir, { recursive: true });
+        fs.writeFileSync(hot5mPath(stateDir), JSON.stringify({ fetchedAt: at, mints: out.m5!.items.map((i) => i.mint) }) + '\n');
+      }
+    } catch {
+      // keep the older list
+    }
+  }
+  fs.mkdirSync(stateDir, { recursive: true });
+  const tmp = trendingWindowsPath(stateDir) + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ source: '/onchain/networks/solana/trending_pools?duration=5m|1h|6h', lists: out }) + '\n');
+  fs.renameSync(tmp, trendingWindowsPath(stateDir));
+  return { calls, lists };
+}
+
+export function readTrendingWindows(stateDir: string): Partial<Record<TrendWindow, TrendList>> {
+  try {
+    const lists = rec(rec(JSON.parse(fs.readFileSync(trendingWindowsPath(stateDir), 'utf8')))?.lists) ?? {};
+    const out: Partial<Record<TrendWindow, TrendList>> = {};
+    for (const w of TREND_WINDOWS) {
+      const l = rec(lists[w.key]);
+      if (l && typeof l.fetchedAt === 'string' && Array.isArray(l.items)) out[w.key] = l as unknown as TrendList;
+    }
+    return out;
+  } catch {
+    return {};
   }
 }

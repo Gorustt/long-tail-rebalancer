@@ -13,14 +13,14 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
   var TZ = 'UTC';
   try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { TZ = 'UTC'; }
 
-  var S = { mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'trending', more: false, view: 'chat', replayT: 1000, timer: null };
+  var S = { tw: ['m5', 'h1', 'h6', 'h24'].indexOf(store('tw')) >= 0 ? store('tw') : 'h24', mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'trending', more: false, view: 'chat', replayT: 1000, timer: null };
   if (PRESETS.indexOf(S.preset) < 0) S.preset = 'balanced';
 
   /* ---------- helpers ---------- */
@@ -438,6 +438,14 @@
           return briefHtml(t, want) + (rec ? recordedDecisionHtml(rec) : '') + md(foot);
         });
       }
+      var lists = rd.trending || {}, hit = null, win = '';
+      ['m5', 'h1', 'h6'].forEach(function (k) { (lists[k] ? lists[k].items : []).forEach(function (it) { if (!hit && q.indexOf(it.mint) >= 0) { hit = it; win = k; } }); });
+      if (hit) {
+        return md('**' + hit.name + '**: Guardian has not scored this token yet. It is #' + hit.rank + ' on GeckoTerminal\'s ' + ({ m5: '5-minute', h1: '1-hour', h6: '6-hour' })[win] + ' trending list.\n\n' +
+          '- **Price:** ' + usd(hit.priceUsd) + ' (1h ' + (isNum(hit.chg1h) ? n1(hit.chg1h) + '%' : '—') + ', 24h ' + (isNum(hit.chg24h) ? n1(hit.chg24h) + '%' : '—') + ')\n' +
+          '- **Liquidity:** ' + usd(hit.reserveUsd) + '\n- **Volume 24h:** ' + usd(hit.volumeH24Usd) + '\n\n' +
+          'Not checked: mint and freeze authority, holders, liquidity lock, honeypot flag. Guardian gives no verdict until the next cycle scores it.' + foot);
+      }
       var preset = PRESETS.filter(function (p) { return new RegExp('\\b' + p + '\\b', 'i').test(q); })[0];
       var list = null, title = '';
       if (/trending/i.test(q)) {
@@ -504,28 +512,6 @@
   }
   function int(x) { return isNum(x) ? Math.round(x).toLocaleString('en-US') : '—'; }
   // CoinGecko check in the token drawer: shown for context; the locked
-  // Safety screen (p3-v1) uses holders, honeypot flag and dev holding.
-  function cgHtml(t) {
-    var i = t.info, m = t.market, rows = [];
-    if (i) {
-      if (isNum(i.gtScore)) {
-        var p = i.gtParts;
-        rows.push(['GT score', Math.round(i.gtScore) + '/100' + (i.gtVerified ? ' · verified' : '') + (p ? '<small class="muted"> pool ' + n1(p.pool) + ' · transactions ' + n1(p.transaction) + ' · creation ' + n1(p.creation) + ' · info ' + n1(p.info) + ' · holders ' + n1(p.holders) + '</small>' : '')]);
-      } else rows.push(['GT score', '<span class="muted">Not rated yet</span>']);
-      if (isNum(i.holdersCount)) rows.push(['Holders', int(i.holdersCount) + (isNum(i.top10Pct) ? ' · top 10 hold ' + n1(i.top10Pct) + '%' : '')]);
-      if (isNum(i.devHoldingPct)) rows.push(['Developer holds', n1(i.devHoldingPct) + '%']);
-      var auth = function (v) { return v === true ? '<span class="down">Active</span>' : v === false ? 'Revoked' : '<span class="muted">Unknown</span>'; };
-      rows.push(['Mint / freeze authority', auth(i.mintAuthority) + ' / ' + auth(i.freezeAuthority)]);
-      rows.push(['Honeypot check', i.honeypot === 'yes' ? '<span class="down">Flagged as honeypot</span>' : i.honeypot === 'no' ? 'Not flagged' : '<span class="muted">Unknown</span>']);
-      rows.push(['Socials', i.hasSocials ? 'Listed' : '<span class="muted">None listed</span>']);
-    }
-    if (m && (isNum(m.buyersH1) || isNum(m.sellersH1))) rows.push(['Last hour', int(m.buyersH1) + ' buyers vs ' + int(m.sellersH1) + ' sellers <small class="muted">(' + int(m.buysH1) + ' buys / ' + int(m.sellsH1) + ' sells)</small>']);
-    if (m && isNum(m.chg5m)) rows.push(['Price 5m / 1h / 24h', chgHtml({ pct: m.chg5m }) + ' / ' + chgHtml(isNum(m.chg1h) ? { pct: m.chg1h } : null) + ' / ' + chgHtml(isNum(m.chg24h) ? { pct: m.chg24h } : null)]);
-    if (!rows.length) return '';
-    return '<h3 style="margin-top:6px">CoinGecko check</h3><div class="card" style="padding:4px 12px">' +
-      rows.map(function (r) { return '<div class="kvrow"><span>' + esc(r[0]) + '</span><b>' + r[1] + '</b></div>'; }).join('') +
-      '<p class="small muted" style="margin:6px 0">' + (i ? 'Read ' + esc(ago(i.fetchedAt)) + '. ' : '') + 'Safety (config p3-v1) uses the holder count, honeypot flag and developer holding; the GT score is shown for context.</p></div>';
-  }
   function scoreHtml(s, c, danger) {
     if (!isNum(s)) return '<span class="muted">n/a</span>';
     // Below 50 confidence the number is not shown: a 100 built on
@@ -558,6 +544,7 @@
     return list.map(function (t) {
       var danger = t.dangers && t.dangers.length > 0;
       var sub = [];
+      if (opts.gtRank) sub.push('#' + opts.gtRank);
       if (opts.rank && isNum(t.trendingRank)) sub.push('#' + t.trendingRank);
       if (isNum(t.hot5mRank)) sub.push('Hot 5m #' + t.hot5mRank);
       sub.push(shortMint(t.mint));
@@ -582,6 +569,20 @@
         '<td class="num hide-m">' + usd(t.volumeH24Usd) + '</td>' +
         '<td class="num hide-m">' + fmtAge(a) + (opts.seen ? '<small class="muted"> · seen ' + esc(ago(t.ts)) + '</small>' : '') + '</td></tr>';
     }).join('');
+  }
+  /** A GeckoTerminal trending row Guardian has not scored yet (GeckoTerminal's own numbers). */
+  function gtRow(it) {
+    var a = it.createdAt ? (Date.now() - Date.parse(it.createdAt)) / 3600000 : null;
+    var img = avatar({ mint: it.mint, name: it.name, symbol: it.symbol, imageUrl: it.imageUrl });
+    return '<tr class="row low gtonly" data-q="' + esc('Is ' + it.mint + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">' +
+      '<td class="sticky"><div class="tok">' + img + '<div><b>' + esc(it.name) + '</b><small>' + esc(['#' + it.rank, shortMint(it.mint), it.nameUnverified ? 'Unverified ticker' : null].filter(Boolean).join(' · ')) + '</small></div></div></td>' +
+      '<td colspan="3"><span class="muted small">Not scored yet</span></td>' +
+      '<td class="num">' + usd(it.priceUsd) + '</td>' +
+      '<td class="num">' + chgHtml(isNum(it.chg1h) ? { pct: it.chg1h } : null) + '</td>' +
+      '<td class="num hide-m">' + chgHtml(isNum(it.chg24h) ? { pct: it.chg24h } : null) + '</td>' +
+      '<td class="num hide-m">' + usd(it.reserveUsd) + '</td>' +
+      '<td class="num hide-m">' + usd(it.volumeH24Usd) + '</td>' +
+      '<td class="num hide-m">' + fmtAge(a) + '</td></tr>';
   }
   function radarTable(rows) {
     return '<div class="tbl-wrap"><table><thead><tr><th class="sticky">Token</th><th>Safety</th><th>Opportunity</th><th>Presets</th><th class="num">Price</th><th class="num">1h</th><th class="num hide-m">24h</th><th class="num hide-m">Liquidity</th><th class="num hide-m">Vol 24h</th><th class="num hide-m">Age</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
@@ -622,13 +623,34 @@
       html = (shown.length ? radarTable(radarRows(shown, twins, { rank: true })) : errBox(f === 'pass' ? 'No token passes ' + NAMES[S.preset] + ' right now.' : 'No measured danger in today\'s radar.')) +
         moreBtn('radar-more', S.more, low.length, 'low-confidence tokens');
     } else {
-      html = (trendNow.length
-        ? '<p class="radar-note">CoinGecko\'s trending Solana pools from the latest cycle, ' + esc(fmtTime(rd.generatedAt, { timeOnly: true })) + ', in trending order.</p>' + radarTable(radarRows(trendNow, twins, { rank: true }))
-        : errBox('Nothing trending in the latest cycle.')) +
-        (S.more && trendOld.length ? '<p class="radar-note">Trended earlier today, no longer in the list. Rank and numbers are from when it was last seen.</p>' + radarTable(radarRows(trendOld, twins, { rank: true, seen: true })) : '') +
-        moreBtn('radar-more', S.more, trendOld.length, 'trended earlier today');
+      var tw = S.tw || 'h24';
+      var lists = rd.trending || {};
+      var seg = '<div class="seg tw-seg" role="tablist" aria-label="Trending window">' + [['m5', '5m'], ['h1', '1h'], ['h6', '6h'], ['h24', '24h']].map(function (w) {
+        var have = w[0] === 'h24' || lists[w[0]];
+        return '<button type="button" data-tw="' + w[0] + '"' + (tw === w[0] ? ' class="on"' : '') + (have ? '' : ' disabled') + '>' + w[1] + '</button>';
+      }).join('') + '</div>';
+      if (tw !== 'h24' && lists[tw]) {
+        var byMint = {};
+        rd.tokens.forEach(function (t) { byMint[t.mint] = t; });
+        var l = lists[tw];
+        var scored = 0;
+        var rowsHtml = l.items.map(function (it) {
+          var t = byMint[it.mint];
+          if (t) { scored++; return radarRows([t], twins, { rank: false, gtRank: it.rank }); }
+          return gtRow(it);
+        }).join('');
+        html = seg + '<p class="radar-note">GeckoTerminal\'s trending Solana pools for the last ' + esc(tw === 'm5' ? '5 minutes' : tw === 'h1' ? 'hour' : '6 hours') + ', in GeckoTerminal\'s order, read ' + esc(ago(l.fetchedAt)) + '. Guardian has scored ' + scored + ' of ' + l.items.length + '; the rest show GeckoTerminal\'s numbers until the next cycle scores them.</p>' +
+          radarTable(rowsHtml);
+      } else {
+        html = seg + (trendNow.length
+          ? '<p class="radar-note">GeckoTerminal\'s trending Solana pools (24h), from the latest cycle, ' + esc(fmtTime(rd.generatedAt, { timeOnly: true })) + ', in trending order.</p>' + radarTable(radarRows(trendNow, twins, { rank: true }))
+          : errBox('Nothing trending in the latest cycle.')) +
+          (S.more && trendOld.length ? '<p class="radar-note">Trended earlier today, no longer in the list. Rank and numbers are from when it was last seen.</p>' + radarTable(radarRows(trendOld, twins, { rank: true, seen: true })) : '') +
+          moreBtn('radar-more', S.more, trendOld.length, 'trended earlier today');
+      }
     }
     body.innerHTML = html;
+    document.querySelectorAll('[data-tw]').forEach(function (b) { b.addEventListener('click', function () { S.tw = b.getAttribute('data-tw'); store('tw', S.tw); S.more = false; renderRadar(); }); });
     var mb = $('radar-more');
     if (mb) mb.addEventListener('click', function () { S.more = !S.more; renderRadar(); });
   }
@@ -644,38 +666,153 @@
     return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Price over the logged window"><polyline fill="none" stroke="' + (up ? '#4E9A2E' : '#B4452F') + '" stroke-width="2" vector-effect="non-scaling-stroke" points="' + pts + '"/></svg>' +
       '<div class="small muted" style="display:flex;justify-content:space-between"><span>' + esc(fmtTime(new Date(x0).toISOString())) + '</span><span>' + esc(fmtTime(new Date(x1).toISOString())) + '</span></div>';
   }
+  /* ---------- token page (drawer): GeckoTerminal-standard details ---------- */
+  function srcLine(src, at) { return '<p class="srcline">' + esc(src) + (at ? ' · read ' + esc(ago(at)) : '') + '</p>'; }
+  function pctTxt(v) { return isNum(v) ? (v > 0 ? '+' : '') + n1(v) + '%' : '—'; }
+  function candleChart(chart) {
+    var cs = chart && chart.candles;
+    if (!cs || cs.length < 3) return '';
+    var W = 480, H = 150, pad = 4, lo = Infinity, hi = -Infinity;
+    cs.forEach(function (c) { if (c[3] < lo) lo = c[3]; if (c[2] > hi) hi = c[2]; });
+    if (!(hi > lo)) hi = lo * 1.01 + 1e-12;
+    var y = function (v) { return pad + (H - 2 * pad) * (1 - (v - lo) / (hi - lo)); };
+    var step = W / cs.length, bw = Math.max(1.5, step * 0.6);
+    var body = cs.map(function (c, i) {
+      var x = i * step + step / 2, up = c[4] >= c[1], cls = up ? 'cu' : 'cd';
+      var top = y(Math.max(c[1], c[4])), bot = y(Math.min(c[1], c[4]));
+      return '<line class="' + cls + '" x1="' + x.toFixed(1) + '" x2="' + x.toFixed(1) + '" y1="' + y(c[2]).toFixed(1) + '" y2="' + y(c[3]).toFixed(1) + '"/>' +
+        '<rect class="' + cls + '" x="' + (x - bw / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, bot - top).toFixed(1) + '"/>';
+    }).join('');
+    var first = cs[0][1], last = cs[cs.length - 1][4];
+    return '<div class="chart"><div class="chart-hd"><span>' + cs.length + 'h price, hourly candles</span><span>' + usd(lo) + ' to ' + usd(hi) + ' · ' + pctTxt((last / first - 1) * 100) + '</span></div>' +
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Hourly price candles">' + body + '</svg>' +
+      srcLine('GeckoTerminal OHLCV (CoinGecko API)', chart.fetchedAt) + '</div>';
+  }
+  function windowsHtml(pool) {
+    var W = [['m5', '5m'], ['h1', '1h'], ['h6', '6h'], ['h24', '24h']];
+    var tabs = W.map(function (w, i) { return '<button type="button" data-win="' + w[0] + '"' + (i === 3 ? ' class="on"' : '') + '>' + w[1] + '<b class="' + ((pool.windows[w[0]].priceChangePct || 0) >= 0 ? 'up' : 'down') + '">' + pctTxt(pool.windows[w[0]].priceChangePct) + '</b></button>'; }).join('');
+    var panes = W.map(function (w, i) {
+      var x = pool.windows[w[0]];
+      var bar = function (a, b, la, lb) {
+        if (!isNum(a) || !isNum(b) || a + b === 0) return '<div class="bs"><small>' + la + ' / ' + lb + '</small><b>—</b></div>';
+        return '<div class="bs"><small>' + la + ' / ' + lb + '</small><b><span class="up">' + int(a) + '</span> / <span class="down">' + int(b) + '</span></b><i><em style="width:' + (100 * a / (a + b)).toFixed(1) + '%"></em></i></div>';
+      };
+      return '<div class="wpane" data-pane="' + w[0] + '"' + (i === 3 ? '' : ' hidden') + '>' + bar(x.buys, x.sells, 'Buys', 'Sells') + bar(x.buyers, x.sellers, 'Buyers', 'Sellers') +
+        '<div class="bs"><small>Volume</small><b>' + usd(x.volumeUsd) + '</b></div></div>';
+    }).join('');
+    return '<h3>Trading</h3><div class="card wcard"><div class="wtabs">' + tabs + '</div>' + panes + srcLine('GeckoTerminal pool data (CoinGecko API)', pool.fetchedAt) + '</div>';
+  }
+  function gtHtml(i) {
+    if (!i) return '';
+    if (!isNum(i.gtScore)) return '<h3>GT score</h3><div class="card"><span class="muted">Not rated yet by GeckoTerminal</span>' + srcLine('CoinGecko token info', i.fetchedAt) + '</div>';
+    var p = i.gtParts || {};
+    var parts = [['Pool', p.pool], ['Transactions', p.transaction], ['Creation', p.creation], ['Info', p.info], ['Holders', p.holders]];
+    return '<h3>GT score</h3><div class="card"><div class="gt"><b>' + Math.round(i.gtScore) + '</b><span>/ 100' + (i.gtVerified ? ' · verified' : '') + '</span></div>' +
+      parts.map(function (x) { return '<div class="gtp"><span>' + x[0] + '</span><i><em style="width:' + (isNum(x[1]) ? Math.max(0, Math.min(100, x[1])) : 0) + '%"></em></i><b>' + (isNum(x[1]) ? Math.round(x[1]) : '—') + '</b></div>'; }).join('') +
+      srcLine('GeckoTerminal score (CoinGecko token info)', i.fetchedAt) + '</div>';
+  }
+  function securityHtml(t) {
+    var i = t.info, rs = t.safetyReasons || [], dg = t.dangers || [];
+    var has = function (re) { return rs.some(function (r) { return re.test(r); }); };
+    var row = function (label, val, bad, src) { return '<div class="kvrow"><span>' + label + '</span><b' + (bad ? ' class="down"' : '') + '>' + val + ' <small class="muted">' + esc(src) + '</small></b></div>'; };
+    var out = [];
+    var auth = function (key, re, cg, label) {
+      if (dg.indexOf(key) >= 0) out.push(row(label, 'Active', true, 'Solana RPC'));
+      else if (has(re)) out.push(row(label, 'Revoked', false, 'Solana RPC'));
+      else if (i && i.mintAuthority !== undefined && cg !== null && cg !== undefined) out.push(row(label, cg ? 'Active' : 'Revoked', cg, 'CoinGecko'));
+      else out.push(row(label, '<span class="muted">Not checked</span>', false, ''));
+    };
+    auth('mintAuthorityActive', /^Mint authority revoked/, i ? i.mintAuthority : null, 'Mint authority');
+    auth('freezeAuthorityActive', /^Freeze authority revoked/, i ? i.freezeAuthority : null, 'Freeze authority');
+    out.push(row('Honeypot', !i || !i.honeypot || i.honeypot === 'unknown' ? '<span class="muted">Not checked</span>' : i.honeypot === 'yes' ? 'Flagged' : 'Not flagged', i && i.honeypot === 'yes', 'CoinGecko'));
+    out.push(row('LP tokens', dg.indexOf('lpCreatorHeldUnlocked') >= 0 ? 'Creator-held, unlocked' : has(/^LP burned\/locked/) ? 'Burned or locked' : '<span class="muted">Not checked</span>', dg.indexOf('lpCreatorHeldUnlocked') >= 0, 'Solana RPC'));
+    out.push(row('Developer holds', i && isNum(i.devHoldingPct) ? n1(i.devHoldingPct) + '%' : '<span class="muted">Not checked</span>', i && i.devHoldingPct > 10, 'CoinGecko'));
+    return '<h3>Security</h3><div class="card" style="padding:4px 12px">' + out.join('') + (i ? srcLine('Solana RPC at ' + fmtTime(t.ts) + '; CoinGecko token info', i.fetchedAt) : srcLine('Solana RPC at ' + fmtTime(t.ts), null)) + '</div>';
+  }
+  function holdersHtml(t, pg) {
+    var i = t.info, hd = i && i.holdersDist, list = pg && pg.holders;
+    var count = i && isNum(i.holdersCount) ? i.holdersCount : t.holders;
+    if (!isNum(count) && !hd && !list) return '<h3>Holders</h3><div class="card muted">Not checked yet.</div>';
+    var h = '<div class="kvrow"><span>Holders</span><b>' + int(count) + '</b></div>';
+    if (hd && isNum(hd.top10)) {
+      var seg = [['Top 10', hd.top10, 's1'], ['11-20', hd.p11to20, 's2'], ['21-40', hd.p21to40, 's3'], ['Rest', hd.rest, 's4']];
+      h += '<div class="dist">' + seg.map(function (x) { return isNum(x[1]) ? '<em class="' + x[2] + '" style="width:' + Math.max(0, x[1]).toFixed(1) + '%" title="' + x[0] + ' ' + n1(x[1]) + '%"></em>' : ''; }).join('') + '</div>' +
+        '<div class="dist-l">' + seg.map(function (x) { return '<span><i class="' + x[2] + '"></i>' + x[0] + ' ' + (isNum(x[1]) ? n1(x[1]) + '%' : '—') + '</span>'; }).join('') + '</div>';
+    }
+    if (list && list.holders && list.holders.length) {
+      h += '<table class="th"><thead><tr><th>#</th><th>Holder</th><th class="num">Share</th></tr></thead><tbody>' +
+        list.holders.slice(0, 10).map(function (x, k) { return '<tr><td>' + (k + 1) + '</td><td><span title="' + esc(x.address) + '">' + esc(shortMint(x.address)) + '</span>' + (x.label ? ' <small class="muted">' + esc(x.label) + '</small>' : '') + '</td><td class="num">' + n1(x.pct) + '%</td></tr>'; }).join('') + '</tbody></table>';
+    }
+    return '<h3>Holders</h3><div class="card" style="padding:4px 12px">' + h +
+      srcLine('CoinGecko token info' + (list ? ' + top holders' : ''), (list && list.fetchedAt) || (i && i.fetchedAt)) + '</div>';
+  }
+  function linksHtml(t) {
+    var l = t.info && t.info.links, a = [];
+    if (t.pool) a.push(['GeckoTerminal', 'https://www.geckoterminal.com/solana/pools/' + encodeURIComponent(t.pool)]);
+    a.push(['Solscan', 'https://solscan.io/token/' + encodeURIComponent(t.mint)]);
+    if (l) {
+      (l.websites || []).slice(0, 2).forEach(function (u) { if (/^https:\/\//.test(u)) a.push(['Website', u]); });
+      if (l.twitter) a.push(['X', 'https://x.com/' + encodeURIComponent(l.twitter)]);
+      if (l.telegram) a.push(['Telegram', 'https://t.me/' + encodeURIComponent(l.telegram)]);
+      if (l.discord && /^https:\/\//.test(l.discord)) a.push(['Discord', l.discord]);
+    }
+    return '<div class="links">' + a.map(function (x) { return '<a href="' + esc(x[1]) + '" target="_blank" rel="noopener nofollow">' + esc(x[0]) + ' ↗</a>'; }).join('') + '</div>' +
+      (l ? '<p class="srcline">Project links as listed on CoinGecko; not verified by Guardian.</p>' : '');
+  }
   function openDrawer(mint) {
     var t = S.radar && S.radar.tokens.filter(function (x) { return x.mint === mint; })[0];
     if (!t) { get('radar').then(function (rd) { S.radar = rd; if (rd.tokens.some(function (x) { return x.mint === mint; })) openDrawer(mint); }); return; }
+    renderDrawer(t, null);
+    get('pages').then(function (pp) { var pg = pp && pp.pages && pp.pages[mint]; if (pg && $('drawer-root').firstChild) renderDrawer(t, pg); }, function () {});
+  }
+  function renderDrawer(t, pg) {
+    var mint = t.mint, pool = pg && pg.pool && pg.pool.windows ? pg.pool : null;
     var series = S.prices ? S.prices[mint] : null;
-    var c = change(mint);
     var danger = t.dangers && t.dangers.length > 0;
+    var v = verdictLine(t, S.preset);
+    var price = pool && isNum(pool.priceUsd) ? pool.priceUsd : t.priceUsd;
+    var chg24 = pool ? pool.windows.h24.priceChangePct : t.market ? t.market.chg24h : null;
+    var age = pool && pool.createdAt ? (Date.now() - Date.parse(pool.createdAt)) / 3600000 : t.ageHours;
     var html = '<div class="scrim" id="scrim"></div><div class="drawer" role="dialog" aria-modal="true" aria-label="Token details"><button class="close" type="button" id="close" aria-label="Close">✕</button>' +
       '<h2 class="tok" style="gap:10px">' + avatar(t) + '<span>' + esc(tokName(t)) + '</span></h2>' +
-      '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Bonding curve' : t.phase === 'migrated' ? 'Migrated pool' : null, t.nameUnverified ? 'Unverified ticker' : null, 'Scored ' + ago(t.ts)].filter(Boolean).join(' · ')) + '</div>' +
+      '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Bonding curve' : t.phase === 'migrated' ? 'Migrated pool' : null, pool && pool.dexId ? pool.dexId : null, t.nameUnverified ? 'Unverified ticker' : null].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="ca"><span title="' + esc(t.mint) + '">' + esc(shortMint(t.mint)) + '</span><button type="button" id="copy-ca">Copy CA</button></div>' +
-      (t.lowConfidence ? '<div class="banner">Not enough data: a confidence is below 50, so Guardian will not judge this token.</div>' : '') +
-      sparkline(series) +
-      '<div class="kv2"><div><small>Price</small>' + usd(t.priceUsd) + (c ? ' ' + chgHtml(c) : '') + '</div><div><small>Liquidity</small>' + usd(t.liquidityUsd) + '</div>' +
-      '<div><small>Volume 24h</small>' + usd(t.volumeH24Usd) + '</div><div><small>Pool age</small>' + fmtAge(t.ageHours) + '</div>' +
+      '<div class="pxrow"><b>' + usd(price) + '</b> <span class="' + ((chg24 || 0) >= 0 ? 'up' : 'down') + '">' + pctTxt(chg24) + ' 24h</span></div>' +
+      '<p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p>' +
+      (pg && pg.chart ? candleChart(pg.chart) : sparkline(series)) +
+      '<div class="kv2"><div><small>Liquidity</small>' + usd(pool ? pool.reserveUsd : t.liquidityUsd) + (pool && isNum(pool.lockedLiquidityPct) ? '<em class="small muted"> · ' + n1(pool.lockedLiquidityPct) + '% locked</em>' : '') + '</div>' +
+      '<div><small>Market cap</small>' + usd(pool && isNum(pool.marketCapUsd) ? pool.marketCapUsd : t.marketCapUsd) + '</div>' +
+      '<div><small>FDV</small>' + usd(pool ? pool.fdvUsd : null) + '</div><div><small>Pool age</small>' + fmtAge(age) + '</div>' +
       '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Opportunity</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' +
-      cgHtml(t) +
-      '<h3 style="margin-top:6px">Presets</h3>' +
+      (pool ? '' : '<p class="srcline">Price, liquidity and age from the radar snapshot at ' + esc(fmtTime(t.ts)) + ' (GeckoTerminal via CoinGecko API).</p>') +
+      (pool ? windowsHtml(pool) : '') +
+      securityHtml(t) + holdersHtml(t, pg) + gtHtml(t.info) +
+      '<h3>Guardian presets</h3>' +
       PRESETS.map(function (p) {
-        var v = (t.presets || {})[p] || {};
-        var txt = t.lowConfidence ? 'Not enough data' : v.verdict === 'pass' ? '<span class="pill g">Passes</span>' : v.verdict === 'fail' ? '<span class="pill r">Fails</span> ' + esc(v.reason) : 'Not enough data';
+        var pv = (t.presets || {})[p] || {};
+        var txt = t.lowConfidence ? 'Not enough data' : pv.verdict === 'pass' ? '<span class="pill g">Passes</span>' : pv.verdict === 'fail' ? '<span class="pill r">Fails</span> ' + esc(pv.reason) : 'Not enough data';
         return '<div class="prow"><span>' + NAMES[p] + '</span><span>' + txt + '</span></div>';
       }).join('') +
       (danger ? '<h3>Danger</h3><ul class="plain">' + t.dangers.map(function (d) { return '<li class="down">' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
-      (t.safetyReasons && t.safetyReasons.length ? '<h3>Why</h3><ul class="plain">' + t.safetyReasons.slice(0, 4).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
+      (t.safetyReasons && t.safetyReasons.length ? '<h3>Why</h3><ul class="plain">' + t.safetyReasons.slice(0, 6).map(function (d) { return '<li>' + esc(d) + '</li>'; }).join('') + '</ul>' : '') +
       (t.notChecked && t.notChecked.length ? '<p class="small muted">Not checked: ' + esc(t.notChecked.join(', ')) + '</p>' : '') +
-      '<div class="links">' + (t.pool ? '<a href="https://www.geckoterminal.com/solana/pools/' + encodeURIComponent(t.pool) + '" target="_blank" rel="noopener">GeckoTerminal ↗</a>' : '') +
-      '<a href="https://solscan.io/token/' + encodeURIComponent(t.mint) + '" target="_blank" rel="noopener">Solscan ↗</a></div>' +
-      '<p class="small muted">Data as of ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API. Safety is a screening signal, not a guarantee.</p>' +
+      linksHtml(t) +
+      '<p class="small muted">Scored ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API. Safety is a screening signal, not a guarantee.</p>' +
       '<button type="button" class="btn primary" data-q="' + esc('Is ' + (t.nameUnverified ? t.mint : tokName(t)) + ' safe for the ' + NAMES[S.preset] + ' preset?') + '">Ask Guardian</button></div>';
+    var keepScroll = $('drawer-root').querySelector('.drawer');
+    var top = keepScroll ? keepScroll.scrollTop : 0;
     $('drawer-root').innerHTML = html;
+    var dr = $('drawer-root').querySelector('.drawer');
+    if (dr) dr.scrollTop = top;
     $('close').addEventListener('click', closeDrawer);
     $('scrim').addEventListener('click', closeDrawer);
+    document.querySelectorAll('.wtabs button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var w = b.getAttribute('data-win');
+        document.querySelectorAll('.wtabs button').forEach(function (x) { x.classList.toggle('on', x === b); });
+        document.querySelectorAll('.wpane').forEach(function (p) { p.hidden = p.getAttribute('data-pane') !== w; });
+      });
+    });
     $('copy-ca').addEventListener('click', function () {
       var b = this;
       var ok = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy CA'; }, 1500); };
