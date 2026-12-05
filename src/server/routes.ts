@@ -22,7 +22,7 @@ import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
 import { buildClient, resolveClient } from '../intelligence/cli';
 import { computeBacktest } from '../intelligence/backtest';
-import { readDecisions, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
+import { readDecisions, readPriceHistory, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
 import { envString } from '../util/env';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
@@ -585,6 +585,11 @@ function handleRadar(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, readRadar(deps.stateDir));
 }
 
+/** 24h price points per mint for the token drawer's sparkline (owner 2026-12-05). */
+function handlePrices(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, { prices: readPriceHistory(deps.stateDir) });
+}
+
 function handleReplayFlags(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, { flags: readReplayFlags(deps.stateDir) });
 }
@@ -677,6 +682,10 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/api/radar') {
       handleRadar(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/prices') {
+      handlePrices(res, deps);
       return;
     }
     if (method === 'GET' && pathname === '/api/flags') {

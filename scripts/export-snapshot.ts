@@ -52,7 +52,7 @@ export interface SnapshotFiles {
 
 /** Build the snapshot file contents (pure read; nothing is written). */
 export function buildSnapshot(stateDir: string, configPath: string, nowMs: number = Date.now()): SnapshotFiles {
-  const radar = readRadar(stateDir, nowMs);
+  const radar = readRadar(stateDir, nowMs, configPath);
   const backtest = computeBacktest(stateDir, configPath);
   const flags = readReplayFlags(stateDir, nowMs);
   const decisions = readDecisions(stateDir, nowMs);
@@ -68,7 +68,7 @@ export function buildSnapshot(stateDir: string, configPath: string, nowMs: numbe
       dataBy: 'CoinGecko API',
     },
     'radar.json': radar,
-    'prices.json': readPriceHistory(stateDir, nowMs),
+    'prices.json': { prices: readPriceHistory(stateDir, nowMs) },
     'flags.json': { flags },
     'backtest.json': backtest,
     'decisions.json': { decisions },

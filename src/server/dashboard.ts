@@ -19,7 +19,9 @@ import type { SnapshotRow } from '../intelligence/snapshots';
 import type { UniverseRow } from '../intelligence/universe';
 import type { StoredDecisionRecord } from '../decision/decision';
 import type { FlagAnchorRow } from '../decision/memo';
-import { DEFAULT_RADAR_CONFIG, loadRadarConfig } from '../intelligence/radar-scores';
+import { DEFAULT_RADAR_CONFIG, loadRadarConfig, type RadarConfig } from '../intelligence/radar-scores';
+import { presetVerdicts, type PresetVerdicts } from '../chat/radar-tools';
+import { displayName } from './display-name';
 
 /** One token as the Radar screen shows it (latest snapshot row per mint). */
 export interface RadarToken {
@@ -48,6 +50,22 @@ export interface RadarToken {
   safetyReasons?: string[];
   /** Signals that could not be checked (lower confidence, never Safety). */
   notChecked?: string[];
+  /**
+   * Engine-computed preset verdicts (same rule as the chat's
+   * get_token: thresholds of the locked config + no danger). The
+   * dashboard never re-derives a verdict.
+   */
+  presets?: PresetVerdicts;
+  /**
+   * Safety or Opportunity confidence below 50: the decision for
+   * this token is "Not enough data" (d1-v2), so the dashboard
+   * greys the row out instead of ranking it.
+   */
+  lowConfidence?: boolean;
+  /** Display-safe name (bidi/control chars stripped, profanity masked, short mint fallback). */
+  name?: string;
+  /** True when the symbol was missing or had to be cleaned (shown as "Unverified ticker"). */
+  nameUnverified?: boolean;
   ts: string;
 }
 
@@ -172,7 +190,20 @@ function prevDay(day: string): string {
  * blocks in the flag log). Empty when the radar has not written
  * yet — the UI shows "No data yet", never a placeholder.
  */
-export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarData {
+function loadConfigOrDefault(configPath?: string): RadarConfig {
+  const p = configPath ?? path.join(process.cwd(), 'config', 'radar.json');
+  if (fs.existsSync(p)) {
+    try {
+      return loadRadarConfig(p);
+    } catch {
+      return DEFAULT_RADAR_CONFIG;
+    }
+  }
+  return DEFAULT_RADAR_CONFIG;
+}
+
+export function readRadar(stateDir: string, nowMs: number = Date.now(), configPath?: string): RadarData {
+  const cfg = loadConfigOrDefault(configPath);
   const today = utcDay(new Date(nowMs));
   let day = today;
   let rows = readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), day));
@@ -216,6 +247,15 @@ export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarDa
       dangers: detail.get(r.mint)?.dangers ?? [],
       safetyReasons: detail.get(r.mint)?.reasons ?? [],
       notChecked: detail.get(r.mint)?.unavailable ?? [],
+      presets: presetVerdicts(
+        { score: r.safety, confidence: r.safetyConfidence, dangers: detail.get(r.mint)?.dangers ?? [] },
+        { score: r.opportunity, confidence: r.opportunityConfidence },
+        cfg,
+      ),
+      lowConfidence:
+        (r.safetyConfidence !== null && r.safetyConfidence < 50) ||
+        (r.opportunityConfidence !== null && r.opportunityConfidence < 50),
+      ...displayName(r.symbol, r.mint),
       ts: r.ts,
     }))
     .sort((a, b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
