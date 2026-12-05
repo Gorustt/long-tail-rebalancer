@@ -49,7 +49,7 @@ test('wallet: replay shows N, CI and too early to call', () => {
   const html = W.render({ rulesVersion: 'w1', chainOk: true, targets: [], alerts: [], anchors: [], replay: { rulesVersion: 'w1', rulesHash: 'a'.repeat(64), cadences: { '15': s(15), '1': s(1) } } });
   assert.ok(html.includes('too early to call'));
   assert.ok(html.includes('3 of 9'));
-  assert.ok(html.includes('true rate is likely'));
+  assert.ok(html.includes('real rate likely'));
   assert.ok(html.includes('$2.8k'));
 });
 
