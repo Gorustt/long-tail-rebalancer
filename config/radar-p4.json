@@ -1,22 +1,31 @@
 {
   "version": "p4-v1",
   "status": "test",
-  "note": "Radar p4-v1 runs in test mode beside the locked radar (p3-v1 on p2-v2, decisions d1-v2). It writes its own hash-chained flag log under state/discovery/p4 and changes no locked flag, Safety score or decision. It writes flags only after this exact file's sha256 is anchored on Solana devnet (rules lock 'p4-v1'). It is promoted only if its flags beat GeckoTerminal 1h trending and the live radar after costs on the later half of the shadow log, with N and Wilson 95% intervals (docs/radar-p4.md).",
+  "note": "Radar p4-v1 runs in test mode beside the locked radar (p3-v1 on p2-v2, decisions d1-v2). It writes its own hash-chained flag log under state/discovery/p4 and changes no locked flag, Safety score or decision. It writes flags only after this exact file's sha256 is anchored on Solana devnet (rules lock 'p4-v1'). It is promoted only if its flags, and the new-pair funnel's short list, beat GeckoTerminal 1h trending and the live radar after costs on the later half of the shadow log, with N and Wilson 95% intervals (docs/radar-p4.md).",
   "changelog": [
     "p4-v1 (2026-12-05), from the radar audit of 5 Dec:",
     "1. Universe: the flag candidates are the Guardian list (discovery dsc-v1, tokens that pass its gates), top 8 by its pre-rank, plus the live radar's own scored tokens. Flags are ordered by Opportunity, then Safety. The locked radar takes the GeckoTerminal trending order plus the newest pools.",
     "2. Confidence guard: no flag when Safety confidence or Opportunity confidence is under 50 (the same line as decision config d1-v2). In the audit 85% of locked flags were under it.",
     "3. New checks, per preset: top 10 holders (pools and vaults left out), largest holder, holder count, developer holding (CoinGecko token info), launch snipers and bundles (the pool's first minute of trades: buy volume in the first 4 blocks and blocks with 3 or more different buyers).",
     "4. Presets differ in kind, not only in score: Safe = graduated or plain pools only, 24h old or more, LP burned or locked, reserve $50k+. Balanced = no bonding curve, 1h old or more, reserve $20k+. Degen = bonding curve allowed, reserve $10k+, but a bonding-curve token must pass the launch check.",
-    "Regression on record: since about 07:10 UTC on 5 Dec the locked radar's flag step reads only the top 8 by the old v0 composite plus the trending fill, so new-pair tokens scored by the full path never reached a flag. This was not a planned rule change and the locked log is not rewritten; p4-v1 removes that ordering from its own flag step."
+    "Regression on record: since about 07:10 UTC on 5 Dec the locked radar's flag step reads only the top 8 by the old v0 composite plus the trending fill, so new-pair tokens scored by the full path never reached a flag. This was not a planned rule change and the locked log is not rewritten; p4-v1 removes that ordering from its own flag step.",
+    "Revision before anchoring (2026-12-05, owner 'Bangun', no p4 flag or funnel result existed yet): new-pair funnel added. Stage 0 universe = pools under 24h from two megafilter searches (reserve $8k+, 100+ trades in 1h, 100+ holders, top 10 at most 40%) plus GeckoTerminal trending under the same floors. Stage 1 alive = 30 min old or more, a trade in the last 5 min, 30+ traders in 1h, not up 400%+ in 1h. Stage 2 safe = mint and freeze revoked, not a honeypot, developer at most 5%, 100+ holders, top 10 at most 30% with pools left out, no copycat symbol. Stage 3 organic = Real Volume rv1 not 'Mostly fake' (and enough trades to tell), not one-sided bot buying, holders up 10%+ in about an hour. Stage 4 = fixed weights, top 8. Missing data at a stage = not checked, never passed. The p4 lane now takes the funnel's top 4 and the Guardian list's top 4. Each stage logs samples of the tokens it dropped and kept; a stage that does not drop more rugs than it keeps (Wilson intervals apart, 30+ each) is reported as not earning its place. Thresholds come from the research note (published studies and trading-tool presets), set before any Guardian funnel data existed."
   ],
   "universe": {
     "guardianListMaxAgeMinutes": 45,
-    "guardianListTop": 8,
+    "guardianListTop": 4,
+    "funnelMaxAgeMinutes": 45,
+    "funnelTop": 4,
     "includeLiveRadar": true
   },
-  "order": ["opportunity", "safety"],
-  "confidenceMin": { "safety": 50, "opportunity": 50 },
+  "order": [
+    "opportunity",
+    "safety"
+  ],
+  "confidenceMin": {
+    "safety": 50,
+    "opportunity": 50
+  },
   "launch": {
     "windowSeconds": 60,
     "earlyBlocks": 4,
@@ -25,11 +34,116 @@
     "startToleranceSeconds": 10,
     "maxTrades": 100
   },
+  "funnel": {
+    "comment": "New-pair funnel. Stage 0 universe, 1 alive, 2 safe, 3 organic, 4 rank. Every stage logs its in and out counts each cycle; the dropped-vs-kept samples test whether each stage earns its place. Calls are capped per stage and per cycle and paused above the 70% quota ceiling.",
+    "universe": {
+      "megafilter": [
+        {
+          "name": "newest",
+          "pages": 2,
+          "params": {
+            "networks": "solana",
+            "sort": "pool_created_at_desc",
+            "pool_created_hour_max": "24",
+            "reserve_in_usd_min": "8000",
+            "tx_count_min": "100",
+            "tx_count_duration": "1h",
+            "holder_count_min": "100",
+            "top_10_holders_percentage_max": "40",
+            "include": "base_token,dex"
+          },
+          "optionalParams": [
+            "holder_count_min",
+            "top_10_holders_percentage_max"
+          ]
+        },
+        {
+          "name": "new-trending",
+          "pages": 1,
+          "params": {
+            "networks": "solana",
+            "sort": "h1_trending",
+            "pool_created_hour_max": "24",
+            "reserve_in_usd_min": "8000",
+            "tx_count_min": "100",
+            "tx_count_duration": "1h",
+            "holder_count_min": "100",
+            "top_10_holders_percentage_max": "40",
+            "include": "base_token,dex"
+          },
+          "optionalParams": [
+            "holder_count_min",
+            "top_10_holders_percentage_max"
+          ]
+        }
+      ],
+      "trendingDurations": [
+        "5m",
+        "1h",
+        "6h",
+        "24h"
+      ],
+      "maxPoolAgeHours": 24,
+      "minReserveUsd": 8000,
+      "minTxH1": 100,
+      "demoNewPoolsPages": 2
+    },
+    "alive": {
+      "minAgeMinutes": 30,
+      "minTradesM5": 1,
+      "minTradersH1": 30,
+      "maxChangeH1Pct": 400
+    },
+    "safety": {
+      "maxDevHoldingPct": 5,
+      "maxTop10PctExclPool": 30,
+      "minHolders": 100,
+      "maxInfoCalls": 6,
+      "infoTtlHours": 6,
+      "maxHolderCalls": 4,
+      "holdersTtlHours": 1
+    },
+    "organic": {
+      "dropRealVolume": [
+        "high"
+      ],
+      "maxBuyShareH1": 0.9,
+      "buyShareMinTraders": 100,
+      "minHolderGrowthPct": 10,
+      "holderGrowthLookbackMinutes": [
+        40,
+        120
+      ],
+      "maxTradeCalls": 4,
+      "tradesTtlMinutes": 30,
+      "maxChartCalls": 3,
+      "chartTtlMinutes": 60
+    },
+    "weights": {
+      "activity": 0.2,
+      "organic": 0.2,
+      "holderGrowth": 0.15,
+      "buyPressure": 0.15,
+      "depth": 0.15,
+      "momentum": 0.1,
+      "freshness": 0.05
+    },
+    "shortList": 8,
+    "test": {
+      "random": 8,
+      "samplePerStage": 4,
+      "promotion": "Goes live only as a new version with a changelog if, on the test half at +24h with 30+ resolved trades per basket, f2 beats GeckoTerminal 1h trending top 8 (gtH1) and dsc-v1 (d2) on median return after costs with a rug rate no higher, and beats random new pools (rnd) on rug rate. Otherwise the Radar keeps GeckoTerminal's list as the default and says so."
+    },
+    "maxCallsPerCycle": 20
+  },
   "presets": {
     "safe": {
       "opportunityMin": 70,
       "safetyMin": 85,
-      "phases": ["migrated", "other"],
+      "phases": [
+        "migrated",
+        "other"
+      ],
       "minAgeHours": 24,
       "requireLpBurnedOrLocked": true,
       "minReserveUsd": 50000,
@@ -44,7 +158,10 @@
     "balanced": {
       "opportunityMin": 60,
       "safetyMin": 70,
-      "phases": ["migrated", "other"],
+      "phases": [
+        "migrated",
+        "other"
+      ],
       "minAgeHours": 1,
       "requireLpBurnedOrLocked": false,
       "minReserveUsd": 20000,
@@ -59,7 +176,11 @@
     "degen": {
       "opportunityMin": 50,
       "safetyMin": 50,
-      "phases": ["bonding-curve", "migrated", "other"],
+      "phases": [
+        "bonding-curve",
+        "migrated",
+        "other"
+      ],
       "minAgeHours": 0,
       "requireLpBurnedOrLocked": false,
       "minReserveUsd": 10000,

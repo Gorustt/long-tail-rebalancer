@@ -29,6 +29,7 @@ import type { TrendingCandidate, PoolData } from './fetch';
 import type { TokenInfo } from './token-info';
 import type { LaunchFeatures, LaunchRules } from './launch-trades';
 import type { SnapshotRow } from './snapshots';
+import { checkFunnelConfig, readFunnelLatest, type FunnelConfig } from './funnel';
 
 export const P4_CONFIG_PATH = path.join('config', 'radar-p4.json');
 
@@ -54,10 +55,12 @@ export interface P4Config {
   status: string;
   note: string;
   changelog: string[];
-  universe: { guardianListMaxAgeMinutes: number; guardianListTop: number; includeLiveRadar: boolean };
+  universe: { guardianListMaxAgeMinutes: number; guardianListTop: number; funnelMaxAgeMinutes: number; funnelTop: number; includeLiveRadar: boolean };
   order: ['opportunity', 'safety'];
   confidenceMin: { safety: number; opportunity: number };
   launch: LaunchRules;
+  /** The new-pair funnel (src/intelligence/funnel.ts). */
+  funnel: FunnelConfig;
   presets: Record<FlagPreset, P4Preset>;
 }
 
@@ -66,6 +69,7 @@ export function loadP4Config(file: string = P4_CONFIG_PATH): { cfg: P4Config; sh
   const cfg = JSON.parse(raw) as P4Config;
   if (!cfg.version || !cfg.presets || !cfg.confidenceMin || !cfg.launch) throw new Error(`${file}: not a radar p4 config`);
   for (const p of FLAG_PRESETS) if (!cfg.presets[p]) throw new Error(`${file}: preset ${p} missing`);
+  checkFunnelConfig(cfg.funnel);
   return { cfg, sha256: sha256Hex(raw) };
 }
 
@@ -111,39 +115,72 @@ export function guardianListCandidates(stateDir: string, cfg: P4Config, nowMs: n
     .filter((x) => x.pass === true && typeof x.score === 'number' && typeof x.mint === 'string' && typeof x.pool === 'string')
     .sort((a, b) => (b.score as number) - (a.score as number))
     .slice(0, cfg.universe.guardianListTop);
-  const candidates = passing.map((x): TrendingCandidate => {
-    const pool: PoolData = {
-      address: x.pool as string,
-      name: null,
-      dexId: x.dexId ?? null,
-      createdAt: x.createdAt ?? null,
-      priceUsd: x.priceUsd ?? null,
-      reserveUsd: x.reserveUsd ?? null,
-      marketCapUsd: null,
-      fdvUsd: null,
-      priceChangeH1: null,
-      priceChangeH24: null,
-      volumeH24: null,
-      uniqueTradersH24: null,
-      buysH24: null,
-      sellsH24: null,
-    };
-    const trending = (x.sources ?? []).some((s) => typeof s.tag === 'string' && s.tag.startsWith('trend-'));
-    return {
-      mint: x.mint as string,
-      symbol: x.symbol ?? null,
-      name: x.name ?? null,
-      discoveryPool: pool,
-      discoverySource: trending ? 'trending_pools' : 'new_pools',
-      discoveryFetchedAt: latest.fetchedAt ?? nowIso,
-      discoveryPoolAddress: x.pool as string,
-      alsoInOtherSource: false,
-      trendingRank: null,
-      imageUrl: x.imageUrl ?? null,
-      firstSeenAt: nowIso,
-    };
-  });
+  const candidates = passing.map((x) => listTokenCandidate(x, latest.fetchedAt ?? nowIso, nowIso));
   return { candidates, note: `${candidates.length} from the Guardian list` };
+}
+
+/**
+ * The new-pair funnel's short list (written by the previous cycle),
+ * top N. Empty when missing or older than the config allows.
+ */
+export function funnelCandidates(stateDir: string, cfg: P4Config, nowMs: number): { candidates: TrendingCandidate[]; note: string } {
+  const l = readFunnelLatest(stateDir, nowMs, cfg.universe.funnelMaxAgeMinutes * 60_000);
+  if (!l) return { candidates: [], note: 'no fresh funnel short list' };
+  const nowIso = new Date(nowMs).toISOString();
+  const candidates = l.shortList
+    .filter((x) => typeof x.mint === 'string' && typeof x.pool === 'string')
+    .slice(0, cfg.universe.funnelTop)
+    .map((x) => listTokenCandidate({ ...x, pass: true }, l.at, nowIso));
+  return { candidates, note: `${candidates.length} from the new-pair funnel` };
+}
+
+/** p4 lane candidates: the funnel's top N, then the Guardian list's top N (one per mint), with where each came from. */
+export function p4LaneCandidates(stateDir: string, cfg: P4Config, nowMs: number): { candidates: TrendingCandidate[]; sources: Map<string, 'funnel' | 'guardian'>; note: string } {
+  const f = funnelCandidates(stateDir, cfg, nowMs);
+  const g = guardianListCandidates(stateDir, cfg, nowMs);
+  const sources = new Map<string, 'funnel' | 'guardian'>();
+  const candidates: TrendingCandidate[] = [];
+  for (const [list, src] of [[f.candidates, 'funnel'], [g.candidates, 'guardian']] as const) {
+    for (const c of list) {
+      if (sources.has(c.mint)) continue;
+      sources.set(c.mint, src);
+      candidates.push(c);
+    }
+  }
+  return { candidates, sources, note: `${f.note}; ${g.note}` };
+}
+
+function listTokenCandidate(x: ListToken, fetchedAt: string, nowIso: string): TrendingCandidate {
+  const pool: PoolData = {
+    address: x.pool as string,
+    name: null,
+    dexId: x.dexId ?? null,
+    createdAt: x.createdAt ?? null,
+    priceUsd: x.priceUsd ?? null,
+    reserveUsd: x.reserveUsd ?? null,
+    marketCapUsd: null,
+    fdvUsd: null,
+    priceChangeH1: null,
+    priceChangeH24: null,
+    volumeH24: null,
+    uniqueTradersH24: null,
+    buysH24: null,
+    sellsH24: null,
+  };
+  const trending = (x.sources ?? []).some((s) => typeof s.tag === 'string' && s.tag.startsWith('trend-'));
+  return {
+    mint: x.mint as string,
+    symbol: x.symbol ?? null,
+    name: x.name ?? null,
+    discoveryPool: pool,
+    discoverySource: trending ? 'trending_pools' : 'new_pools',
+    discoveryFetchedAt: fetchedAt,
+    discoveryPoolAddress: x.pool as string,
+    alsoInOtherSource: false,
+    trendingRank: null,
+    imageUrl: x.imageUrl ?? null,
+    firstSeenAt: nowIso,
+  };
 }
 
 // ---------------------------------------------------------------- evaluation
@@ -155,8 +192,8 @@ export interface P4Inputs {
   oldest: { address: string; createdAt: string | null } | null;
   info: TokenInfo | null;
   launch: LaunchFeatures | null;
-  /** 'guardian' = from the Guardian list, 'live' = the live radar's own token. */
-  source: 'guardian' | 'live';
+  /** 'funnel' = the new-pair funnel's short list, 'guardian' = the Guardian list, 'live' = the live radar's own token. */
+  source: 'funnel' | 'guardian' | 'live';
 }
 
 export interface P4Check {

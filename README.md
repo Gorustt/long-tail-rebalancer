@@ -372,7 +372,10 @@ limits) and are not changed after seeing data.
   audit runs beside the locked one and changes none of its flags. It
   takes candidates from Guardian's own list, never flags below 50%
   confidence, adds holder, developer and launch (sniper and bundle)
-  checks, and gives each preset its own kind of token. Its rules hash
+  checks, and gives each preset its own kind of token. A 4-stage
+  new-pair filter (alive, safe, organic, ranked) feeds it pairs under
+  24h old and logs the pairs each stage drops next to the ones it keeps,
+  so each stage has to show it catches more rugs. Its rules hash
   is anchored on devnet before it writes a flag, and it is compared
   with GeckoTerminal trending after costs. The audit also found an
   ordering regression in the locked flag step, recorded in the

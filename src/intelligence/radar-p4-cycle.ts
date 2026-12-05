@@ -52,6 +52,8 @@ export async function runP4Cycle(args: {
   nowMs: number;
   allowCalls: boolean;
   candidatesNote?: string;
+  /** Where each extra-lane token came from (default 'guardian'). */
+  extraSources?: Map<string, 'funnel' | 'guardian'>;
 }): Promise<P4CycleResult> {
   const { client, stateDir, run, cfg, sha256, radarConfig, nowMs } = args;
   const dir = p4Dir(stateDir);
@@ -60,11 +62,11 @@ export async function runP4Cycle(args: {
   if (args.candidatesNote) notes.push(args.candidatesNote);
   const res: P4CycleResult = { locked: null, tokens: 0, flags: 0, blocks: 0, written: 0, launchCalls: 0, outcomesChecked: 0, notes, flagged: [] };
 
-  // 1. Inputs: the Guardian-list lane, then the live radar's own tokens.
+  // 1. Inputs: the extra lane (funnel short list, Guardian list), then the live radar's own tokens.
   const info = readTokenInfo(stateDir);
   const inputs: P4Inputs[] = [];
   for (const e of run.extra ?? []) {
-    inputs.push({ ...e, info: info[e.token.mint] ?? null, launch: null, source: 'guardian' });
+    inputs.push({ ...e, info: info[e.token.mint] ?? null, launch: null, source: args.extraSources?.get(e.token.mint) ?? 'guardian' });
   }
   if (cfg.universe.includeLiveRadar) {
     const seen = new Set(inputs.map((i) => i.token.mint));

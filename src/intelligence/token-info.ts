@@ -143,11 +143,12 @@ export function readTokenInfo(stateDir: string): Record<string, TokenInfo> {
  * failed mint keeps its older entry. Returns the number of calls made.
  */
 export async function refreshTokenInfo(
-  client: CoinGeckoClient,
+  client: Pick<CoinGeckoClient, 'get'>,
   stateDir: string,
   mints: string[],
   nowMs: number,
   maxCalls: number = MAX_CALLS_PER_CYCLE,
+  ttlMs: number = TTL_MS,
 ): Promise<{ calls: number; updated: number }> {
   const cache = readTokenInfo(stateDir);
   let calls = 0;
@@ -158,7 +159,7 @@ export async function refreshTokenInfo(
     if (seen.has(mint) || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) continue;
     seen.add(mint);
     const prev = cache[mint];
-    if (prev && nowMs - Date.parse(prev.fetchedAt) < TTL_MS) continue;
+    if (prev && nowMs - Date.parse(prev.fetchedAt) < ttlMs) continue;
     calls += 1;
     try {
       const body = await client.get(`/onchain/networks/solana/tokens/${mint}/info`);

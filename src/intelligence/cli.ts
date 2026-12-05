@@ -59,7 +59,8 @@ import { appendSnapshotRows } from './snapshots';
 import { appendUniverseRows } from './universe';
 import { appendFlagRows, sha256Hex } from './flags';
 import { checkOpenOutcomes } from './outcomes';
-import { loadP4Config, guardianListCandidates, readP4History, P4Config, P4_CONFIG_PATH } from './radar-p4';
+import { loadP4Config, p4LaneCandidates, readP4History, P4Config, P4_CONFIG_PATH } from './radar-p4';
+import { runFunnel, type FunnelResult } from './funnel';
 import { runP4Cycle, P4CycleResult } from './radar-p4-cycle';
 import type { TrendingCandidate } from './fetch';
 import { loadRealVolumeConfig } from './real-volume';
@@ -442,12 +443,14 @@ export async function runRadarCommand(
   // only turns the lane off.
   let p4: { cfg: P4Config; sha256: string } | null = null;
   let p4Extra: TrendingCandidate[] = [];
+  let p4Sources = new Map<string, 'funnel' | 'guardian'>();
   let p4Note = '';
   if (opts.p4 === true) {
     try {
       p4 = loadP4Config(path.join(process.cwd(), P4_CONFIG_PATH));
-      const g = guardianListCandidates(stateDir, p4.cfg, nowMs);
+      const g = p4LaneCandidates(stateDir, p4.cfg, nowMs);
       p4Extra = g.candidates;
+      p4Sources = g.sources;
       p4Note = g.note;
     } catch (err) {
       console.warn(`WARNING: radar p4 config not loaded: ${(err as Error).message}`);
@@ -575,6 +578,7 @@ export async function runRadarCommand(
           nowMs,
           allowCalls: !(run.quotaCheck && isOverSlowCeiling(run.quotaCheck)),
           candidatesNote: p4Note,
+          extraSources: p4Sources,
         });
         p4Flagged = r.flagged;
         console.log(
@@ -637,6 +641,32 @@ export async function runRadarCommand(
         // megafilter), a transparent pre-rank, and three baskets logged
         // for the test against GeckoTerminal trending and the live
         // radar. About 4-8 calls a cycle. Changes no flag or decision.
+        // New-pair funnel (radar p4-v1, TEST MODE, owner 2026-12-05
+        // "Bangun"): new pairs -> alive -> safe -> organic -> top 8,
+        // with per-stage counts and dropped-vs-kept samples for the
+        // shadow test. At most funnel.maxCallsPerCycle calls; its short
+        // list feeds the next cycle's p4 lane. Changes no locked flag.
+        let funnel: FunnelResult | null = null;
+        if (p4) {
+          try {
+            funnel = await runFunnel({
+              client,
+              stateDir,
+              nowMs,
+              cfg: p4.cfg.funnel,
+              rv: loadRealVolumeConfig(path.join(process.cwd(), 'config', 'real-volume.json')).config,
+              version: p4.cfg.version,
+              sha256: p4.sha256,
+              bodies: trendBodies,
+            });
+            const c = funnel.counts;
+            console.log(
+              `New-pair funnel ${p4.cfg.version} (test, ${funnel.mode}): ${c.universe} new pairs -> ${c.alive} alive -> ${c.safe} safe -> ${c.organic} organic -> ${c.short} short list; not checked ${c.notChecked.alive}/${c.notChecked.safe}/${c.notChecked.organic}; ${funnel.calls} call(s)${funnel.notes.length ? `; ${funnel.notes.join('; ')}` : ''}`,
+            );
+          } catch (err) {
+            console.warn(`WARNING: new-pair funnel failed: ${(err as Error).message}`);
+          }
+        }
         try {
           const dc = loadDiscoveryConfig(path.join(process.cwd(), 'config', 'discovery.json'));
           const ds = await runDiscoveryShadow(client, stateDir, nowMs, {
@@ -651,6 +681,7 @@ export async function runRadarCommand(
               confidence: t.opportunity?.confidence ?? null,
             })),
             p4: p4Flagged,
+            funnel: funnel ? { baskets: funnel.baskets, caps: funnel.caps } : undefined,
           });
           console.log(`Discovery ${dc.cfg.version} (shadow): ${ds.universe} tokens, ${ds.passed} pass, ${ds.picks} picks, ${ds.marks} marks, ${ds.calls} call(s)${ds.skipped.length ? `; skipped: ${ds.skipped.join('; ')}` : ''}`);
         } catch (err) {
