@@ -631,11 +631,12 @@ export async function runRadarCommand(
         const flagged = run.flagRows.map((f) => f.mint);
         const ti = await refreshTokenInfo(client, stateDir, [...trendingFirst, ...flagged], nowMs);
         console.log(`Token info: ${ti.updated} refreshed with ${ti.calls} call(s)`);
-        // GeckoTerminal's trending lists for 5m, 1h and 6h (3 calls),
-        // shown on the Radar as GeckoTerminal ranks them.
+        // GeckoTerminal's trending lists for 5m, 1h, 6h and 24h (4 calls,
+        // shared with the funnel and discovery below), shown on the Radar
+        // as GeckoTerminal ranks them.
         const trendBodies = new Map<string, unknown>();
         const tw = await refreshTrendingWindows(client, stateDir, nowMs, (d, b) => trendBodies.set(d, b));
-        console.log(`Trending 5m/1h/6h: ${tw.lists} list(s) with ${tw.calls} call(s)`);
+        console.log(`Trending 5m/1h/6h/24h: ${tw.lists} list(s) with ${tw.calls} call(s)`);
         // Discovery v2 (dsc-v1, SHADOW, owner 2026-12-05 "a precise,
         // solid radar"): wider universe (trending 5m/1h/6h/24h +
         // megafilter), a transparent pre-rank, and three baskets logged

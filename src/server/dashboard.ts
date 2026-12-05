@@ -111,12 +111,13 @@ export interface RadarData {
   tokens: RadarToken[];
   counts: { tracked: number; runners: number; blocks: number };
   /**
-   * GeckoTerminal's trending lists for 5m, 1h and 6h, in its order, as
-   * read this cycle (the 24h list is the tokens' trendingRank). A token
+   * GeckoTerminal's trending lists for 5m, 1h, 6h and 24h, in its order,
+   * as read this cycle (without a 24h list the Radar falls back to the
+   * tokens' trendingRank). A token
    * Guardian scored is matched by mint on the client; the rest show
    * GeckoTerminal's numbers with "Not scored yet".
    */
-  trending?: Partial<Record<'m5' | 'h1' | 'h6', { fetchedAt: string; items: (TrendItem & { name: string; nameUnverified: boolean })[] }>>;
+  trending?: Partial<Record<'m5' | 'h1' | 'h6' | 'h24', { fetchedAt: string; items: (TrendItem & { name: string; nameUnverified: boolean })[] }>>;
 }
 
 /** One flag (or block) in the 24h Replay, with its outcome and its hourly devnet anchor. */

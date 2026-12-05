@@ -249,18 +249,20 @@ export function readHot5m(stateDir: string): Hot5m | null {
 }
 
 /**
- * GeckoTerminal's trending lists for 5m, 1h and 6h
- * (trending_pools?duration=..., one call each a cycle; the 24h list is
- * the radar's own discovery). Stored as GeckoTerminal ranks them, with
+ * GeckoTerminal's trending lists for 5m, 1h, 6h and 24h
+ * (trending_pools?duration=..., one call each a cycle; the bodies are
+ * shared with the funnel and discovery, which read the same four lists,
+ * so the 24h list costs no extra call). Stored as GeckoTerminal ranks them, with
  * each pool's own numbers, so the Radar can show the same lists a
  * GeckoTerminal user sees and put Guardian's scores next to the tokens
  * it scored. Display only. Also rewrites trending-5m.json (Hot 5m).
  */
-export type TrendWindow = 'm5' | 'h1' | 'h6';
+export type TrendWindow = 'm5' | 'h1' | 'h6' | 'h24';
 export const TREND_WINDOWS: { key: TrendWindow; duration: string }[] = [
   { key: 'm5', duration: '5m' },
   { key: 'h1', duration: '1h' },
   { key: 'h6', duration: '6h' },
+  { key: 'h24', duration: '24h' },
 ];
 
 export interface TrendItem {
@@ -333,7 +335,7 @@ export async function refreshTrendingWindows(
   client: CoinGeckoClient,
   stateDir: string,
   nowMs: number,
-  /** Receives each list body as read ('5m', '1h', '6h'), so discovery can reuse it at no extra call. */
+  /** Receives each list body as read ('5m', '1h', '6h', '24h'), so discovery can reuse it at no extra call. */
   onBody?: (duration: string, body: unknown) => void,
 ): Promise<{ calls: number; lists: number }> {
   const at = new Date(nowMs).toISOString();
@@ -357,7 +359,7 @@ export async function refreshTrendingWindows(
   }
   fs.mkdirSync(stateDir, { recursive: true });
   const tmp = trendingWindowsPath(stateDir) + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify({ source: '/onchain/networks/solana/trending_pools?duration=5m|1h|6h', lists: out }) + '\n');
+  fs.writeFileSync(tmp, JSON.stringify({ source: '/onchain/networks/solana/trending_pools?duration=5m|1h|6h|24h', lists: out }) + '\n');
   fs.renameSync(tmp, trendingWindowsPath(stateDir));
   return { calls, lists };
 }

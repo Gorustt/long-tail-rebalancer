@@ -143,3 +143,30 @@ test('parseTokenInfo: developer wallet kept only as a Solana address; launches c
   assert.equal(counts.get(M('E')), 1);
   assert.equal(counts.size, 2);
 });
+
+test('refreshTrendingWindows: reads the 5m, 1h, 6h and 24h lists once each and hands every body on for reuse', async () => {
+  const { refreshTrendingWindows, readTrendingWindows } = await import('../src/intelligence/token-info');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twin-'));
+  const seen: string[] = [];
+  const body = (n: number) => ({
+    data: Array.from({ length: n }, (_, i) => ({
+      attributes: { address: 'P'.repeat(43) + 'ABCDEFGHJKLMNPQRSTUVWXYZ'[i], base_token_price_usd: '0.01', price_change_percentage: { h1: '1', h24: '2' } },
+      relationships: { base_token: { data: { id: 'solana_' + 'M'.repeat(43) + 'ABCDEFGHJKLMNPQRSTUVWXYZ'[i] } } },
+    })),
+  });
+  const client = new CoinGeckoClient({
+    async get(p: string, q?: Record<string, string>) {
+      seen.push(`${p}?${q?.duration}`);
+      return { status: 200, body: body(q?.duration === '24h' ? 20 : 5) };
+    },
+  } as CoinGeckoTransport);
+  const bodies = new Map<string, unknown>();
+  const r = await refreshTrendingWindows(client, dir, Date.parse('2026-12-05T16:00:00.000Z'), (d, b) => bodies.set(d, b));
+  assert.deepEqual([r.calls, r.lists], [4, 4]);
+  assert.deepEqual(seen.map((s) => s.split('?')[1]), ['5m', '1h', '6h', '24h']);
+  assert.deepEqual([...bodies.keys()], ['5m', '1h', '6h', '24h'], 'the funnel and discovery reuse all four bodies, so the 24h list costs no extra call');
+  const lists = readTrendingWindows(dir);
+  assert.equal(lists.h24?.items.length, 20);
+  assert.deepEqual(lists.h24?.items.slice(0, 2).map((i) => i.rank), [1, 2]);
+  assert.equal(lists.m5?.items.length, 5);
+});
