@@ -52,10 +52,15 @@ jobs:
             for f in meta radar prices flags backtest decisions config; do
               git show "FETCH_HEAD:snapshot/$f.json" > "_pages/snapshot/$f.json" 2>/dev/null || rm -f "_pages/snapshot/$f.json"
             done
-            # All or nothing: a partial snapshot is worse than none.
+            # All or nothing for the 7 core files: a partial snapshot is worse than none.
             if [ "$(ls _pages/snapshot | wc -l)" != "7" ]; then
               echo "Snapshot on guardian-data is incomplete; deploying without the bundled copy."
               rm -rf _pages/snapshot
+            else
+              # Optional extras (token pages; Guardian Watch): copied when the data branch has them.
+              for f in pages watch; do
+                git show "FETCH_HEAD:snapshot/$f.json" > "_pages/snapshot/$f.json" 2>/dev/null || rm -f "_pages/snapshot/$f.json"
+              done
             fi
           else
             echo "No guardian-data branch yet; the page will read it once the collector has run."
@@ -71,6 +76,7 @@ jobs:
             if [ -d _pages/snapshot ]; then
               printf '%s\n' 'd ./snapshot'
               for f in backtest config decisions flags meta prices radar; do printf 'f ./snapshot/%s.json\n' "$f"; done
+              for f in pages watch; do if [ -f "_pages/snapshot/$f.json" ]; then printf 'f ./snapshot/%s.json\n' "$f"; fi; done
             fi
           } | LC_ALL=C sort > /tmp/expected.txt
           (cd _pages && find . -mindepth 1 -printf '%y %p\n' | LC_ALL=C sort) > /tmp/actual.txt
