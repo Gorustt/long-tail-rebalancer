@@ -22,6 +22,7 @@ import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
 import { buildClient, resolveClient } from '../intelligence/cli';
 import { computeBacktest } from '../intelligence/backtest';
+import { readDiscovery } from '../intelligence/discovery-v2';
 import { readDecisions, readPages, readPriceHistory, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
 import { envString } from '../util/env';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
@@ -595,6 +596,11 @@ function handlePages(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, readPages(deps.stateDir));
 }
 
+/** Discovery v2 (dsc-v1, shadow): latest ranked universe and the basket test so far. */
+function handleDiscovery(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, readDiscovery(deps.stateDir));
+}
+
 function handleWatch(res: http.ServerResponse, deps: ServerDeps): void {
   try {
     sendJson(res, 200, buildWatchSnapshot(deps.stateDir, path.join(process.cwd(), 'config', 'watch.json')));
@@ -703,6 +709,10 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/api/pages') {
       handlePages(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/discovery') {
+      handleDiscovery(res, deps);
       return;
     }
     if (method === 'GET' && pathname === '/api/watch') {
