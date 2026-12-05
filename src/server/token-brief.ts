@@ -240,17 +240,17 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
     if (!p) continue;
     const title = name.charAt(0).toUpperCase() + name.slice(1);
     if (v.failedOn === 'opportunity' && isNum(t.opportunity)) {
-      changes.push(`${title} needs Opportunity ${p.opportunityMin}; it is ${Math.round(t.opportunity * 10) / 10} now`);
+      changes.push(`${title} wants an upside score of ${p.opportunityMin}; it has ${Math.round(t.opportunity * 10) / 10} now`);
     } else if (v.failedOn === 'safety' && isNum(t.safety)) {
-      changes.push(`${title} needs Safety ${p.safetyMin}; it is ${Math.round(t.safety * 10) / 10} now`);
+      changes.push(`${title} wants a safety score of ${p.safetyMin}; it has ${Math.round(t.safety * 10) / 10} now`);
     }
   }
   for (const c of t.safetyCaps ?? []) {
-    if (/under \d+h old/.test(c)) changes.push('The young-pool cap on Safety lifts once the pool is 24h old');
-    else if (/bonding curve/.test(c)) changes.push('The bonding-curve cap on Safety lifts when the token graduates to a DEX pool');
-    else if (/checks ran/.test(c)) changes.push('Safety can rise when the checks that did not run come in (see Not checked)');
+    if (/under \d+h old/.test(c)) changes.push('Safety can rise once the pool is a day old (young pools are capped)');
+    else if (/bonding curve/.test(c)) changes.push('Safety can rise once the token leaves its launchpad for a normal pool');
+    else if (/checks ran/.test(c)) changes.push('Safety can rise once the checks that could not run come in');
   }
-  if (t.lowConfidence) changes.push('Guardian judges only when Safety and Opportunity confidence are both 50 or more');
+  if (t.lowConfidence) changes.push('Guardian answers once at least half of its safety checks and half of its upside checks can run');
 
   // Today's trending peers.
   const peerSet = peers.filter((p) => p.mint !== t.mint && isNum(p.trendingRank));
@@ -259,18 +259,18 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
     const vals = theirs.filter(isNum);
     const med = median(vals);
     if (mine === null || med === null || vals.length < 3) return;
-    peerLines.push(`${label} ${fmt(mine)} vs ${fmt(med)} median of ${vals.length} trending tokens`);
+    peerLines.push(`${label}: ${fmt(mine)}; a typical trending token has ${fmt(med)}`);
   };
-  cmp('Liquidity', isNum(t.liquidityUsd) ? t.liquidityUsd : null, peerSet.map((p) => p.liquidityUsd), fmtUsd);
+  cmp('Money in the pool', isNum(t.liquidityUsd) ? t.liquidityUsd : null, peerSet.map((p) => p.liquidityUsd), fmtUsd);
   cmp('Holders', holders, peerSet.map((p) => (isNum(p.holders) ? p.holders : p.info?.holdersCount ?? null)), int);
   cmp('Safety', isNum(t.safety) ? t.safety : null, peerSet.map((p) => (p.lowConfidence ? null : p.safety)), (n) => String(Math.round(n * 10) / 10));
 
   // What Guardian would watch after you buy (fade rules of the config, with this token's levels).
   const f = cfg.opportunity.fade;
   const watch: string[] = [];
-  if (isNum(t.liquidityUsd)) watch.push(`Liquidity falls ${Math.abs(f.liquidityDownPct)}%, below ${fmtUsd(t.liquidityUsd * (1 + f.liquidityDownPct / 100))}`);
+  if (isNum(t.liquidityUsd)) watch.push(`Money in the pool drops ${Math.abs(f.liquidityDownPct)}%, under ${fmtUsd(t.liquidityUsd * (1 + f.liquidityDownPct / 100))}`);
   if (isNum(t.priceUsd)) watch.push(`Price falls ${Math.abs(f.priceVsPeakPct)}% from its peak (by ${fmtUsd(t.priceUsd * (1 + f.priceVsPeakPct / 100))} at the latest)`);
-  watch.push(`Volume falls ${f.volumeDownPolls} cycles in a row`);
+  watch.push(`Trading volume drops ${f.volumeDownPolls} checks in a row`);
   if (holders !== null) watch.push(`Holder count starts falling (now ${int(holders)})`);
   if (isNum(top1)) watch.push(`One wallet climbs above ${cfg.safety.thresholds.topHolderMediumPct}% (now ${pct(top1)})`);
 
@@ -321,8 +321,8 @@ export function buildTokenBrief(t: BriefToken, peers: BriefToken[], cfg: RadarCo
   d('Socials', info ? (info.hasSocials ? [links?.websites.length ? 'website' : null, links?.twitter ? 'X' : null, links?.telegram ? 'Telegram' : null, links?.discord ? 'Discord' : null].filter(Boolean).join(', ') || 'Listed' : 'None listed') : null, 'CoinGecko token info');
   d('Trending rank', isNum(t.trendingRank) ? `#${t.trendingRank}` : null, 'GeckoTerminal');
   d(
-    'Safety before the p3 screen',
-    t.safetyRaw ? `${Math.round(t.safetyRaw.score * 10) / 10} (confidence ${Math.round(t.safetyRaw.confidence * 10) / 10})` : null,
+    'Safety before Guardian\'s caps',
+    t.safetyRaw ? `${Math.round(t.safetyRaw.score * 10) / 10} (${Math.round(t.safetyRaw.confidence)}% checked)` : null,
     'Guardian',
   );
 
