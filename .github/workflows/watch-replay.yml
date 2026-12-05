@@ -73,6 +73,20 @@ jobs:
           npm ci
           npm run build
 
+      - name: Pre-register the rules on devnet (memo with the rules sha256)
+        if: steps.gate.outputs.ok == 'true'
+        env:
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -euo pipefail
+          if [ -z "$DEVNET_KEYPAIR_JSON" ]; then echo "no devnet keypair — rules memo skipped"; exit 0; fi
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-rules.json"
+          umask 077
+          printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"
+          DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/register-cli.js || true
+          rm -f "$KEYFILE"
+
       - name: Replay
         if: steps.gate.outputs.ok == 'true'
         env:

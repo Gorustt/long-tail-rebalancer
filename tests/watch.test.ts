@@ -14,7 +14,7 @@ import {
 import { appendWatchLog, readWatchLog, readWatchState, verifyWatchLog, WatchLogRow } from '../src/watch/store';
 import { exitCostPct, formatAlert, safeText, sendTelegramAlert } from '../src/watch/alert';
 import { applyHandoffCommand, parseHandoffCommand, pollHandoff, readHandoff, MAX_HANDOFF_TOKENS } from '../src/watch/handoff';
-import { MinuteCandle, replayOne, summarize, wilson } from '../src/watch/replay';
+import { MinuteCandle, netUsd, replayOne, sideCost, summarize, wilson } from '../src/watch/replay';
 import { runWatch, RunDeps } from '../src/watch/run';
 import { anchorDue, watchMemoText } from '../src/watch/anchor';
 import { buildWatchSnapshot } from '../src/watch/export';
@@ -374,7 +374,7 @@ test('replay: a steady runner gets no EXIT and counts as a non-rug', () => {
   const flagTs = '2026-12-05T00:00:00.000Z';
   const start = Date.parse(flagTs) / 1000;
   const closes = Array.from({ length: 360 }, (_, i) => 1 + i / 100);
-  const row = replayOne({ mint: MINT, symbol: 'G', flagTs, pool: 'P', outcome: 'RUN', candles: candles(start, closes) }, cfg.config, 15);
+  const row = replayOne({ mint: MINT, symbol: 'G', flagTs, pool: 'P', outcome: 'RUN', liquidityUsd: 50_000, candles: candles(start, closes) }, cfg.config, 15);
   assert.equal(row.exitAtMin, null);
   const s = summarize([row], 15);
   assert.deepEqual([s.falseAlarm.k, s.falseAlarm.n], [0, 1]);
@@ -425,4 +425,21 @@ test('replay: targets come from every day of the flag log, one per token, earlie
     [MINT, '2026-12-03T10:00:00.000Z'],
     [MINT2, '2026-12-04T21:00:00.000Z'],
   ]);
+});
+
+test('replay: costs come off every trade, and the stop-loss baseline uses the same cadence', () => {
+  // $100 into a $50k pool and straight back out at the same price loses impact + fees both ways.
+  assert.ok(Math.abs(sideCost(100, 50_000, 0.0035) - (100 / 25_100 + 0.0035)) < 1e-12);
+  const back = netUsd(100, 1, 1, 50_000, 0.0035);
+  assert.ok(back < 100 && back > 98.5);
+  assert.equal(sideCost(100, null, 0.0035), 0.0035);
+  const flagTs = '2026-12-05T00:00:00.000Z';
+  const start = Date.parse(flagTs) / 1000;
+  // Down 40% over an hour, then a full recovery: the stop sells low, holding gets it back.
+  const closes = [...Array.from({ length: 60 }, (_, i) => 1 - (0.4 * i) / 60), ...Array.from({ length: 120 }, (_, i) => 0.6 + (0.6 * i) / 120)];
+  const row = replayOne({ mint: MINT, symbol: 'S', flagTs, pool: 'P', outcome: 'RUN', liquidityUsd: 50_000, candles: candles(start, closes) }, cfg.config, 15, { windowMin: 180 });
+  assert.ok(row.stopAtMin !== null && (row.netStopUsd ?? 0) < (row.netHoldUsd ?? 0));
+  const s = summarize([row], 15);
+  assert.equal(s.status, 'too early to call');
+  assert.equal(s.returns.hold.n, 1);
 });

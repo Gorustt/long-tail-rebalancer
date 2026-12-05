@@ -52,7 +52,7 @@ never HOLD.
 
 ## Methodology (how we know it works)
 
-1. **Rules first, test second.** `config/watch.json` (w1) was written
+1. **Rules first, test second.** `config/watch.json` (w1) was committed
    before any replay ran. Its sha256 is stored on every log row and
    anchored on Solana devnet with the log tip, so a rule can't be changed
    after the fact without it showing. A change ships as w2 with a
@@ -63,14 +63,22 @@ never HOLD.
 3. **Metrics.**
    - Caught = EXIT fired at a check before that point.
    - False alarm = EXIT fired on a token that never rugged.
-   - Both carry a Wilson 95% interval and the real N.
-   - Also reported: median lead time, value kept vs held, and how many
-     exits cost a later 2×.
-4. **Stability.** The same rates are shown for the earlier half and the
-   later half of the flags (by flag time).
-5. **Out of sample.** The live alerts logged from the day the rules hash
+   - Both carry a Wilson 95% interval and the real N. With fewer than 30
+     rugs a check could warn on, the result reads "too early to call".
+   - Also reported: median lead time, when the rugs happened (minutes
+     after the flag), and how many exits cost a later 2×.
+4. **Money, with costs.** $100 per token, bought at the first minute
+   after the flag. Each way: price impact size/(liquidity/2 + size) from
+   the flag's liquidity (constant-product estimate at later prices), a
+   0.25% pool fee and a 0.1% network allowance. Compared with the same
+   costs: sell on Watch's EXIT, hold 24 h, and a plain −30% stop-loss.
+   This is the same cost model and reporting standard as Find and Entry.
+5. **Stability.** The same rates are shown for the earlier half and the
+   later half of the flags (by flag time). No parameter was tuned on
+   either half; w1 was fixed before the first replay.
+6. **Out of sample.** The live alerts logged from the day the rules hash
    is anchored on devnet are the true out-of-sample test.
-6. **Honest limits.**
+7. **Honest limits.**
    - The replay can only test the price rules. The past has minute
      prices but no liquidity, holder or developer history, so the live
      watch has six more signals than the replay.

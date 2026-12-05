@@ -18,7 +18,8 @@ import { num } from '../src/intelligence/fetch';
 import { loadWatchConfig } from '../src/watch/rules';
 import { MinuteCandle, ReplayInput, replayOne, summarize } from '../src/watch/replay';
 
-const WINDOW_MIN = 360;
+const WINDOW_MIN = 1440; // follow each position 24 h (rugs count in the first 6 h)
+const RUG_WINDOW_MIN = 360;
 
 function arg(argv: string[], name: string): string | undefined {
   const i = argv.indexOf(name);
@@ -70,7 +71,7 @@ export function replayTargets(stateDir: string, nowMs: number): Omit<ReplayInput
   }
   const byMint = new Map<string, Omit<ReplayInput, 'candles'>>();
   for (const f of flags) {
-    if (Date.parse(f.ts) + (WINDOW_MIN + 5) * 60_000 > nowMs) continue; // window not over yet
+    if (Date.parse(f.ts) + (RUG_WINDOW_MIN + 5) * 60_000 > nowMs) continue; // 6 h rug window not over yet
     const prev = byMint.get(f.mint);
     if (prev !== undefined && prev.flagTs <= f.ts) continue;
     const o = latest.get(f.flagId);
@@ -82,20 +83,32 @@ export function replayTargets(stateDir: string, nowMs: number): Omit<ReplayInput
       flagTs: f.ts,
       pool,
       outcome: o?.status ?? null,
+      liquidityUsd: f.liquidityUsd ?? null,
     });
   }
   return [...byMint.values()].sort((a, b) => a.flagTs.localeCompare(b.flagTs));
 }
 
 async function fetchCandles(client: CoinGeckoClient, pool: string, flagTs: string): Promise<MinuteCandle[]> {
-  const before = Math.floor(Date.parse(flagTs) / 1000) + WINDOW_MIN * 60 + 60;
-  const body = await client.get(`/onchain/networks/solana/pools/${pool}/ohlcv/minute`, {
-    aggregate: '1',
-    limit: String(WINDOW_MIN + 100),
-    before_timestamp: String(before),
-    currency: 'usd',
-  });
-  return parseMinuteOhlcv(body);
+  // 24 h of minute candles = 1,440 + 90 before the flag: two pages of up to 1,000.
+  const flagSec = Math.floor(Date.parse(flagTs) / 1000);
+  const fromSec = flagSec - 90 * 60;
+  const out = new Map<number, MinuteCandle>();
+  let before = Math.min(flagSec + WINDOW_MIN * 60 + 60, Math.floor(Date.now() / 1000));
+  for (let page = 0; page < 2 && before > fromSec; page += 1) {
+    const body = await client.get(`/onchain/networks/solana/pools/${pool}/ohlcv/minute`, {
+      aggregate: '1',
+      limit: '1000',
+      before_timestamp: String(before),
+      currency: 'usd',
+    });
+    const got = parseMinuteOhlcv(body);
+    if (got.length === 0) break;
+    for (const c of got) out.set(c.ts, c);
+    before = got[0].ts;
+    if (got.length < 1000) break; // no older trades
+  }
+  return [...out.values()].filter((c) => c.ts >= fromSec).sort((a, b) => a.ts - b.ts);
 }
 
 async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
@@ -116,15 +129,18 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
       inputs.push({ ...t, candles: [] });
     }
   }
-  const s15 = summarize(inputs.map((i) => replayOne(i, cfg.config, 15, WINDOW_MIN)), 15);
-  const s1 = summarize(inputs.map((i) => replayOne(i, cfg.config, 1, WINDOW_MIN)), 1);
+  const s15 = summarize(inputs.map((i) => replayOne(i, cfg.config, 15, { windowMin: WINDOW_MIN, rugWindowMin: RUG_WINDOW_MIN })), 15);
+  const s1 = summarize(inputs.map((i) => replayOne(i, cfg.config, 1, { windowMin: WINDOW_MIN, rugWindowMin: RUG_WINDOW_MIN })), 1);
   const result = {
     generatedAt: new Date(nowMs).toISOString(),
     rulesVersion: cfg.config.version,
     rulesHash: cfg.hash,
     windowMinutes: WINDOW_MIN,
+    rugWindowMinutes: RUG_WINDOW_MIN,
+    costs: 'Each way: price impact size/(liquidity/2 + size) on the flag liquidity (constant-product estimate at later prices), 0.25% pool fee, 0.1% network allowance. $100 per token.',
+    baselines: 'Hold 24 h; plain stop-loss at -30% from the buy, checked at the same cadence.',
     method:
-      'Buy at the first minute close after each radar flag; sell at the close of the first check where the w1 price rules say EXIT (only closed candles are used). Price rules only: liquidity, holder and developer history does not exist for the past, so the live watch has six more signals than this test.',
+      'Buy $100 at the first minute close after each radar flag; sell at the close of the first check where the w1 price rules say EXIT (only closed candles are used), else at 24 h. Price rules only: liquidity, holder and developer history does not exist for the past, so the live watch has six more signals than this test. No parameter was tuned on either half.',
     methodology: cfg.config.methodology ?? null,
     source: 'CoinGecko onchain /pools/{pool}/ohlcv/minute',
     fetchFailures: failed,
@@ -145,6 +161,24 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
       `replay every ${s.cadenceMin} min: ${s.judged}/${s.tokens} tokens judged; price rugs ${s.priceRugs}: exited before -80% ${s.rugsExitedBefore}, ` +
         `over before the first check ${s.rugsBeforeFirstCheck}, missed ${s.rugsMissed}; median kept on rugs ${fmt(s.medianKeptOnRugsPct)} vs held ${fmt(s.medianHeldOnRugsPct)}; ` +
         `median lead ${s.medianLeadMin ?? '-'} min; non-rug exits ${s.nonRugExits}/${s.nonRugs}; exits that cost a 2x ${s.exitsThatCostARun}`,
+    );
+  }
+  const money = (x: { meanUsd: number | null; medianUsd: number | null; totalUsd: number; n: number }): string =>
+    `total $${x.totalUsd} on $${x.n * 100} (mean $${x.meanUsd}, median $${x.medianUsd})`;
+  for (const s of [s15, s1]) {
+    console.log(
+      `replay every ${s.cadenceMin} min [${s.status}]: sell on EXIT ${money(s.returns.watch)}; hold 24h ${money(s.returns.hold)}; stop-loss -30% ${money(s.returns.stopLoss)}; ` +
+        `rug timing after flag: <=5 min ${s.rugTiming.within5}, 6-15 min ${s.rugTiming.within15}, 16-60 min ${s.rugTiming.within60}, later ${s.rugTiming.later}`,
+    );
+  }
+  // One line per token (public radar flags only), for the record.
+  for (const row of s15.rows) {
+    const r1 = s1.rows.find((x) => x.mint === row.mint);
+    const sym = (row.symbol ?? '?').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 12);
+    console.log(
+      `row ${row.flagTs.slice(5, 16)} ${sym} checker=${row.outcome ?? '-'} ` +
+        `rug@${row.rugAtMin ?? '-'} exit15@${row.exitAtMin ?? '-'} exit1@${r1?.exitAtMin ?? '-'} bottom=${row.bottomPct?.toFixed(0) ?? '-'}% ` +
+        `held=${row.heldPct?.toFixed(0) ?? '-'}% net15 watch/hold/stop=${row.netWatchUsd}/${row.netHoldUsd}/${row.netStopUsd}${row.note ? ` (${row.note})` : ''}`,
     );
   }
   console.log(`replay: ${client.callCount} CoinGecko calls, ${failed} fetch failures → ${path.relative(process.cwd(), out)}`);
