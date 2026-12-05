@@ -239,3 +239,11 @@ test('score breakdown: Safety points, caps and Upside parts add up, fading shown
   assert.equal(b.fade, -23.6);
   assert.equal(T.scoreBreakdown({ opportunity: 78.6, opportunityParts: [{ key: 'holderGrowth', score: 100 }, { key: 'age', score: 50 }] }).fade, 0);
 });
+
+test('site: app.js declares each top-level function once (a later copy would silently replace the first)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const src: string = require('fs').readFileSync(path.join(process.cwd(), 'src', 'dashboard', 'site', 'app.js'), 'utf8');
+  const names = [...src.matchAll(/^ {2}function (\w+)\(/gm)].map((m) => m[1]);
+  const dup = names.filter((n, i) => names.indexOf(n) !== i);
+  assert.deepEqual(dup, []);
+});

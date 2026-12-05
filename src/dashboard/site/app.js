@@ -483,7 +483,8 @@
         var card = b.decisionCard && b.decisionCard.verdict !== 'pending' ? decisionHtml(b.decisionCard) : '';
         get('radar').then(function (rd) {
           var t = findToken(q, rd.tokens || []);
-          done(md(text) + (t ? briefHtml(t, presetIn(q)) : '') + card);
+          // Answer first: the verdict and its numbers, then the AI's explanation.
+          done(t ? briefHtml(t, presetIn(q)) + '<div class="ai-text">' + md(text) + '</div>' + card : md(text) + card);
         }, function () { done(md(text) + card); });
       })
       .catch(function () { done('<p>Chat is busy, try again in a minute.</p>'); });
@@ -560,7 +561,11 @@
   function briefHtml(t, preset) {
     var b = t.brief || { reds: [], greens: [], changes: [], peers: [], watch: [], details: [], notChecked: t.notChecked || [] };
     var v = verdictLine(t, preset);
-    var h = '<div class="brief"><p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p><p class="small muted" style="margin:-4px 0 8px">' + esc(v.scores) + '</p>' + entrySlot(t.mint) + aiSlot(t.mint);
+    var chg = t.market ? t.market.chg24h : null;
+    var h = '<div class="brief"><p class="verdict-line ' + v.cls + '">' + esc(v.text) + '</p><p class="small muted" style="margin:-4px 0 8px">' + esc(v.scores) + '</p>' +
+      '<div class="mboxes">' + boxHtml('Price 24h', pctTxt(chg), TXT.riskCue('chg24h', chg)) + boxHtml('Pool money', usd(t.liquidityUsd), TXT.riskCue('liquidity', t.liquidityUsd)) +
+      boxHtml('Holders', isNum(t.holders) ? Math.round(t.holders).toLocaleString('en-US') : '\u2014', '') + boxHtml('Age', fmtAge(t.ageHours), '') + '</div>' +
+      entrySlot(t.mint) + aiSlot(t.mint);
     if (b.reds.length) h += '<h4>Why to be careful</h4>' + lineList(b.reds.slice(0, 3), 'red');
     if (b.greens.length) h += '<h4>What looks good</h4>' + lineList(b.greens.slice(0, 3), 'green');
     var half = Math.ceil(b.details.length / 2);
@@ -1515,12 +1520,6 @@
   function devnetTx(tx, label) { return tx ? '<a href="https://explorer.solana.com/tx/' + encodeURIComponent(tx) + '?cluster=devnet" target="_blank" rel="noopener">' + esc(label || 'devnet memo ↗') + '</a>' : ''; }
   function b58(x) { return typeof x === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(x); }
   function minsLeft(iso) { return Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 60000)); }
-  function usd(x) {
-    if (!isNum(x)) return '—';
-    if (x >= 1e6) return '$' + n1(x / 1e6) + 'M';
-    if (x >= 1e3) return '$' + n1(x / 1e3) + 'k';
-    return '$' + Math.round(x);
-  }
   function px(x) {
     if (!isNum(x) || x <= 0) return '—';
     if (x >= 1) return '$' + x.toFixed(2);
