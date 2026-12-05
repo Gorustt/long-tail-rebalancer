@@ -1,0 +1,10 @@
+{
+  "version": "sc1",
+  "comment": "Guardian danger-signal report card sc1 (P1-17). For each danger signal: how often tokens rugged with it vs without it, among every token Guardian checked (the Scoreboard's 'buy everything checked' group, same rug line: price fell 80% within 6 hours of first sight), with a Wilson 95% interval. A signal counts for a token only if Guardian recorded it in the same collector run that first saw the token (within toleranceMinutes), so nothing seen later is used. Below minN tokens on either side the card says 'Collecting data'. The card only reports; it never changes a verdict. A signal that clearly rugs more can only become a rule as a new radar version with a changelog, a backtest comparison and a devnet lock.",
+  "changelog": [
+    "sc1 (2026-12-05): first version. Signals are the danger rules already in use plus the trader checks from the review: top 10 over 30% without the pool, creator holds over 5%, mint or freeze not revoked, no socials, creator rugged before, wallets sharing a funder push the top 10 over 30%, Token-2022 trap. minN 30 per side, set in advance."
+  ],
+  "minN": 30,
+  "toleranceMinutes": 20,
+  "horizonHours": 6
+}

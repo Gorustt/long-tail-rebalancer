@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json', exitcheck: RAW + 'exitcheck.json', portfolio: RAW + 'portfolio.json', agent: RAW + 'agent.json' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json', holdings: RAW + 'holdings.json', explain: RAW + 'explain.json', activity: RAW + 'activity.json', exitcheck: RAW + 'exitcheck.json', portfolio: RAW + 'portfolio.json', agent: RAW + 'agent.json', signals: RAW + 'signals.json' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -853,9 +853,31 @@
       renderSbMini(p, hz, sb, min);
       el.innerHTML = '<h3>Scoreboard</h3><p class="muted small" style="margin:0 0 6px">If you had put $100 into each token when Guardian saw it and sold 6 hours later, 3% trading costs included:</p>' +
         '<p class="verdict-line ' + (p.allowed.done < min ? 'unknown' : p.vsBuyAll === 'better' ? 'allow' : p.vsBuyAll === 'worse' ? 'block' : '') + '">' + esc(verdict) + '</p>' + tbl + sb1Line + rvLine + cards +
-        '<p class="srcline">' + lock + live + ' · updated ' + esc(ago(sb.generatedAt)) + ' · prices: CoinGecko 15-minute candles · Data by CoinGecko API</p>';
+        '<p class="srcline">' + lock + live + ' · updated ' + esc(ago(sb.generatedAt)) + ' · prices: CoinGecko 15-minute candles · Data by CoinGecko API</p>' +
+        '<div id="signal-card"></div>';
       el.hidden = false;
+      renderSignalCard();
     }, function () { el.hidden = true; });
+  }
+
+  /* Danger-signal report card sc1: rug rate with vs without each signal, Wilson 95% interval. */
+  function renderSignalCard() {
+    var el = $('signal-card');
+    if (!el) return;
+    get('signals').then(function (d) {
+      if (!d || !d.rows || !d.rows.length) return;
+      var rate = function (r) { return r.n ? r.k + ' of ' + r.n + (isNum(r.pct) ? ' (' + n1(r.pct) + '%, ' + n1(r.lo) + '–' + n1(r.hi) + '%)' : '') : '—'; };
+      var word = { riskier: 'Rugs more', safer: 'Rugs less', 'no-clear-difference': 'No clear difference' };
+      var rows = d.rows.map(function (r) {
+        var st = r.status === 'collecting' ? 'Collecting data (' + (r.with.n + r.without.n) + ' measured)' : word[r.status];
+        return '<tr><td>' + esc(r.label) + '</td><td class="num">' + esc(rate(r.with)) + '</td><td class="num">' + esc(rate(r.without)) + '</td><td class="' + (r.status === 'riskier' ? 'down' : '') + '">' + esc(st) + '</td></tr>';
+      }).join('');
+      var props = d.rows.filter(function (r) { return r.proposal; }).map(function (r) { return '<li>' + esc(r.proposal) + '</li>'; }).join('');
+      el.innerHTML = '<h4 class="fc-h">Do the danger signals work?</h4><p class="small muted">Rugged = ' + esc(d.rugLine) + ', among every token Guardian checked. A verdict needs ' + int(d.minN) + ' tokens on each side.</p>' +
+        '<div class="sbt-wrap"><table class="sbt"><thead><tr><th>Signal</th><th class="num">Rugged with it</th><th class="num">Rugged without it</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+        (props ? '<ul class="plain small">' + props + '</ul>' : '') +
+        '<p class="srcline">Report only: it never changes a verdict. A new rule needs a new rules version, a changelog and a devnet lock. Updated ' + esc(ago(d.generatedAt)) + '.</p>';
+    }, function () {});
   }
 
   function snapshotAnswer(q) {

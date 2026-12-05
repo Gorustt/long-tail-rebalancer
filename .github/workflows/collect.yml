@@ -310,6 +310,10 @@ jobs:
         if: steps.data.outputs.ok == 'true'
         run: timeout 2m node dist/scripts/deployers.js --radar snapshot/radar.json --stateDir state --out snapshot/deployers.json || echo "deployer book failed (retried next run)"
 
+      - name: Danger-signal report card sc1 (rug rate with vs without each signal; report only)
+        if: steps.data.outputs.ok == 'true'
+        run: timeout 2m node dist/scripts/signal-card.js --radar snapshot/radar.json --stateDir state --out snapshot/signals.json || echo "signal card failed (retried next run)"
+
       - name: Exit check xc1 (Jupiter quote-only sells into SOL, after the rules lock)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -403,7 +407,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers signals; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"
