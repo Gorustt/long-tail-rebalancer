@@ -328,8 +328,7 @@
       '<div class="vside"><span class="vpill big ' + cls + '">' + esc(v.word || '\u2014') + '</span><small>Simulation only, not advice</small></div></div>' +
       '<p class="vreason">' + runParts(run, v.reason) + '</p>' +
       '<div class="mboxes">' + metricBox(run, 'pool.chg24h', 'Price 24h') + metricBox(run, 'pool.reserve', 'Pool money') + metricBox(run, 'pool.fdv', 'Market value') + metricBox(run, 'pool.age', 'Age') + '</div>' +
-      bsBar(runRaw(run, 'trades.buys'), runRaw(run, 'trades.sells'), 'last ' + (runRaw(run, 'trades.n') || '') + ' trades') +
-      '<p class="small muted ncalls">How Guardian checked: ' + n + ' CoinGecko calls, below</p>';
+      bsBar(runRaw(run, 'trades.buys'), runRaw(run, 'trades.sells'), 'last ' + (runRaw(run, 'trades.n') || '') + ' trades');
   }
   function renderRun(all) {
     var el = $('run');

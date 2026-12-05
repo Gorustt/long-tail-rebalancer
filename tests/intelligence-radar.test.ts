@@ -39,7 +39,7 @@ import { snapshotRowsForRun } from '../src/intelligence/snapshots';
 import { parseArgs, runRadarCommand, generateRunId } from '../src/intelligence/cli';
 import { QuotaGuard, type QuotaCheck } from '../src/analysis/quota';
 import { QuotaStore } from '../src/analysis/quota-store';
-import { findCycle, LOCK_GUARD_ENV } from '../src/intelligence/history';
+import { findCycle, LOCK_GUARD_ENV, validatePayload } from '../src/intelligence/history';
 
 const NOW = Date.parse('2026-12-02T10:30:00Z');
 
@@ -2732,6 +2732,8 @@ test('second look: a low-confidence token is read again, shown, never flagged', 
   assert.equal(run.snapshot.recheck?.[0].mint, x.mint);
   assert.ok(snapshotRowsForRun(run, 'r1').some((r) => r.mint === x.mint));
   assert.ok(buildCyclePayload(run, 'r1').observations.some((o) => o.mint === x.mint));
+  // The history accepts the cycle (a second-look row once failed every cycle here).
+  assert.deepEqual(validatePayload(buildCyclePayload(run, 'r1')), []);
   // Off by default: the same state, no second look.
   const off = await runRadar(new CoinGeckoClient(new StubTransport(stubRoutes())), { nowMs: NOW, stateDir: dir });
   assert.equal(off.recheck?.length ?? 0, 0);

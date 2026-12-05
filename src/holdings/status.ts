@@ -127,7 +127,7 @@ export function holdingStatus(inp: HoldingInputs, cfg: HoldingsConfig): StatusRe
   const RG = (x: number): Reason => ({ text: `You are ${x >= 0 ? 'up' : 'down'} ${Math.abs(Math.round(x))}% on your average buy price`, call: CALLS.pnl });
   const tt = inp.topTraders;
   const RT = (): Reason => ({
-    text: `${tt!.soldOut} of ${tt!.counted} top traders by profit sold out; ${tt!.holding} still hold it`,
+    text: `${tt!.soldOut} of ${tt!.counted} top traders by profit sold out; ${tt!.holding} still ${tt!.holding === 1 ? 'holds' : 'hold'} it`,
     call: CALLS.topTraders,
   });
   const RTh = (): Reason => ({
@@ -214,7 +214,8 @@ export function summarizeTopTraders(body: unknown, cfg: HoldingsConfig): Holding
   return {
     counted: rows.length,
     soldOut,
-    holding: rows.filter((t) => t.balance > 0).length,
+    // "Still holds" = kept more than a sold-out trader would (dust left after selling out is not holding).
+    holding: rows.filter((t) => t.balance > 0 && t.sellAmount < cfg.topTraders.soldOutShare * t.buyAmount).length,
     netBuyers: rows.filter((t) => t.buyAmount > t.sellAmount && t.balance > 0).length,
   };
 }

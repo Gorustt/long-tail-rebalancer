@@ -1710,7 +1710,8 @@ export function buildCyclePayload(run: RadarRun, runId: string): CyclePayload {
     generatedAt: run.generatedAt,
     observations,
     scores,
-    scoredMints: run.scored.map((t) => t.mint),
+    // Second-look tokens carry observation + score rows too, so they are scored mints here.
+    scoredMints: [...run.scored, ...(run.recheck ?? [])].map((t) => t.mint),
     orphanMints: [],
     failedMints: run.failedMints,
     errors: run.errors,
