@@ -1418,6 +1418,13 @@
     if (!x.unchecked && !(x.traps || []).length) li.unshift('<li>No trap extension found' + (x.extensions && x.extensions.length ? ' (has: ' + esc(x.extensions.slice(0, 4).join(', ')) + ')' : '') + '.</li>');
     return '<h3>Token-2022 check</h3><ul class="plain">' + li.join('') + '</ul><p class="srcline">Read from the token mint with Solana RPC.</p>';
   }
+  /* Deployer book dv1: the creator wallet's other launches and how they ended. */
+  function devBookHtml(t) {
+    var d = t.devBook;
+    if (!d) return '';
+    return '<h3>Creator history</h3><ul class="plain"><li class="' + (d.rugs && !d.shared ? 'down' : d.runs ? 'up' : '') + '">' + esc(d.text) + '.</li></ul>' +
+      '<p class="srcline">Creator wallet from CoinGecko token info, outcomes from Guardian\'s flag log (RUG: price -80% or liquidity -70% in 6h; RUN: 2x in 24h).</p>';
+  }
   function plainFacts(t, pool, age) {
     var out = [];
     var liq = pool ? pool.reserveUsd : t.liquidityUsd;
@@ -1463,7 +1470,7 @@
       '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Upside</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' + plainFacts(t, pool, age) +
       (pool ? '' : '<p class="srcline">Price, liquidity and age from the radar snapshot at ' + esc(fmtTime(t.ts)) + ' (GeckoTerminal via CoinGecko API).</p>') +
       (pool ? windowsHtml(pool) : '') +
-      securityHtml(t) + t22Html(t) + holdersHtml(t, pg) + rvSlot(t.mint) + gtHtml(t.info) +
+      securityHtml(t) + t22Html(t) + devBookHtml(t) + holdersHtml(t, pg) + rvSlot(t.mint) + gtHtml(t.info) +
       '<h3>Guardian presets</h3>' +
       PRESETS.map(function (p) {
         var pv = (t.presets || {})[p] || {};

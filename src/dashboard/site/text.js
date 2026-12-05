@@ -36,7 +36,8 @@
     't22:nonTransferable': 'the token can\'t be transferred or sold (Token-2022)',
     't22:defaultAccountStateFrozen': 'new wallets start frozen (Token-2022)',
     't22:pausable': 'the issuer can pause all transfers (Token-2022)',
-    't22:transferHook': 'every transfer runs the issuer\'s program (Token-2022)'
+    't22:transferHook': 'every transfer runs the issuer\'s program (Token-2022)',
+    'dev:rug-history': 'the creator\'s earlier token rugged'
   };
   function dangerText(code) {
     if (Object.prototype.hasOwnProperty.call(DANGER_TEXT, code)) return DANGER_TEXT[code];

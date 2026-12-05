@@ -1,0 +1,9 @@
+{
+  "version": "dv1",
+  "comment": "Guardian deployer book dv1 (P1-16). Every creator wallet CoinGecko reports (developer_address) is kept with each token it launched and that token's outcome from the flag log (RUN = 2x within 24h, RUG = price -80% or liquidity -70% within 6h). Kept for good, not 48 hours. A creator whose earlier token rugged is a danger signal: the token shows Avoid in every preset. Locked: the sha256 of this file is anchored on Solana devnet before any danger is applied; a change ships as a NEW version with a changelog line. The Scoreboard's recorded flags keep the locked radar rules until a later radar version adopts this signal.",
+  "changelog": [
+    "dv1 (2026-12-05): first version, written before any result was applied. One earlier RUG by the same creator wallet (outcome recorded before now, on another token) is enough, because a creator who rugged once can do it again at no cost. A wallet seen behind more than 30 launches is treated as a launchpad or shared address, not a person, and never marks a danger. Round numbers set in advance, not fitted to any outcome. Backtest comparison: see snapshot/deployers.json (flags whose creator had an earlier RUG, and how those flags ended)."
+  ],
+  "danger": { "minEarlierRugs": 1 },
+  "maxLaunchesForOnePerson": 30
+}
