@@ -1,19 +1,52 @@
 # Guardian AI
 
-**Guardian AI tells you why a token is dangerous before you buy.**
+**Guardian AI tells you why a Solana token is dangerous before you buy, and tells you to get out before the rug.**
 
-A Solana memecoin radar and chat agent. It reads today's trending and
-new pools from the CoinGecko API, checks each token on Solana, and
-gives it two scores, **Safety** and **Opportunity**, each with a
-confidence. Ask about any token in plain words: Guardian explains the
-scores, decides **allow / block** for your preset (**Safe / Balanced /
-Degen**) from a real Jupiter quote, and writes a timestamped decision
-receipt to Solana **devnet**. Simulation only: no mainnet trades, no
-real funds, ever.
+**Live demo (no install, no key): <https://gorustt.github.io/long-tail-rebalancer/>**
 
-Data by CoinGecko API.
+Demo video (under 3 min): _link added at submission_
 
-## Try it in 30 seconds (no install, no key)
+### Proof, from its own logs (5 Dec 2026, 19:00 UTC)
+
+- **Rugs within 6 hours of being seen:** Guardian's yes (Balanced) 0 of 6, "Not enough data" 2 of 17, buy everything it checked 18 of 115, CoinGecko trending 2 of 29. Too early to call: under 30 of Guardian's own picks have finished, so no win rate is claimed yet. Live numbers: the Scoreboard in the demo.
+- **Last 24 hours:** 8,635 pools read, 325 tokens scored, 63 flagged, 32 devnet receipts.
+- **Every rule locked on Solana devnet before use**, and every flag in a hash-chained log anchored hourly on devnet.
+
+Safety is a screening signal, not a guarantee. Simulation only, not financial advice: no mainnet trades, no real funds, ever. Data by CoinGecko API.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Radar\nCoinGecko trending + new pools] --> B[Scores\nSafety + Opportunity\n+ confidence]
+    B --> C[Flag log\nhash-chained,\nanchored hourly on devnet]
+    C --> D[Chat\nexplains from the\nradar's own data]
+    D --> E[Decision\nper preset\nJupiter quote-only]
+    E --> F[Devnet receipt\nguardian-decision sha256]
+```
+
+The model never scores or decides. Scores come from the radar,
+verdicts from the engine's locked rules (the versions are listed under
+"How we measure"), and the chat only explains them, quoting numbers from tool
+results. When the AI quota runs out, the chat still answers from the
+radar data instead of failing. Safety is a screening signal, not a
+guarantee.
+
+The dashboard is one page with no framework: about 70 KB of HTML, CSS
+and JavaScript (21 KB gzipped), system fonts and inline SVG icons. It
+works the same on a phone (bottom tabs) and a desktop.
+
+## What to try
+
+1. **Chat** opens on today's #1 trending token, checked live: a verdict, one reason, the key numbers and every CoinGecko call behind them. A short AI explanation sits under the verdict; the verdict itself always comes from Guardian's rules.
+2. **Radar**: today's trending first, then new pairs. Each row gives one word and one reason for your preset (Safe, Balanced or Degen). Tap a token for its page.
+3. **Strategy**: "Buy now, wait, or skip?" Every flagged token starts as Wait; 30 minutes later Guardian checks price, liquidity and buys vs sells and answers Buy now or Skip. This is entry timing, shown next to the preset verdict.
+4. **Wallet**: paste a Solana wallet and get Get out, Take profit, Careful or OK to hold per token, with the reasons. The public page shows a real wallet recorded hourly; any wallet works on the local server.
+
+The public page reads real data that the collector exports every 15 minutes on GitHub Actions. Under 50% of checks run, Guardian says "Not enough data" instead of guessing.
+
+<details><summary>More detail for the public page</summary>
+
 
 Open **<https://gorustt.github.io/long-tail-rebalancer/>**.
 
@@ -46,27 +79,8 @@ and Danger lists, and marked "Not enough data" everywhere else:
 Guardian answers "Not enough data" for them instead of guessing. The live AI
 chat and new devnet receipts need the local server below.
 
-## The one flow
 
-```mermaid
-flowchart LR
-    A[Radar\nCoinGecko trending + new pools] --> B[Scores\nSafety + Opportunity\n+ confidence]
-    B --> C[Flag log\nhash-chained,\nanchored hourly on devnet]
-    C --> D[Chat\nexplains from the\nradar's own data]
-    D --> E[Decision\nper preset\nJupiter quote-only]
-    E --> F[Devnet receipt\nguardian-decision sha256]
-```
-
-The model never scores or decides. Scores come from the radar,
-verdicts from the engine's locked rules (radar config `p3-v1`: the
-`p2-v2` thresholds plus the p3-v1 Safety screen; decision `d1-v2`), and the chat only explains them, quoting numbers from tool
-results. When the AI quota runs out, the chat still answers from the
-radar data instead of failing. Safety is a screening signal, not a
-guarantee.
-
-The dashboard is one page with no framework: about 70 KB of HTML, CSS
-and JavaScript (21 KB gzipped), system fonts and inline SVG icons. It
-works the same on a phone (bottom tabs) and a desktop.
+</details>
 
 ## Run it locally
 
@@ -543,6 +557,7 @@ the logs:
 | `COINGECKO_API_KEY` | secret | yes |
 | `COINGECKO_API_TIER` | variable (`pro` or `demo`) | recommended |
 | `DEVNET_KEYPAIR_JSON` | secret, devnet keypair only | optional (hourly devnet anchor) |
+| `CHAT_API_KEY` | secret (Gemini key, free tier) | optional (short AI explanations on the public page; at most 8 new calls per run, each reused for an hour) |
 | `SOLANA_MAINNET_RPC_URL` | secret | optional (read-only checks; a public RPC is used otherwise) |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | secrets | optional (Guardian Watch alerts to your own bot) |
 | `WATCH_WALLET` | secret | optional (a wallet for Guardian Watch, read-only) |

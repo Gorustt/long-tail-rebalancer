@@ -15,7 +15,9 @@ test('maskSymbols: every {mint, symbol} pair gets its display name, nested too',
     deep: { rows: [{ mint: M2, symbol: 'KINDELIA' }] },
     noMint: { symbol: 'PORNHUB' },
   });
-  assert.equal(out.targets[0].symbol, 'P***HUB');
+  assert.equal(out.targets[0].symbol, `P***HUB · ${M2.slice(0, 4)}`);
+  // Masking twice changes nothing (the collector masks before and after later steps).
+  assert.deepEqual(maskSymbols(out), out);
   assert.notEqual(out.caughtEarly[0].symbol, 'P=NIS');
   assert.equal(out.deep.rows[0].symbol, 'KINDELIA');
   // Without a mint the field is left as it is (it may not be a token name).
@@ -31,7 +33,7 @@ test('maskSnapshotDir: rewrites only files that change, keeps JSON valid', () =>
   const changed = maskSnapshotDir(dir);
   assert.deepEqual(changed, ['watch.json']);
   const w = JSON.parse(fs.readFileSync(path.join(dir, 'watch.json'), 'utf8'));
-  assert.equal(w.targets[0].symbol, 'S***COIN');
+  assert.equal(w.targets[0].symbol, `S***COIN · ${MINT.slice(0, 4)}`);
   assert.equal(fs.readFileSync(path.join(dir, 'bad.json'), 'utf8'), '{not json');
   assert.deepEqual(maskSnapshotDir(path.join(dir, 'missing')), []);
 });

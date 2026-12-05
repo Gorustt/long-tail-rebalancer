@@ -113,7 +113,18 @@
       return { word: 'Not enough data', cls: 'unknown', reason: miss ? 'Missing ' + miss + ', so Guardian won\'t guess' : conf !== null ? 'Only ' + r0(conf) + '% of the checks could run, so Guardian won\'t guess' : 'Too few checks could run, so Guardian won\'t guess' };
     }
     if (v.verdict === 'pass') return { word: 'Looks OK', cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Opportunity ' + r0(t.opportunity) };
-    return { word: 'Skip', cls: 'block', reason: reds.length ? reds[0].text : 'Scores under the ' + P + ' bar' };
+    var gap = presetGap(v);
+    return { word: 'Not for ' + P, cls: 'block', reason: gap || (reds.length ? reds[0].text : 'Scores under the ' + P + ' bar'), gap: gap };
+  }
+  /**
+   * Why a preset said no, in plain words, from the engine's own reason
+   * ("Opportunity 54 (confidence 80) < 60" -> "Upside 54, needs 60").
+   * Null when the reason has no score gap (a danger, missing data).
+   */
+  function presetGap(v) {
+    var m = v && /(Safety|Opportunity) ([\d.]+) \(confidence [\d.]+\) < ([\d.]+)/.exec(String(v.reason || ''));
+    if (!m) return null;
+    return (m[1] === 'Opportunity' ? 'Upside ' : 'Safety ') + r0(Number(m[2])) + ', needs ' + r0(Number(m[3]));
   }
   /**
    * A token read in its first minutes has no holder list on CoinGecko
@@ -197,11 +208,20 @@
    * Words for one Scoreboard "at flag → now" card (rules sb2). Every
    * field comes from the card itself; nothing is re-scored here.
    */
+  /**
+   * One score in words. Under 50% checked the number is not shown: a
+   * Safety 100 on 43% of the checks reads as safe when it is unknown.
+   */
+  function scoreWords(name, score, confidence) {
+    if (num(confidence) && confidence < 50) return name + ': not enough data (' + Math.round(confidence) + '% checked)';
+    if (!num(score)) return name + ': n/a';
+    return name + ' ' + Math.round(score) + ' (' + (num(confidence) ? Math.round(confidence) : '?') + '% checked)';
+  }
   function flagCardText(c) {
     var s = c && c.scores;
     var conf = function (x) { return num(x) ? Math.round(x) : '?'; };
     var atFlag = s && num(s.safety) && num(s.opportunity)
-      ? 'Safety ' + Math.round(s.safety) + ' (' + conf(s.safetyConfidence) + '% checked) · Upside ' + Math.round(s.opportunity) + ' (' + conf(s.opportunityConfidence) + '% checked)'
+      ? scoreWords('Safety', s.safety, s.safetyConfidence) + ' · ' + scoreWords('Upside', s.opportunity, s.opportunityConfidence)
       : 'Scores not recorded';
     var latestMs = c.latestAt ? Date.parse(c.latestAt) : NaN;
     var flagMs = c.ts ? Date.parse(c.ts) : NaN;
@@ -289,7 +309,7 @@
   }
 
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
-    rowVerdict: rowVerdict, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
+    rowVerdict: rowVerdict, presetGap: presetGap, scoreWords: scoreWords, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;
