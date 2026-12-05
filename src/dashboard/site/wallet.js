@@ -172,6 +172,11 @@
     return body;
   }
 
+  /** Guardian's exit page: Jupiter's swap box with the token preset; the user signs. */
+  function sellLink(mint) {
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(mint || ''))) return '';
+    return '<div class="gw-meta"><a href="exit.html?mint=' + encodeURIComponent(mint) + '" target="_blank" rel="noopener">Sell on Jupiter ↗</a> you connect your wallet and sign, Guardian never trades for you</div>';
+  }
   function targetHtml(t) {
     var sig = (t.signals || []).map(function (s) {
       return '<li>' + esc(s.detail || s.code) + '</li>';
@@ -188,7 +193,7 @@
     return '<div class="gw-row">' + badge(st.level) + '<div class="gw-main">' +
       '<div class="gw-sym">' + esc(t.symbol || short(t.mint, 4)) + ' <span class="gw-tag">' + esc(t.flag && t.flag.preset ? t.flag.preset.charAt(0).toUpperCase() + t.flag.preset.slice(1) : 'Radar') + '</span></div>' +
       '<div class="gw-meta">' + esc(meta.join(' · ')) + '</div>' + not +
-      (st.note ? '<div class="gw-meta">' + esc(st.note) + '</div>' : '') +
+      (st.note ? '<div class="gw-meta">' + esc(st.note) + '</div>' : '') + (st.level === 'EXIT' ? sellLink(t.mint) : '') +
       (sig ? '<ul class="gw-sig">' + sig + '</ul>' : '') + '</div></div>';
   }
 
@@ -766,7 +771,7 @@
     var nc = (r.notChecked || []).length ? '<p class="gw-meta">Not checked: ' + esc(r.notChecked.join(', ')) + '</p>' : '';
     return '<div class="gw-row"><div class="gw-main"><div class="gw-sym">' + esc(h.symbol || short(h.mint, 4)) +
       (h.name && h.name !== h.symbol ? ' <span class="gw-meta">' + esc(h.name) + '</span>' : '') + '</div>' +
-      '<div class="gw-meta">Worth ' + usd(h.valueUsd) + '</div>' +
+      '<div class="gw-meta">Worth ' + usd(h.valueUsd) + '</div>' + (r.status === 'EXIT' ? sellLink(h.mint) : '') +
       '<div data-gw-why-body="' + i + '" hidden><p class="gw-note"><b>' + esc(r.verdict || l.label) + '</b></p>' +
       (reasons ? '<ul class="gw-sig">' + reasons + '</ul>' : '') + nc + '</div></div>' +
       '<div><span class="gw-badge ' + l.cls + '">' + l.label + '</span><button type="button" class="gw-why" data-gw-why="' + i + '">Why?</button></div></div>';

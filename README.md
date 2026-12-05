@@ -21,7 +21,7 @@ Safety is a screening signal, not a guarantee. Simulation only, not financial ad
 - Flag log: hash-chained, anchored hourly on Solana devnet. Every rule version is locked on devnet before it is used.
 - Chat: Gemini explains the radar's own numbers and cites each CoinGecko call. With no AI quota it still answers from the radar data.
 - Jupiter quotes at decision time, and the exit check (`xc1`): sell quotes back to SOL at $100, $1,000 and $10,000. Quote only, nothing is ever swapped. The exit check runs in test mode and does not change any verdict yet.
-- Guardian Watch exit alerts in the browser, and on Telegram when a bot token is set.
+- Guardian Watch exit alerts in the browser, and on Telegram when a bot token is set. A "Get out" alert links to Guardian's exit page: Jupiter's own swap box with the token preset to sell for SOL, where you connect your wallet and sign yourself.
 - Devnet memo receipts for every decision.
 
 **Simulated (real prices, no real money):**
@@ -31,7 +31,7 @@ Safety is a screening signal, not a guarantee. Simulation only, not financial ad
 
 **Not built:**
 - Real trades or a connected wallet. Guardian never signs or holds keys, by design.
-- An AI investigator that picks extra checks after a flag, a 24-hour agent log page, and Telegram alerts that carry an exit link for you to sign. These are in progress and will move up this list only when they run live.
+- An AI investigator that picks extra checks after a flag, and a 24-hour agent log page. These are in progress and will move up this list only when they run live.
 - A win rate. None is claimed until 30 of Guardian's own picks have finished.
 
 ## How it works

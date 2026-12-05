@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Sell with Jupiter: Guardian AI</title>
+<meta name="theme-color" content="#F5F2EA">
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg: #F5F2EA; --ink: #1F1E1A; --ink2: #5C5A52; --line: #E3DED2; --green: #4E9A2E; --red: #B4412F; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 480px; margin: 0 auto; padding: 20px 16px 40px; }
+  h1 { font: 600 24px/1.25 Georgia, "Times New Roman", serif; margin: 0 0 6px; }
+  p { margin: 0 0 10px; color: var(--ink2); }
+  .warn { color: var(--red); }
+  #jup { height: 560px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #fff; margin: 14px 0; }
+  code { font-size: 13px; word-break: break-all; }
+  a { color: var(--green); }
+  small { color: var(--ink2); display: block; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Sell this token for SOL</h1>
+  <p>Jupiter's own swap box, with the token already picked. You connect your own wallet and sign in it. Guardian never sees your keys and never trades for you.</p>
+  <p id="mintline"></p>
+  <div id="jup"></div>
+  <small>Check the token address and the amount before you sign. A quote can move while you look. Simulation is Guardian's side only: a swap you sign here is real.</small>
+  <small><a href="./">Back to Guardian</a></small>
+</main>
+<script>
+  (function () {
+    var WSOL = 'So11111111111111111111111111111111111111112';
+    var mint = new URLSearchParams(location.search).get('mint') || '';
+    var ok = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint) && mint !== WSOL;
+    var line = document.getElementById('mintline');
+    if (!ok) {
+      line.className = 'warn';
+      line.textContent = 'This link has no valid token address, so nothing is loaded.';
+      document.getElementById('jup').hidden = true;
+      return;
+    }
+    line.innerHTML = 'Token: <code></code>';
+    line.querySelector('code').textContent = mint;
+    var s = document.createElement('script');
+    s.src = 'https://plugin.jup.ag/plugin-v1.js';
+    s.defer = true;
+    s.onload = function () {
+      window.Jupiter.init({
+        displayMode: 'integrated',
+        integratedTargetId: 'jup',
+        formProps: { initialInputMint: mint, initialOutputMint: WSOL, fixedMint: WSOL },
+      });
+    };
+    s.onerror = function () {
+      line.className = 'warn';
+      line.textContent = "Jupiter's swap box could not load. Open Jupiter yourself and search this address: " + mint;
+    };
+    document.body.appendChild(s);
+  })();
+</script>
+</body>
+</html>
