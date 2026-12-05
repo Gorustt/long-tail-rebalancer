@@ -56,6 +56,7 @@ Wilson 95% interval.
 | **E0 buy-at-flag** (baseline) | Buy at the flag price | none |
 | **E1 pullback** | Place a limit at flag price × (1 − k). k = max(5%, m × ATR₁ₕ / price), ATR from the four 15-min CoinGecko OHLCV candles before the flag. Fills if a later candle's low reaches the limit within 2h; otherwise no trade | m ∈ {0.5, 1.0, 1.5}, chosen on the tuning half |
 | **E2 confirmation** | Wait 30 min. Buy only if price ≥ flag price, liquidity is not down more than 10%, and the buy-side count is at least the sell-side count over that window; otherwise skip | none |
+| **E3 short wait** | Wait 15 min. Buy only if price ≥ flag price × (1 − x); otherwise skip. Added before any test because the Watch replay showed most price rugs land within 15 min of the flag | x ∈ {0, 5%, 10%}, chosen on the tuning half |
 
 **Default.** E0 stays the default unless a candidate beats it on the test
 half on median net return *and* does not raise the RUG exposure, with
@@ -124,4 +125,6 @@ Wilson 95% intervals, and "too early to call" below 30.
 ## Changelog
 
 - **s1-v1** (2026-12-05, draft): first version, written before any
-  Find or Enter result was computed.
+  Find or Enter result was computed. Same day, still before any test:
+  added E3 (15-min wait), prompted by the Guardian Watch replay's rug
+  timing, not by any entry result.
