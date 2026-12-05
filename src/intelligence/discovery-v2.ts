@@ -48,7 +48,7 @@ export interface DiscoveryConfig {
   status: 'shadow' | 'live';
   megafilter: MegafilterQuery[];
   trendingDurations: string[];
-  gates: { minReserveUsd: number; minTradersH1: number; minAgeMinutes: number; maxChangeH1Pct: number };
+  gates: { minReserveUsd: number; minTradersH1: number; minAgeMinutes: number; maxChangeH1Pct: number; maxBuyShareH1: number; buyShareMinTraders: number };
   weights: { activity: number; buyPressure: number; depth: number; momentum: number; freshness: number };
   picks: number;
   changelog: string[];
@@ -183,7 +183,41 @@ export function momentumPart(chg1h: number, maxPct: number): number {
   return 1 - lin(chg1h, 60, maxPct);
 }
 
-export function prerank(c: Candidate, cfg: DiscoveryConfig, nowMs: number): Prerank {
+/**
+ * Tokens whose symbol is also used by a deeper token in the same
+ * universe (copycats ride a theme: two QC, three QRL). Only the token
+ * with the largest reserve keeps the symbol; the others fail a gate.
+ * Returns mint -> symbol of the deeper token it shares.
+ */
+export function copycats(cands: Candidate[]): Map<string, string> {
+  const best = new Map<string, Candidate>();
+  const key = (c: Candidate): string | null => (c.symbol ? c.symbol.trim().toUpperCase() : null);
+  for (const c of cands) {
+    const k = key(c);
+    if (!k) continue;
+    const b = best.get(k);
+    if (!b || (c.pool.reserveUsd ?? -1) > (b.pool.reserveUsd ?? -1)) best.set(k, c);
+  }
+  const out = new Map<string, string>();
+  for (const c of cands) {
+    const k = key(c);
+    if (k && best.get(k)!.mint !== c.mint) out.set(c.mint, k);
+  }
+  return out;
+}
+
+/**
+ * Share of 1h traders who bought: 45% scores 0, 70% scores 1, then it
+ * falls back to 0 at the one-sided gate (90%), because near-100% buying
+ * across hundreds of wallets is what micro-buy bots look like.
+ */
+export function buyPressurePart(share: number, maxShare: number): number {
+  if (share <= 0.7) return lin(share, 0.45, 0.7);
+  if (share >= maxShare) return 0;
+  return 1 - lin(share, 0.7, maxShare);
+}
+
+export function prerank(c: Candidate, cfg: DiscoveryConfig, nowMs: number, copyOf?: string): Prerank {
   const g = cfg.gates;
   const h1 = c.pool.windows.h1;
   const reserve = c.pool.reserveUsd;
@@ -200,12 +234,16 @@ export function prerank(c: Candidate, cfg: DiscoveryConfig, nowMs: number): Prer
   if (ageMin === null) gateFails.push('no pool age');
   else if (ageMin < g.minAgeMinutes) gateFails.push(`pool younger than ${g.minAgeMinutes} min`);
   if (chg1h !== null && chg1h >= g.maxChangeH1Pct) gateFails.push(`up ${g.maxChangeH1Pct}%+ in 1h`);
+  const buyShare = traders !== null && traders > 0 && h1.buyers !== null ? h1.buyers / traders : null;
+  if (buyShare !== null && traders! >= g.buyShareMinTraders && buyShare >= g.maxBuyShareH1) {
+    gateFails.push(`${Math.round(buyShare * 100)}% of 1h traders only bought (bot pattern)`);
+  }
+  if (copyOf) gateFails.push(`a deeper token also uses the symbol ${copyOf}`);
 
   const parts: Record<Part, number | null> = {
-    // 30 traders an hour scores 0, 1,000 scores 1 (log scale).
-    activity: traders !== null && traders > 0 ? lin(Math.log10(traders), Math.log10(30), 3) : traders === 0 ? 0 : null,
-    // Share of 1h traders who bought: 40% scores 0, 70% scores 1.
-    buyPressure: traders !== null && traders > 0 ? lin(h1.buyers! / traders, 0.4, 0.7) : null,
+    // 30 traders an hour scores 0, 3,000 scores 1 (log scale).
+    activity: traders !== null && traders > 0 ? lin(Math.log10(traders), Math.log10(30), Math.log10(3000)) : traders === 0 ? 0 : null,
+    buyPressure: buyShare !== null ? buyPressurePart(buyShare, g.maxBuyShareH1) : null,
     // $10k reserve scores 0, $1M scores 1 (log scale).
     depth: reserve !== null && reserve > 0 ? lin(Math.log10(reserve), 4, 6) : null,
     momentum: chg1h !== null ? momentumPart(chg1h, g.maxChangeH1Pct) : null,
@@ -237,12 +275,13 @@ export interface Ranked {
 }
 
 /** Passing candidates by score, then reserve; the first `cfg.picks` are the picks. */
-export function rankUniverse(cands: Candidate[], cfg: DiscoveryConfig, nowMs: number): { ranked: Ranked[]; picks: Ranked[] } {
-  const all = cands.map((candidate) => ({ candidate, rank: prerank(candidate, cfg, nowMs) }));
+export function rankUniverse(cands: Candidate[], cfg: DiscoveryConfig, nowMs: number): { ranked: Ranked[]; all: Ranked[]; picks: Ranked[] } {
+  const copies = copycats(cands);
+  const all = cands.map((candidate) => ({ candidate, rank: prerank(candidate, cfg, nowMs, copies.get(candidate.mint)) }));
   const ranked = all
     .filter((r) => r.rank.pass && r.rank.score !== null)
     .sort((a, b) => (b.rank.score! - a.rank.score!) || ((b.candidate.pool.reserveUsd ?? 0) - (a.candidate.pool.reserveUsd ?? 0)));
-  return { ranked, picks: ranked.slice(0, cfg.picks) };
+  return { ranked, all, picks: ranked.slice(0, cfg.picks) };
 }
 
 // ---------------------------------------------------------------- shadow log
@@ -585,7 +624,7 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
     }
   }
   const universe = mergeCandidates(lists);
-  const { ranked, picks } = rankUniverse(universe, cfg, nowMs);
+  const { ranked, all, picks } = rankUniverse(universe, cfg, nowMs);
   res.universe = universe.length;
   res.passed = ranked.length;
   res.picks = picks.length;
@@ -677,7 +716,7 @@ export async function runDiscoveryShadow(client: ShadowClient, stateDir: string,
     lists: res.lists,
     universe: universe.length,
     passed: ranked.length,
-    tokens: [...ranked, ...universe.filter((c) => !ranked.some((r) => r.candidate.mint === c.mint)).map((candidate) => ({ candidate, rank: prerank(candidate, cfg, nowMs) }))]
+    tokens: [...ranked, ...all.filter((r) => !r.rank.pass || r.rank.score === null)]
       .slice(0, 60)
       .map((r) => ({
         mint: r.candidate.mint,

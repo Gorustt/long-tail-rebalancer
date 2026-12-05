@@ -26,14 +26,17 @@ in is kept with its rank.
 
 **Gates** (all must pass, each failure is shown in words): reserve ≥
 $10,000; ≥ 30 traders (buyers + sellers) in the last hour; pool at least
-10 minutes old; not up 400% or more in the last hour.
+10 minutes old; not up 400% or more in the last hour; not a **copycat**
+(another token in the same universe with the same symbol and a deeper
+pool); not **one-sided** (90% or more of the last hour's traders only
+bought, with at least 100 traders: what micro-buy bots look like).
 
 **Score 0–100**, five parts, fixed weights:
 
 | Part | Weight | 0 at | 1 at |
 |---|---|---|---|
-| Activity: 1h traders (log) | 30% | 30 | 1,000 |
-| Buy pressure: share of 1h traders who bought | 20% | 40% | 70% |
+| Activity: 1h traders (log) | 30% | 30 | 3,000 |
+| Buy pressure: share of 1h traders who bought | 20% | 45%, and 90% or more | 70% |
 | Depth: reserve (log) | 20% | $10k | $1M |
 | Momentum: 1h price change | 20% | −20% or ≤ the 400% gate | +10% to +60% |
 | Freshness: pool age | 10% | 7 days | 6h or younger |
@@ -80,3 +83,9 @@ default, and says so.
 
 - **dsc-v1** (2026-12-05): first version, written before any shadow
   result existed.
+- **dsc-v1 revision** (2026-12-05, still before the first shadow row):
+  one live dry run of the universe (lists only, no outcome read) showed
+  copycat symbols at the top (QC x3, QRL x4) and pools where 95-99% of
+  1,000-2,000 hourly traders only bought. Added the copycat and
+  one-sided gates; activity saturates at 3,000 traders (was 1,000); buy
+  pressure peaks at 70% and falls to 0 at 90%.

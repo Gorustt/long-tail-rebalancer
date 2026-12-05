@@ -10,6 +10,8 @@ import {
   prerank,
   rankUniverse,
   momentumPart,
+  buyPressurePart,
+  copycats,
   dueMarks,
   netReturnPct,
   evaluateShadow,
@@ -100,6 +102,8 @@ test('prerank gates: thin, quiet, too young, overextended and missing data all f
   assert.deepEqual(prerank(c({ buyers: 10, sellers: 5 }), cfg, NOW).gateFails, ['fewer than 30 traders in 1h']);
   assert.deepEqual(prerank(c({ createdH: 0.1 }), cfg, NOW).gateFails, ['pool younger than 10 min']);
   assert.deepEqual(prerank(c({ chg1h: '450' }), cfg, NOW).gateFails, ['up 400%+ in 1h']);
+  assert.deepEqual(prerank(c({ buyers: 1980, sellers: 20 }), cfg, NOW).gateFails, ['99% of 1h traders only bought (bot pattern)']);
+  assert.equal(prerank(c({ buyers: 85, sellers: 5 }), cfg, NOW).pass, true, 'under 100 traders the one-sided gate does not apply');
   const miss = prerank(c({ reserve: null, buyers: null, createdH: null }), cfg, NOW);
   assert.deepEqual(miss.gateFails, ['no reserve reported', 'no 1h trader counts', 'no pool age']);
   // Only momentum (weight 0.2) had data: completeness 20, score from it alone.
@@ -113,16 +117,20 @@ test('prerank score: parts are bounded, weights renormalise, momentum peaks betw
   assert.equal(momentumPart(60, 400), 1);
   assert.equal(momentumPart(400, 400), 0);
   assert.ok(momentumPart(200, 400) > 0 && momentumPart(200, 400) < 1);
-  const c = parseCandidateList(body([{ pool: M('a'), mint: M('A'), reserve: '1000000', buyers: 700, sellers: 300, chg1h: '30', createdH: 2 }]), 't', 'x')[0];
+  assert.equal(buyPressurePart(0.45, 0.9), 0);
+  assert.equal(buyPressurePart(0.7, 0.9), 1);
+  assert.equal(buyPressurePart(0.9, 0.9), 0);
+  assert.ok(buyPressurePart(0.8, 0.9) > 0.4 && buyPressurePart(0.8, 0.9) < 0.6);
+  const c = parseCandidateList(body([{ pool: M('a'), mint: M('A'), reserve: '1000000', buyers: 2100, sellers: 900, chg1h: '30', createdH: 2 }]), 't', 'x')[0];
   const r = prerank(c, cfg, NOW);
   assert.equal(r.completeness, 100);
-  // activity log10(1000)=3 -> 1; buy share 0.7 -> 1; depth 1M -> 1; momentum 1; fresh 1.
+  // activity 3,000 traders -> 1; buy share 0.7 -> 1; depth 1M -> 1; momentum 1; fresh 1.
   assert.equal(r.score, 100);
   for (const v of Object.values(r.parts)) assert.ok(v !== null && v >= 0 && v <= 1);
 });
 
 test('rankUniverse: only passing tokens, best score first, at most cfg.picks', () => {
-  const ps: P[] = 'ABCDEFGHJK'.split('').map((ch, i) => ({ pool: M(ch.toLowerCase()), mint: M(ch), buyers: 40 + i * 50 }));
+  const ps: P[] = 'ABCDEFGHJK'.split('').map((ch, i) => ({ pool: M(ch.toLowerCase()), mint: M(ch), buyers: 40 + i * 50, sellers: Math.round((40 + i * 50) * 0.43) }));
   ps.push({ pool: M('x'), mint: M('X'), reserve: '100' });
   const { ranked, picks } = rankUniverse(parseCandidateList(body(ps), 't', 'x'), cfg, NOW);
   assert.equal(ranked.length, 10);
@@ -235,4 +243,24 @@ test('runDiscoveryShadow: logs three baskets, reuses trending bodies, skips mega
   const nPools = new Set(Object.values(rows[0].baskets).flat().map((e) => e.pool)).size;
   assert.equal(r2.marks, nPools);
   assert.ok(readMarks(dir).every((m) => m.horizonH === 1 && m.priceUsd === 0.02));
+});
+
+test('copycats: a symbol shared in the universe stays only with the deepest token; the rest fail a gate', () => {
+  const l = parseCandidateList(
+    body([
+      { pool: M('a'), mint: M('A'), reserve: '30000' },
+      { pool: M('b'), mint: M('B'), reserve: '90000' },
+      { pool: M('c'), mint: M('C'), reserve: '50000' },
+    ]),
+    't',
+    'x',
+  );
+  l[0].symbol = 'qc';
+  l[1].symbol = 'QC ';
+  l[2].symbol = 'OTHER';
+  const c = copycats(l);
+  assert.deepEqual([...c.entries()], [[M('A'), 'QC']]);
+  const { ranked, all } = rankUniverse(l, cfg, NOW);
+  assert.deepEqual(ranked.map((r) => r.candidate.mint).sort(), [M('B'), M('C')].sort());
+  assert.deepEqual(all.find((r) => r.candidate.mint === M('A'))!.rank.gateFails, ['a deeper token also uses the symbol QC']);
 });
