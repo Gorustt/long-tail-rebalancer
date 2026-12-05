@@ -113,7 +113,18 @@
       return { word: 'Not enough data', cls: 'unknown', reason: miss ? 'Missing ' + miss + ', so Guardian won\'t guess' : conf !== null ? 'Only ' + r0(conf) + '% of the checks could run, so Guardian won\'t guess' : 'Too few checks could run, so Guardian won\'t guess' };
     }
     if (v.verdict === 'pass') return { word: 'Looks OK', cls: 'allow', reason: greens.length ? greens[0].text : 'Safety ' + r0(t.safety) + ', Opportunity ' + r0(t.opportunity) };
-    return { word: 'Skip', cls: 'block', reason: reds.length ? reds[0].text : 'Scores under the ' + P + ' bar' };
+    var gap = presetGap(v);
+    return { word: 'Not for ' + P, cls: 'block', reason: gap || (reds.length ? reds[0].text : 'Scores under the ' + P + ' bar'), gap: gap };
+  }
+  /**
+   * Why a preset said no, in plain words, from the engine's own reason
+   * ("Opportunity 54 (confidence 80) < 60" -> "Upside 54, needs 60").
+   * Null when the reason has no score gap (a danger, missing data).
+   */
+  function presetGap(v) {
+    var m = v && /(Safety|Opportunity) ([\d.]+) \(confidence [\d.]+\) < ([\d.]+)/.exec(String(v.reason || ''));
+    if (!m) return null;
+    return (m[1] === 'Opportunity' ? 'Upside ' : 'Safety ') + r0(Number(m[2])) + ', needs ' + r0(Number(m[3]));
   }
   /**
    * A token read in its first minutes has no holder list on CoinGecko
@@ -289,7 +300,7 @@
   }
 
   var api = { presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
-    rowVerdict: rowVerdict, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
+    rowVerdict: rowVerdict, presetGap: presetGap, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.GuardianText = api;

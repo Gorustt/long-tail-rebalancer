@@ -8,7 +8,8 @@ const T = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'text.js'
   dangerText: (code: string) => string;
   decisionAge: (ts: string, nowMs: number, maxMin?: number) => { min: number | null; stale: boolean };
   ageText: (min: number | null) => string;
-  rowVerdict: (t: unknown, preset: string) => { word: string; cls: string; reason: string };
+  rowVerdict: (t: unknown, preset: string) => { word: string; cls: string; reason: string; gap?: string | null };
+  presetGap: (v: unknown) => string | null;
   lookAgain: (t: unknown, nowMs?: number) => string | null;
   lookalikes: (rows: unknown[]) => Record<string, { mint: string; name: string; others: number }>;
   netBuys: (m: unknown, w: string) => number | null;
@@ -62,7 +63,8 @@ test('rowVerdict: one word and one reason, danger first, then missing data, then
   const pass = { safety: 80, opportunity: 70, safetyConfidence: 90, opportunityConfidence: 80, presets: { balanced: { verdict: 'pass' } }, brief: { greens: [{ text: 'Deep liquidity $300K' }], reds: [] } };
   assert.deepEqual(T.rowVerdict(pass, 'balanced'), { word: 'Looks OK', cls: 'allow', reason: 'Deep liquidity $300K' });
   const fail = { ...pass, presets: { balanced: { verdict: 'fail' } }, brief: { greens: [], reds: [{ text: 'Thin liquidity $3.5K' }] } };
-  assert.deepEqual(T.rowVerdict(fail, 'balanced'), { word: 'Skip', cls: 'block', reason: 'Thin liquidity $3.5K' });
+  assert.deepEqual(T.rowVerdict(fail, 'balanced'), { word: 'Not for Balanced', cls: 'block', reason: 'Thin liquidity $3.5K', gap: null });
+  assert.equal(T.presetGap({ verdict: 'fail', reason: 'Opportunity 54.2 (confidence 80) < 60' }), 'Upside 54, needs 60');
   assert.equal(T.rowVerdict({ ...fail, presets: { safe: { verdict: 'fail' } }, brief: {} }, 'safe').reason, 'Scores under the Safe bar');
   const low = { ...pass, lowConfidence: true, safetyConfidence: 28.6, opportunityConfidence: 45, brief: { notChecked: ['top-10 holder share'] } };
   assert.deepEqual(T.rowVerdict(low, 'balanced'), { word: 'Not enough data', cls: 'unknown', reason: "Missing top-10 holder share, so Guardian won't guess" });
