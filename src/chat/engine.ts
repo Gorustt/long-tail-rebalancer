@@ -18,47 +18,52 @@
  * it never hands the provider any capability to do so: the provider
  * gets text in and returns text out (see `src/chat/provider.ts`).
  */
+import * as fs from 'fs';
+import * as path from 'path';
 import { buildChatContext, renderChatContext, type ChatContext } from './context';
 import { findTokenInQuestion, LOW_CONFIDENCE_LABEL, notCheckedPlainWords, type GetTokenOutput } from './radar-tools';
 import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
 import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from './provider';
 import { ruleBasedReply } from './rules';
+import { DATA_ANSWER_NOTE, renderTokenDataAnswer, safeTimeZone } from './data-answer';
 import { tierLabel, type CoinGeckoTier } from '../intelligence/coingecko';
 import type { AnalysisRecord } from '../analysis/history';
 import type { DecisionQuote } from '../decision/decision';
 import type { DecisionService, DecisionServiceInput } from '../decision/service';
 
 export const SYSTEM_PROMPT =
-  'You are the Guardian AI Chat, a read-only assistant for the Solana portfolio Guardian ' +
-  '(rebalancer + DCA + circuit breaker, Token Radar, Jupiter trade engine).\n' +
-  'Answer ONLY from the Guardian context provided below. Every number you state must come from that context. ' +
-  'If the data is not in the context, say it is not available — never invent a price, balance, score, or transaction result.\n' +
+  'You are Guardian AI, a read-only assistant for a Solana memecoin radar. The radar scores new and trending ' +
+  'tokens (Safety and Opportunity, each with a confidence), checks them against three presets (Safe, Balanced, ' +
+  'Degen), logs its flags in a hash-chained log and records each decision on Solana devnet.\n' +
+  'Answer ONLY from the context and tool results provided. Every number you state must come from them. ' +
+  'If the data is not there, say it is not available — never invent a price, balance, score, or transaction result.\n' +
   'A transaction counts as successful ONLY when the context shows a CONFIRMED on-chain outcome. "Sent" is never "succeeded". ' +
   'An UNKNOWN outcome is never a success.\n' +
-  'You cannot trade, approve, sign, send, or change policy. If asked to do so, refuse briefly and explain that execution ' +
-  'needs the owner\'s explicit approval through the Trade Engine\'s approval gates.\n' +
+  'You cannot trade, approve, sign, send, or change policy. If asked to do so, say so in one sentence.\n' +
   'Answer in English.\n' +
   'When you explain a token, always write its Safety score TOGETHER with its Safety confidence. ' +
   'When the confidence is below 50, write "Low confidence · not enough data" — a high Safety score with low ' +
-  'confidence means there was not enough data to judge it.\n' +
+  'confidence means there was not enough data to judge it. Safety is a screening signal, not a guarantee.\n' +
   'Never write "is safe" or "is not safe". State the preset verdicts exactly as the tool results give them ' +
   '(for example: "passes the Balanced preset", "fails the Safe preset") and the confidence label when it applies. ' +
   'When the decision card says the Guardian cannot decide ("Not enough data"), state it as given and list what ' +
   'was not checked — it is a refusal to judge on thin data, not a pass and not a danger.\n' +
   'The verdict lines are computed by the engine — do not compare Safety or Opportunity numbers against thresholds yourself.\n' +
-  'Explain the 2-3 biggest reasons in simple language (for example: top-10 holder share, mint authority, ' +
+  'Explain the 2 biggest reasons in plain words (for example: top-10 holder share, mint authority, ' +
   'early-buyer concentration). Never recommend buying or selling a specific token.\n' +
   'When a rendered list is provided in the context, do not repeat the list or any of its numbers — the list is ' +
-  'already in the answer. Write only a short summary (2-3 sentences) with no scores, confidences, ranks, or ' +
+  'already in the answer. Write only a short summary (1-2 sentences) with no scores, confidences, ranks, or ' +
   'counts; refer to tokens by name and point to the list for the figures.\n' +
-  'When you cite a figure from flag history, always give its time in WIB. When the current snapshot has a ' +
-  'different value, give both: "Opportunity 70.8 at 01:25 WIB, now 61.6".\n' +
+  'When you cite a figure from flag history, give its time in the viewer\'s time zone (WIB when none is given). ' +
+  'When the current snapshot has a different value, give both: "Opportunity 70.8 at 01:25 WIB, now 61.6".\n' +
+  'Style: lead with the answer in the first sentence. Keep it under 80 words. For a token, give one short line per ' +
+  'preset ("Safe: fails", "Balanced: passes") or a small markdown table. No greeting, no preamble, no warnings or ' +
+  'lectures beyond the footer, and never restate the question.\n' +
   'End your answer with this line: "Simulation only · not financial advice · Data by CoinGecko API".\n' +
   'When the question is about a specific token, call the radar tools FIRST (get_token for the token, ' +
   'get_flag_history for its flags and outcomes, get_trending for the trending list, get_radar for one preset) ' +
   'and answer from the tool results — never from the static context alone. The static context\'s v0 composite ' +
-  'score is NOT the Safety score, and its component scores are not Safety reasons.\n' +
-  'Be concise. Cite the numbers you use.';
+  'score is NOT the Safety score, and its component scores are not Safety reasons.';
 
 /** The footer every LLM answer ends with (P3 answer rule — enforced by the engine, not just the prompt). */
 export const CHAT_FOOTER = 'Simulation only · not financial advice · Data by CoinGecko API';
@@ -341,6 +346,115 @@ export interface AnswerOptions {
    * unset, the footer is the plain "Data by CoinGecko API".
    */
   coinGeckoTier?: CoinGeckoTier;
+  /** Viewer's IANA time zone for data answers (default Asia/Jakarta / WIB). */
+  timeZone?: string;
+  /**
+   * Provider cooldown (owner 2026-12-05): after a rate_limited
+   * failure the provider is skipped until the cooldown ends, and
+   * the data answer is used instead — one 429 must not cost a
+   * failed round trip on every later question. Server-scoped;
+   * absent in tests that do not pass one.
+   */
+  cooldown?: ProviderCooldown;
+  /**
+   * Answer cache (owner 2026-12-05): the same question about the
+   * same radar snapshot is answered from cache for a few minutes,
+   * saving AI quota. Server-scoped; absent = no caching.
+   */
+  answerCache?: AnswerCache;
+}
+
+/** Skips the provider for a while after it reported rate_limited. */
+export class ProviderCooldown {
+  private until = 0;
+  constructor(
+    private readonly ms: number = 10 * 60_000,
+    private readonly nowFn: () => number = () => Date.now(),
+  ) {}
+  /** True while the provider should not be called. */
+  active(): boolean {
+    return this.nowFn() < this.until;
+  }
+  /** Start (or extend) the cooldown. */
+  trip(): void {
+    this.until = this.nowFn() + this.ms;
+  }
+}
+
+/** Small TTL cache of finished answers, keyed by question + data version. */
+export class AnswerCache {
+  private readonly map = new Map<string, { at: number; answer: ChatAnswer }>();
+  constructor(
+    private readonly ttlMs: number = 5 * 60_000,
+    private readonly max = 200,
+    private readonly nowFn: () => number = () => Date.now(),
+  ) {}
+  static key(question: string, dataVersion: string, timeZone?: string): string {
+    return `${dataVersion}|${timeZone ?? ''}|${question.trim().toLowerCase().replace(/\s+/g, ' ')}`;
+  }
+  get(key: string): ChatAnswer | null {
+    const hit = this.map.get(key);
+    if (hit === undefined) return null;
+    if (this.nowFn() - hit.at > this.ttlMs) {
+      this.map.delete(key);
+      return null;
+    }
+    return hit.answer;
+  }
+  set(key: string, answer: ChatAnswer): void {
+    if (this.map.size >= this.max) {
+      const oldest = this.map.keys().next().value;
+      if (oldest !== undefined) this.map.delete(oldest);
+    }
+    this.map.set(key, { at: this.nowFn(), answer });
+  }
+}
+
+/**
+ * The data answer for a prefetched question (no LLM): the
+ * engine-rendered token answer, or the engine-rendered list.
+ * Null when the prefetch found nothing to answer from.
+ */
+export function dataAnswerFor(prefetched: PrefetchedGrounding | null, timeZone?: string): string | null {
+  if (prefetched === null) return null;
+  if (prefetched.tokenResult !== null) {
+    const rendered = renderTokenDataAnswer(prefetched.tokenResult, prefetched.flagResult, { timeZone });
+    if (rendered !== null) return rendered;
+  }
+  return prefetched.renderedList;
+}
+
+/**
+ * Replace a fallback answer with the data answer when the prefetch
+ * found a token or a list (owner 2026-12-05): the chat keeps
+ * answering from the radar's own numbers when the AI provider is
+ * out of quota, over the daily limit, unavailable or unset. Keeps
+ * the base answer when there is nothing to answer from.
+ */
+function withDataAnswer(base: ChatAnswer, prefetched: PrefetchedGrounding | null, opts: AnswerOptions, note: string = DATA_ANSWER_NOTE): ChatAnswer {
+  const data = dataAnswerFor(prefetched, opts.timeZone);
+  if (data === null) return base;
+  const card = prefetched?.decisionCard ?? null;
+  return {
+    ...base,
+    answer: withFooter(`${data}\n\n${note}`, opts.coinGeckoTier),
+    ...(card === null ? {} : { decisionCard: card }),
+  };
+}
+
+/** withDataAnswer for a provider failure: the answer's note says the data answered. */
+function dataFallback(base: ChatAnswer, prefetched: PrefetchedGrounding | null, opts: AnswerOptions): ChatAnswer {
+  const out = withDataAnswer(base, prefetched, opts);
+  return out === base ? base : { ...out, note: DATA_ANSWER_NOTE_REASON };
+}
+
+/** Data version for the answer cache: when the radar snapshot last changed. */
+function dataVersion(stateDir: string): string {
+  try {
+    return String(fs.statSync(path.join(stateDir, 'intelligence.json')).mtimeMs);
+  } catch {
+    return 'none';
+  }
 }
 
 /**
@@ -606,6 +720,10 @@ export interface PrefetchedGrounding {
    * model restate. Null for list questions and when no token was found.
    */
   engineVerdict: string | null;
+  /** Raw get_token result for a token question (null otherwise) — the data answer renders it. */
+  tokenResult: unknown;
+  /** Raw get_flag_history result for a token question (null otherwise). */
+  flagResult: unknown;
 }
 
 /**
@@ -729,6 +847,8 @@ async function prefetchGrounding(
       // the no-provider path shows this under the "needs a Gemini
       // key" message, with the decision card above it.
       engineVerdict: (verdictBlock + (flagHistoryBlock === null ? '' : `${flagHistoryBlock}\n`)).trimEnd(),
+      tokenResult,
+      flagResult,
     };
   }
   const parts: string[] = [];
@@ -776,13 +896,33 @@ async function prefetchGrounding(
     renderedList,
     decisionCard: null,
     engineVerdict: null,
+    tokenResult: null,
+    flagResult: null,
   };
 }
 
 export async function answerQuestion(question: string, stateDir: string, opts: AnswerOptions = {}): Promise<ChatAnswer> {
+  // Answer cache (owner 2026-12-05): the same question about the
+  // same radar snapshot is answered from cache — no AI quota, no
+  // second decision memo. Only finished answers are cached (an
+  // AI answer or a data answer), never a refusal, a limit notice
+  // or a busy message. Answers carrying an analysis record are
+  // never cached (they are tied to that record).
+  const cacheable = opts.answerCache !== undefined && opts.analysisRecord === undefined && !isActionRequest(question);
+  const key = cacheable ? AnswerCache.key(question, dataVersion(stateDir), opts.timeZone) : '';
+  if (cacheable) {
+    const hit = opts.answerCache!.get(key);
+    if (hit !== null) return hit;
+  }
   const answer = await answerQuestionInner(question, stateDir, opts);
-  return { ...answer, decisionCard: answer.decisionCard ?? PENDING_DECISION_CARD };
+  const out = { ...answer, decisionCard: answer.decisionCard ?? PENDING_DECISION_CARD };
+  const finished = out.engine === 'llm' || out.note === DATA_ANSWER_NOTE_REASON;
+  if (cacheable && finished && out.limitReached !== true) opts.answerCache!.set(key, out);
+  return out;
 }
+
+/** Note on an answer written from radar data because the AI provider could not answer. */
+const DATA_ANSWER_NOTE_REASON = 'AI provider could not answer — answered from radar data.';
 
 async function answerQuestionInner(question: string, stateDir: string, opts: AnswerOptions = {}): Promise<ChatAnswer> {
   const statusOut = opts.analysisRecord?.status ?? null;
@@ -802,14 +942,23 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
   if (opts.chatLimits !== undefined) {
     const check = await opts.chatLimits.checkAndRecord();
     if (!check.allowed) {
-      return {
-        answer: ruleBasedReply(question, stateDir),
-        engine: 'rules',
-        limitReached: true,
-        note: 'Daily chat limit reached (20 requests/day) — answering with the rule-based responder instead.',
-        runId: runIdOut,
-        status: statusOut,
-      };
+      // The radar data still answers a token or list question; no
+      // decision is computed here (a decision writes a devnet memo,
+      // and the daily limit exists to cap work per day).
+      const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, null, opts.coinGeckoTier) : null;
+      return withDataAnswer(
+        {
+          answer: ruleBasedReply(question, stateDir),
+          engine: 'rules',
+          limitReached: true,
+          note: 'Daily chat limit reached (20 requests/day) — answering with the rule-based responder instead.',
+          runId: runIdOut,
+          status: statusOut,
+        },
+        prefetched,
+        opts,
+        'Answered from radar data (daily AI chat limit reached).',
+      );
     }
   }
   // Privacy fail-closed (Stage D2): real (non-demo) portfolio data
@@ -818,15 +967,32 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
   // personal (see src/chat/context.ts). The guard inspects the
   // same ctx object that would be sent to the provider below.
   if (ctx.containsPersonalData) {
-    return {
-      answer: ruleBasedReply(question, stateDir),
-      engine: 'rules',
-      note: 'Personal portfolio data is not sent to the AI provider — answering with the rule-based responder instead.',
-      runId: runIdOut,
-      status: statusOut,
-    };
+    // The radar data answer needs no provider, so it still answers.
+    const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null, opts.coinGeckoTier) : null;
+    return withDataAnswer(
+      {
+        answer: ruleBasedReply(question, stateDir),
+        engine: 'rules',
+        note: 'Personal portfolio data is not sent to the AI provider — answering with the rule-based responder instead.',
+        runId: runIdOut,
+        status: statusOut,
+      },
+      prefetched,
+      opts,
+      'Answered from radar data (portfolio data is never sent to the AI).',
+    );
   }
   const provider = opts.provider !== undefined ? opts.provider : getChatProvider();
+  // Provider cooldown: after a rate_limited failure the provider
+  // is skipped for a while and the data answer is used instead.
+  if (provider && opts.cooldown !== undefined && opts.cooldown.active()) {
+    const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null, opts.coinGeckoTier) : null;
+    return dataFallback(
+      { answer: CHAT_BUSY_MESSAGE, engine: 'rules', note: 'AI provider quota exhausted (rate_limited, cooling down).', runId: runIdOut, status: statusOut },
+      prefetched,
+      opts,
+    );
+  }
   if (provider) {
     // Grounding pre-fetch (P3): a named token's data — or the
     // trending list / preset lists for an intent question — is
@@ -836,10 +1002,11 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     const grounding = prefetched?.text ?? null;
     const renderedList = prefetched?.renderedList ?? null;
     const decisionCard = prefetched?.decisionCard ?? undefined;
+    const tzLine = opts.timeZone === undefined ? '' : `Viewer time zone: ${safeTimeZone(opts.timeZone)}\n`;
     const userContent =
       grounding === null
-        ? `${renderChatContext(ctx)}\n\nQuestion: ${question}`
-        : `${renderChatContext(ctx)}\n\n${grounding}\n\nQuestion: ${question}`;
+        ? `${renderChatContext(ctx)}\n\n${tzLine}Question: ${question}`
+        : `${renderChatContext(ctx)}\n\n${grounding}\n\n${tzLine}Question: ${question}`;
     // Tool loop (P2A): when the caller injected tools AND the
     // provider supports function calling, the model may fetch
     // fresh Guardian data the static context does not contain.
@@ -848,8 +1015,11 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     // context. Null means the provider rejected the tools
     // payload (HTTP 400) — fall through to the text-only path.
     if (opts.tools !== undefined && provider.completeWithTools !== undefined) {
-      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent, renderedList, opts.coinGeckoTier);
-      if (loopAnswer !== null) return decisionCard === undefined ? loopAnswer : { ...loopAnswer, decisionCard };
+      const loopAnswer = await runToolLoop(question, ctx, provider, opts.tools, stateDir, runIdOut, statusOut, userContent, renderedList, opts.coinGeckoTier, () => opts.cooldown?.trip());
+      if (loopAnswer !== null) {
+        if (loopAnswer.engine === 'rules') return dataFallback(loopAnswer, prefetched, opts);
+        return decisionCard === undefined ? loopAnswer : { ...loopAnswer, decisionCard };
+      }
     }
     const messages: ChatMessage[] = [
       { content: SYSTEM_PROMPT, role: 'system' },
@@ -884,22 +1054,31 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
       // message — never a crash, and never a rules fallback that
       // could be read as an analysis.
       if (kind === 'rate_limited') {
-        return {
-          answer: CHAT_BUSY_MESSAGE,
-          engine: 'rules',
-          note: 'AI provider quota exhausted (rate_limited).',
-          runId: runIdOut,
-          status: statusOut,
-        };
+        opts.cooldown?.trip();
+        return dataFallback(
+          {
+            answer: CHAT_BUSY_MESSAGE,
+            engine: 'rules',
+            note: 'AI provider quota exhausted (rate_limited).',
+            runId: runIdOut,
+            status: statusOut,
+          },
+          prefetched,
+          opts,
+        );
       }
       const note = `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;
-      return {
-        answer: ruleBasedReply(question, stateDir),
-        engine: 'rules',
-        note,
-        runId: runIdOut,
-        status: statusOut,
-      };
+      return dataFallback(
+        {
+          answer: ruleBasedReply(question, stateDir),
+          engine: 'rules',
+          note,
+          runId: runIdOut,
+          status: statusOut,
+        },
+        prefetched,
+        opts,
+      );
     }
     // Output hard cap (Stage D3, AD-10/AD-24): use the provider's
     // reported usage.completion_tokens when present; when absent,
@@ -911,13 +1090,17 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
         ? outcome.completionTokens > CHAT_OUTPUT_HARD_CAP_TOKENS
         : Math.ceil(outcome.text.length / 4) > CHAT_OUTPUT_HARD_CAP_TOKENS;
     if (overCap) {
-      return {
-        answer: ruleBasedReply(question, stateDir),
-        engine: 'rules',
-        note: 'AI response exceeded the 4,000-token hard cap — answering with the rule-based responder instead.',
-        runId: runIdOut,
-        status: statusOut,
-      };
+      return dataFallback(
+        {
+          answer: ruleBasedReply(question, stateDir),
+          engine: 'rules',
+          note: 'AI response exceeded the 4,000-token hard cap — answering with the rule-based responder instead.',
+          runId: runIdOut,
+          status: statusOut,
+        },
+        prefetched,
+        opts,
+      );
     }
     return {
       answer: composeAnswer(renderedList, outcome.text, opts.coinGeckoTier),
@@ -940,7 +1123,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
   // nothing (a list question still renders its list; anything
   // else), only the message is shown.
   const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null, opts.coinGeckoTier) : null;
-  const engineBody = prefetched?.engineVerdict ?? prefetched?.renderedList ?? null;
+  const engineBody = dataAnswerFor(prefetched, opts.timeZone);
   const answer =
     engineBody === null
       ? NO_GEMINI_KEY_MESSAGE
@@ -979,6 +1162,7 @@ async function runToolLoop(
   userContent: string,
   renderedList: string | null = null,
   tier?: CoinGeckoTier,
+  onRateLimited: () => void = () => undefined,
 ): Promise<ChatAnswer | null> {
   const systemPrompt =
     tier === undefined
@@ -1023,6 +1207,7 @@ async function runToolLoop(
       // message — never a crash, and never a rules fallback that
       // could be read as an analysis.
       if (kind === 'rate_limited') {
+        onRateLimited();
         return { answer: CHAT_BUSY_MESSAGE, engine: 'rules', note: 'AI provider quota exhausted (rate_limited).', runId: runIdOut, status: statusOut, toolsUsed };
       }
       const note = `AI provider unavailable (${kind}) — answering with the rule-based responder instead.`;

@@ -2,39 +2,61 @@
 
 **Guardian AI tells you why a token is dangerous before you buy.**
 
-CI (`.github/workflows/ci.yml`) runs `npm ci`, `npm run build` and `npm test` on every push and pull request to `main`, with no secrets.
+A Solana memecoin radar and chat agent. It reads today's trending and
+new pools from the CoinGecko API, checks each token on Solana, and
+gives it two scores, **Safety** and **Opportunity**, each with a
+confidence. Ask about any token in plain words: Guardian explains the
+scores, decides **allow / block** for your preset (**Safe / Balanced /
+Degen**) from a real Jupiter quote, and writes a timestamped decision
+receipt to Solana **devnet**. Simulation only: no mainnet trades, no
+real funds, ever.
 
-## What it does
+Data by CoinGecko API.
 
-Guardian AI is a Solana memecoin radar built on today's CoinGecko
-trending pools and new pools. Every token gets two scores — **Safety**
-and **Opportunity** — each with a confidence, computed from live data
-only. A live chat explains the scores for any token in plain language.
-For each preset (**Safe / Balanced / Degen**) the Guardian decides
-**allow** or **block** from a Jupiter quote (quote-only, never a swap),
-and writes the decision's hash to Solana devnet as proof. Simulation
-only — no mainnet trades, no real funds, ever.
+## Try it in 30 seconds (no install, no key)
 
-## Flow
+Open **<https://gorustt.github.io/long-tail-rebalancer/>**.
+
+The public page runs in **Snapshot mode**: it reads real radar data
+that the Data collector exports every 15 minutes on GitHub Actions,
+and shows the export time at the top. Things to try:
+
+1. **Radar**: tap any token. The drawer shows its Safety and
+   Opportunity with confidence, a verdict per preset, any measured
+   danger, price, liquidity and links to GeckoTerminal and Solscan.
+2. **Ask Guardian** from the drawer: the chat answers from the same
+   data, with a preset table.
+3. **Strategy**: pick a preset, then press **Play** on the 24h Replay
+   to watch every flag and block of the day, with the outcome the
+   checker found afterwards and the hourly devnet anchor.
+
+Rows whose confidence is below 50 are hidden by default: Guardian
+answers "Not enough data" for them instead of guessing. The live AI
+chat and new devnet receipts need the local server below.
+
+## The one flow
 
 ```mermaid
 flowchart LR
     A[Radar\nCoinGecko trending + new pools] --> B[Scores\nSafety + Opportunity\n+ confidence]
-    B --> C[Flag log\nflagged tokens,\nhash-chained]
-    C --> D[Chat\nlive answers from\nthe radar's own files]
-    D --> E[Decision\nper preset, engine-computed\nJupiter quote-only]
-    E --> F[Devnet memo\nguardian-decision <sha256>]
-    C --> G[Hourly anchor\nguardian-flag-anchor <tipHash>]
+    B --> C[Flag log\nhash-chained,\nanchored hourly on devnet]
+    C --> D[Chat\nexplains from the\nradar's own data]
+    D --> E[Decision\nper preset\nJupiter quote-only]
+    E --> F[Devnet receipt\nguardian-decision sha256]
 ```
 
-The radar runs, scores, and flags. The chat reads the radar's own
-files — the model never scores anything. The decision is computed by
-the engine (preset verdict + danger signals + a live Jupiter quote),
-and its hash is anchored on devnet. Once an hour, the head of the
-flag log's hash chain is anchored too, so the log cannot be rewritten
-after the fact.
+The model never scores or decides. Scores come from the radar,
+verdicts from the engine's locked rules (config `p2-v2`, decision
+`d1-v2`), and the chat only explains them, quoting numbers from tool
+results. When the AI quota runs out, the chat still answers from the
+radar data instead of failing. Safety is a screening signal, not a
+guarantee.
 
-## Quickstart
+The dashboard is one page with no framework: about 70 KB of HTML, CSS
+and JavaScript (21 KB gzipped), system fonts and inline SVG icons. It
+works the same on a phone (bottom tabs) and a desktop.
+
+## Run it locally
 
 From a fresh clone. Node **>= 20** required. No other tooling.
 
@@ -384,6 +406,28 @@ Quota: 5,521 / 500,000 credits used this month (1.1%). Projected
 monthly 47.3% at the measured flag rate (184.5/day) and 45.4% at
 the 160/day design figure — both under the 70% cap.
 
+## Data collector (keeps the radar running without a laptop)
+
+`.github/workflows/collect.yml` runs on GitHub Actions every 15
+minutes (free for public repos). Each run restores the radar state
+from the `guardian-data` branch, runs one radar cycle and the outcome
+checker under the 70% CoinGecko quota guard, appends to the same
+hash-chained flag log, exports the judge Snapshot, and commits both
+back to `guardian-data` (never to `main`, never a force-push).
+
+The repo owner adds the keys as repository secrets (Settings →
+Secrets and variables → Actions); they never appear in the code or
+the logs:
+
+| Name | Kind | Needed |
+|---|---|---|
+| `COINGECKO_API_KEY` | secret | yes |
+| `COINGECKO_API_TIER` | variable (`pro` or `demo`) | recommended |
+| `DEVNET_KEYPAIR_JSON` | secret, devnet keypair only | optional (hourly devnet anchor) |
+| `SOLANA_MAINNET_RPC_URL` | secret | optional (read-only checks; a public RPC is used otherwise) |
+
+Details and the one-time seed step: [docs/data-collector.md](docs/data-collector.md).
+
 ## Safety & keys
 
 - Keys live only in `.env` (gitignored) and are sent only as headers
@@ -401,7 +445,7 @@ the 160/day design figure — both under the 70% cap.
   `.env` is never committed and lives only on the operator's machine.
 - No mainnet transactions, ever. Jupiter is quote-only. The only
   transactions the Guardian makes are devnet memos (~5,000 lamports,
-  no transfer). The rebalancer agent runs in dry-run by default.
+  no transfer).
 - The model never scores, authorizes, or signs anything. Decisions
   are engine-computed; the chat only explains them.
 
@@ -415,7 +459,7 @@ buying any token.
 
 ## Screenshots
 
-Taken 5 Dec 2026 from the live dashboard (real data, no placeholders). Desktop 1280×800, phone 375×800.
+These show the previous dashboard (5 Dec 2026, real data). They will be replaced with the rebuilt dashboard once the collector has fresh data. Desktop 1280×800, phone 375×800.
 
 ### Chat — decision card
 

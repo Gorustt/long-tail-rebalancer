@@ -8,6 +8,7 @@
 import * as http from 'http';
 import * as path from 'path';
 import { ChatLimits } from '../chat/limits';
+import { AnswerCache, ProviderCooldown } from '../chat/engine';
 import { getChatProvider, type ChatProvider } from '../chat/provider';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
@@ -78,6 +79,8 @@ export function createGuardianServer(opts: GuardianServerOptions): http.Server {
     analysisConfigPath,
     chatLimits,
     provider,
+    chatCooldown: new ProviderCooldown(),
+    answerCache: new AnswerCache(),
     analyzeLimiter: new AnalyzeRateLimiter(),
     chatLimiter: new ChatRateLimiter(
       Number.isInteger(chatRateLimitPerMin) && chatRateLimitPerMin > 0

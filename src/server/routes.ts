@@ -13,7 +13,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
 import bs58 from 'bs58';
-import { answerQuestion, type ChatTools } from '../chat/engine';
+import { AnswerCache, answerQuestion, ProviderCooldown, type ChatTools } from '../chat/engine';
 import { decisionServiceFromEnv } from '../decision/service';
 import type { ChatProvider } from '../chat/provider';
 import { callTool, toolDefinitions, TOOL_REGISTRY, type ToolContext } from './tools';
@@ -22,7 +22,7 @@ import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
 import { buildClient, resolveClient } from '../intelligence/cli';
 import { computeBacktest } from '../intelligence/backtest';
-import { readDecisions, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
+import { readDecisions, readPriceHistory, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
 import { envString } from '../util/env';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
@@ -141,6 +141,10 @@ export interface ServerDeps {
   analysisConfigPath: string;
   chatLimits: ChatLimits;
   provider: ChatProvider | null;
+  /** Server-scoped provider cooldown after a rate_limited answer (owner 2026-12-05). Absent = none. */
+  chatCooldown?: ProviderCooldown;
+  /** Server-scoped answer cache (owner 2026-12-05). Absent = no caching. */
+  answerCache?: AnswerCache;
   analyzeLimiter: AnalyzeRateLimiter;
   chatLimiter: ChatRateLimiter;
   dashboardDir: string;
@@ -402,6 +406,11 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
     // footer carries it ("CoinGecko: Demo (limited data)" /
     // "CoinGecko: Analyst"). Undefined when no client resolved.
     coinGeckoTier: liveClient?.tier,
+    // The viewer's IANA zone (sent by the dashboard) so times in
+    // the answer are local; a bad value falls back to WIB.
+    timeZone: typeof body.timeZone === 'string' ? body.timeZone : undefined,
+    cooldown: deps.chatCooldown,
+    answerCache: deps.answerCache,
   });
   const limitReached = answer.limitReached === true;
   // P0-3: explicit "not yet analyzed" marker. A mint was requested
@@ -576,6 +585,11 @@ function handleRadar(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, readRadar(deps.stateDir));
 }
 
+/** 24h price points per mint for the token drawer's sparkline (owner 2026-12-05). */
+function handlePrices(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, { prices: readPriceHistory(deps.stateDir) });
+}
+
 function handleReplayFlags(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, { flags: readReplayFlags(deps.stateDir) });
 }
@@ -668,6 +682,10 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/api/radar') {
       handleRadar(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/prices') {
+      handlePrices(res, deps);
       return;
     }
     if (method === 'GET' && pathname === '/api/flags') {

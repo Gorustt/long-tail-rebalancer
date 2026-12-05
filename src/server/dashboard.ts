@@ -19,7 +19,9 @@ import type { SnapshotRow } from '../intelligence/snapshots';
 import type { UniverseRow } from '../intelligence/universe';
 import type { StoredDecisionRecord } from '../decision/decision';
 import type { FlagAnchorRow } from '../decision/memo';
-import { DEFAULT_RADAR_CONFIG, loadRadarConfig } from '../intelligence/radar-scores';
+import { DEFAULT_RADAR_CONFIG, loadRadarConfig, type RadarConfig } from '../intelligence/radar-scores';
+import { presetVerdicts, type PresetVerdicts } from '../chat/radar-tools';
+import { displayName } from './display-name';
 
 /** One token as the Radar screen shows it (latest snapshot row per mint). */
 export interface RadarToken {
@@ -42,6 +44,28 @@ export interface RadarToken {
   flags?: string[];
   /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
   ageHours: number | null;
+  /** Safety danger signals from the latest full radar snapshot (intelligence.json); [] when none or unknown. */
+  dangers?: string[];
+  /** Safety reasons (plain words) from the latest full radar snapshot; [] when unknown. */
+  safetyReasons?: string[];
+  /** Signals that could not be checked (lower confidence, never Safety). */
+  notChecked?: string[];
+  /**
+   * Engine-computed preset verdicts (same rule as the chat's
+   * get_token: thresholds of the locked config + no danger). The
+   * dashboard never re-derives a verdict.
+   */
+  presets?: PresetVerdicts;
+  /**
+   * Safety or Opportunity confidence below 50: the decision for
+   * this token is "Not enough data" (d1-v2), so the dashboard
+   * greys the row out instead of ranking it.
+   */
+  lowConfidence?: boolean;
+  /** Display-safe name (bidi/control chars stripped, profanity masked, short mint fallback). */
+  name?: string;
+  /** True when the symbol was missing or had to be cleaned (shown as "Unverified ticker"). */
+  nameUnverified?: boolean;
   ts: string;
 }
 
@@ -166,7 +190,20 @@ function prevDay(day: string): string {
  * blocks in the flag log). Empty when the radar has not written
  * yet — the UI shows "No data yet", never a placeholder.
  */
-export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarData {
+function loadConfigOrDefault(configPath?: string): RadarConfig {
+  const p = configPath ?? path.join(process.cwd(), 'config', 'radar.json');
+  if (fs.existsSync(p)) {
+    try {
+      return loadRadarConfig(p);
+    } catch {
+      return DEFAULT_RADAR_CONFIG;
+    }
+  }
+  return DEFAULT_RADAR_CONFIG;
+}
+
+export function readRadar(stateDir: string, nowMs: number = Date.now(), configPath?: string): RadarData {
+  const cfg = loadConfigOrDefault(configPath);
   const today = utcDay(new Date(nowMs));
   let day = today;
   let rows = readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), day));
@@ -187,6 +224,7 @@ export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarDa
     const prev = universeByMint.get(u.mint);
     if (prev === undefined || u.ts >= prev.ts) universeByMint.set(u.mint, u);
   }
+  const detail = readTokenDetail(stateDir);
   const tokens: RadarToken[] = [...byMint.values()]
     .map((r) => ({
       mint: r.mint,
@@ -206,6 +244,18 @@ export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarDa
       trendingRank: r.trendingRank ?? null,
       flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
+      dangers: detail.get(r.mint)?.dangers ?? [],
+      safetyReasons: detail.get(r.mint)?.reasons ?? [],
+      notChecked: detail.get(r.mint)?.unavailable ?? [],
+      presets: presetVerdicts(
+        { score: r.safety, confidence: r.safetyConfidence, dangers: detail.get(r.mint)?.dangers ?? [] },
+        { score: r.opportunity, confidence: r.opportunityConfidence },
+        cfg,
+      ),
+      lowConfidence:
+        (r.safetyConfidence !== null && r.safetyConfidence < 50) ||
+        (r.opportunityConfidence !== null && r.opportunityConfidence < 50),
+      ...displayName(r.symbol, r.mint),
       ts: r.ts,
     }))
     .sort((a, b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
@@ -351,4 +401,98 @@ export function readRadarConfig(configPath: string): RadarConfigData {
     },
     priceImpactLimitsPct: { ...cfg.decision.priceImpactLimitsPct },
   };
+}
+
+/** Safety detail for one mint, from the latest full radar snapshot. */
+export interface TokenDetail {
+  dangers: string[];
+  reasons: string[];
+  unavailable: string[];
+}
+
+function stringArray(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+}
+
+/**
+ * Safety detail (dangers, reasons, unavailable signals) per mint
+ * from <stateDir>/intelligence.json — the latest full radar
+ * snapshot. The compact snapshot rows carry only the scores; the
+ * Radar screen needs the reasons too ("why is this dangerous").
+ * Missing or malformed file: an empty map (the UI then shows the
+ * scores without reasons, never invented ones).
+ */
+export function readTokenDetail(stateDir: string): Map<string, TokenDetail> {
+  const out = new Map<string, TokenDetail>();
+  const file = path.join(stateDir, 'intelligence.json');
+  if (!fs.existsSync(file)) return out;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return out;
+  }
+  const tokens = (parsed as { tokens?: unknown }).tokens;
+  if (!Array.isArray(tokens)) return out;
+  for (const t of tokens) {
+    if (typeof t !== 'object' || t === null) continue;
+    const mint = (t as { mint?: unknown }).mint;
+    const safety = (t as { safety?: unknown }).safety;
+    const opp = (t as { opportunity?: unknown }).opportunity;
+    if (typeof mint !== 'string') continue;
+    const s = (typeof safety === 'object' && safety !== null ? safety : {}) as Record<string, unknown>;
+    const o = (typeof opp === 'object' && opp !== null ? opp : {}) as Record<string, unknown>;
+    out.set(mint, {
+      dangers: stringArray(s.dangers),
+      reasons: stringArray(s.reasons),
+      unavailable: [...new Set([...stringArray(s.unavailable), ...stringArray(o.unavailable)])],
+    });
+  }
+  return out;
+}
+
+/** One price point for a token's 24h sparkline: [unix ms, priceUsd]. */
+export type PricePoint = [number, number];
+
+/**
+ * 24h price history per mint from the snapshot rows (today +
+ * yesterday, rows newer than nowMs - 24h), oldest first, at most
+ * `maxPoints` per mint (evenly thinned, the newest always kept).
+ * Only the radar's own recorded prices — 0 API calls.
+ */
+export function readPriceHistory(
+  stateDir: string,
+  nowMs: number = Date.now(),
+  maxPoints = 48,
+): Record<string, PricePoint[]> {
+  const today = utcDay(new Date(nowMs));
+  const rows = [
+    ...readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), prevDay(today))),
+    ...readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), today)),
+  ];
+  const byMint = new Map<string, PricePoint[]>();
+  const cutoff = nowMs - 24 * 3_600_000;
+  for (const r of rows) {
+    const ms = Date.parse(r.ts);
+    if (!Number.isFinite(ms) || ms < cutoff || ms > nowMs) continue;
+    if (typeof r.priceUsd !== 'number' || !Number.isFinite(r.priceUsd) || r.priceUsd <= 0) continue;
+    const list = byMint.get(r.mint) ?? [];
+    list.push([ms, r.priceUsd]);
+    byMint.set(r.mint, list);
+  }
+  const out: Record<string, PricePoint[]> = {};
+  for (const [mint, list] of byMint) {
+    list.sort((a, b) => a[0] - b[0]);
+    // One point per timestamp (a mint scored twice in one cycle).
+    const dedup = list.filter((p, i) => i === 0 || p[0] !== list[i - 1][0]);
+    if (dedup.length <= maxPoints) {
+      out[mint] = dedup;
+      continue;
+    }
+    const step = (dedup.length - 1) / (maxPoints - 1);
+    const thinned: PricePoint[] = [];
+    for (let i = 0; i < maxPoints; i += 1) thinned.push(dedup[Math.round(i * step)]);
+    out[mint] = thinned;
+  }
+  return out;
 }

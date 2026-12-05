@@ -435,6 +435,53 @@ test('dashboard: GET /api/radar returns tokens with scores+confidence and counts
   }
 });
 
+test('dashboard: GET /api/radar carries engine preset verdicts, low-confidence and a display-safe name', async () => {
+  const stateDir = tmpDir('lt-dash-presets-');
+  seedState(stateDir);
+  const s = await startServer(stateDir);
+  try {
+    const res = await get(s.port, '/api/radar');
+    assert.equal(res.status, 200);
+    type V = { verdict: string; reason: string };
+    const body = res.json as { tokens: { symbol: string | null; name?: string; nameUnverified?: boolean; lowConfidence?: boolean; presets?: Record<string, V> }[] };
+    const toka = body.tokens.find((t) => t.symbol === 'TOKA');
+    assert.ok(toka && toka.presets);
+    // Safety 80 < Safe's 85; Balanced 60/70 and Degen 50/50 pass (locked p2-v2).
+    assert.equal(toka.presets.safe.verdict, 'fail');
+    assert.match(toka.presets.safe.reason, /Safety 80 .* < 85/);
+    assert.equal(toka.presets.balanced.verdict, 'pass');
+    assert.equal(toka.presets.degen.verdict, 'pass');
+    assert.equal(toka.lowConfidence, false);
+    assert.equal(toka.name, 'TOKA');
+    assert.equal(toka.nameUnverified, false);
+    // Safety confidence 42.9 < 50: the decision is "Not enough data", so the row is greyed out.
+    const tokb = body.tokens.find((t) => t.symbol === 'TOKB');
+    assert.ok(tokb);
+    assert.equal(tokb.lowConfidence, true);
+  } finally {
+    await s.close();
+  }
+});
+
+test('dashboard: GET /api/prices returns each mint\'s logged price series in time order', async () => {
+  const stateDir = tmpDir('lt-dash-prices-');
+  seedState(stateDir);
+  const s = await startServer(stateDir);
+  try {
+    const res = await get(s.port, '/api/prices');
+    assert.equal(res.status, 200);
+    const body = res.json as { prices: Record<string, [number, number][]> };
+    assert.ok(body.prices[MINT_A], 'TOKA has a series');
+    for (const series of Object.values(body.prices)) {
+      for (let i = 1; i < series.length; i++) assert.ok(series[i][0] > series[i - 1][0]);
+      for (const [, p] of series) assert.ok(p > 0);
+    }
+    assertNoSecrets(res.text, '/api/prices');
+  } finally {
+    await s.close();
+  }
+});
+
 test('dashboard: GET /api/radar on an empty state returns no tokens (empty state, not a placeholder)', async () => {
   const stateDir = tmpDir('lt-dash-empty-');
   const s = await startServer(stateDir);
