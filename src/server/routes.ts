@@ -32,6 +32,7 @@ import { findAnalysisByRunId, findLatestAnalysisByMint, type AnalysisRecord } fr
 import { QuotaGuard } from '../analysis/quota';
 import { QuotaStore } from '../analysis/quota-store';
 import type { Cluster } from '../analysis/types';
+import { buildWatchSnapshot } from '../watch/export';
 
 /** Maximum JSON body size: 64 KiB. Larger bodies get 413. */
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -594,6 +595,14 @@ function handlePages(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, readPages(deps.stateDir));
 }
 
+function handleWatch(res: http.ServerResponse, deps: ServerDeps): void {
+  try {
+    sendJson(res, 200, buildWatchSnapshot(deps.stateDir, path.join(process.cwd(), 'config', 'watch.json')));
+  } catch {
+    sendJson(res, 404, { error: 'NO_WATCH_DATA' });
+  }
+}
+
 function handleReplayFlags(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, { flags: readReplayFlags(deps.stateDir) });
 }
@@ -696,6 +705,10 @@ export async function handleRequest(
       handlePages(res, deps);
       return;
     }
+    if (method === 'GET' && pathname === '/api/watch') {
+      handleWatch(res, deps);
+      return;
+    }
     if (method === 'GET' && pathname === '/api/flags') {
       handleReplayFlags(res, deps);
       return;
@@ -724,6 +737,10 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/') {
       handleStatic(res, deps, 'index.html', 'text/html; charset=utf-8');
+      return;
+    }
+    if (method === 'GET' && pathname === '/wallet.js') {
+      handleStatic(res, deps, 'wallet.js', 'text/javascript; charset=utf-8');
       return;
     }
     if (method === 'GET' && pathname === '/app.js') {

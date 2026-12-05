@@ -510,6 +510,11 @@ test('static: GET / serves the dashboard HTML, /app.js serves JS, traversal 404'
     assert.ok(js.text.length > 0);
     const css = await call(s.port, 'GET', '/style.css');
     assert.equal(css.status, 200);
+    const wallet = await call(s.port, 'GET', '/wallet.js');
+    assert.equal(wallet.status, 200);
+    assert.ok(wallet.text.includes('GuardianWallet'), 'wallet.js served');
+    const watch = await call(s.port, 'GET', '/api/watch');
+    assert.ok(watch.status === 200 || watch.status === 404, 'watch API answers');
     const traversal = await call(s.port, 'GET', '/..%2fsecret');
     assert.equal(traversal.status, 404);
     const traversal2 = await call(s.port, 'GET', '/%2e%2e/%2e%2e/package.json');
