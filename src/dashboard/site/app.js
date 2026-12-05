@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -184,6 +184,10 @@
   document.addEventListener('click', function (e) {
     var wb = e.target.closest('[data-watch]');
     if (wb) { e.stopPropagation(); toggleWatch(wb.getAttribute('data-watch')); return; }
+    var gb = e.target.closest('[data-go]');
+    if (gb) { go(gb.getAttribute('data-go')); return; }
+    var ct = e.target.closest('[data-cite]');
+    if (ct) { e.preventDefault(); openCite(ct.getAttribute('data-cite')); return; }
     var nav = e.target.closest('[data-v]');
     if (nav) { show(nav.getAttribute('data-v')); return; }
     var tok = e.target.closest('[data-mint]');
@@ -235,11 +239,122 @@
 
   /* ---------- chat ---------- */
   var AI_HEAD = '<div class="ai-head"><svg class="mark"><use href="#logo"/></svg>Guardian</div>';
+  /* ---------- recorded Guardian run (scripts/record-run.ts) ---------- */
+  var RUN = { data: null, timer: null, i: 0 };
+  var VCLS = { 'Avoid': 'bad', 'Risky': 'bad', 'Skip for now': 'mid', 'Worth watching': 'good', 'Not enough data': 'mid' };
+  function runField(run, ref) {
+    var p = String(ref).split('.');
+    var c = (run.calls || []).filter(function (x) { return x.id === p[0]; })[0];
+    var f = c && (c.fields || []).filter(function (x) { return x.key === p[1]; })[0];
+    return f ? { call: c, field: f } : null;
+  }
+  function runParts(run, parts) {
+    return (parts || []).map(function (p) {
+      if (typeof p === 'string') return esc(p);
+      var hit = runField(run, p.ref);
+      if (!hit) return '<span class="cite miss">?</span>';
+      return '<button type="button" class="cite' + (hit.call.source === 'guardian' ? ' own' : '') + '" data-cite="' + esc(p.ref) + '" title="' + esc(hit.field.label) + '">' + esc(hit.field.display) + '</button>';
+    }).join('');
+  }
+  function callLine(c) {
+    if (c.source === 'guardian') return '<span class="own-tag">Guardian</span> ' + esc(c.summary);
+    var q = Object.keys(c.query || {}).map(function (k) { return k + '=' + c.query[k]; }).join('&');
+    var st = c.error ? '<b class="dn">' + esc(c.status ? String(c.status) : 'failed') + '</b>' : '<b class="okc">' + esc(String(c.status)) + '</b>';
+    return '<code>GET ' + esc(c.path.replace(/(\/tokens\/|\/pools\/)([1-9A-HJ-NP-Za-km-z]{32,44})/g, function (m, a, b) { return a + shortMint(b); })) + (q ? '?' + esc(q) : '') + '</code> ' + st + (isNum(c.ms) ? ' · ' + c.ms + ' ms' : '') + ' · ' + esc(c.summary);
+  }
+  function xrayHtml(c) {
+    var rows = (c.fields || []).map(function (f) {
+      return '<tr data-xf="' + esc(c.id + '.' + f.key) + '"><td>' + esc(f.label) + '<small>' + esc(f.path) + '</small></td><td class="num"><b>' + esc(f.display) + '</b><small>' + esc(f.raw === null ? '—' : JSON.stringify(f.raw)) + '</small></td></tr>';
+    }).join('');
+    var head = c.source === 'guardian'
+      ? '<p class="small muted">Guardian\'s own scores from ' + esc(c.path) + '. They are not CoinGecko fields.</p>'
+      : '<p class="small muted">' + esc(c.method || 'GET') + ' ' + esc(c.path) + (Object.keys(c.query || {}).length ? '?' + esc(Object.keys(c.query).map(function (k) { return k + '=' + c.query[k]; }).join('&')) : '') + '<br>Recorded ' + esc(fmtTime(c.at)) + (c.error ? ' · ' + esc(c.error) : '') + ' · Data by CoinGecko API</p>';
+    return head + (rows ? '<table class="xray"><tbody>' + rows + '</tbody></table>' : '<p class="small muted">No fields from this call.</p>');
+  }
+  function stepHtml(run, s, n) {
+    var c = (run.calls || []).filter(function (x) { return x.id === s.call; })[0] || { id: s.call, fields: [], summary: '', source: 'coingecko', path: '', query: {} };
+    return '<div class="rstep" data-step="' + n + '">' +
+      '<p class="think">' + esc(s.think) + '</p>' +
+      '<details class="rcall" data-call="' + esc(c.id) + '"><summary>' + callLine(c) + '</summary>' + xrayHtml(c) + '</details>' +
+      '<p class="rbrief">' + runParts(run, s.brief) + '</p></div>';
+  }
+  function verdictHtml(run) {
+    var v = run.verdict || {};
+    var memo = run.memo && run.memo.tx
+      ? 'Run hash <code>' + esc(String(run.sha256).slice(0, 10)) + '…</code> written on Solana devnet · <a href="https://explorer.solana.com/tx/' + encodeURIComponent(run.memo.tx) + '?cluster=devnet" target="_blank" rel="noopener">View receipt</a>'
+      : 'Run hash <code>' + esc(String(run.sha256 || '').slice(0, 10)) + '…</code> · devnet receipt not written for this run';
+    return '<div class="rverdict ' + (VCLS[v.word] || 'mid') + '"><small>Guardian\'s verdict · Balanced preset</small><b>' + esc(v.word || '—') + '</b><p>' + runParts(run, v.reason) + '</p><p class="small muted">' + memo + '</p></div>';
+  }
+  function runSummary(run) {
+    var n = (run.calls || []).filter(function (c) { return c.source === 'coingecko'; }).length;
+    var t = run.token || {};
+    return '<div class="rsum"><div>' + avatar({ mint: t.mint, symbol: t.symbol, imageUrl: t.imageUrl }) + '<div><b>' + esc(t.symbol || shortMint(t.mint)) + '</b><small>This run · ' + esc(fmtTime(run.recordedAt)) + ' · ' + n + ' CoinGecko calls</small></div></div>' +
+      '<span class="vpill ' + (VCLS[(run.verdict || {}).word] || 'mid') + '">' + esc((run.verdict || {}).word || '—') + '</span></div>';
+  }
+  function renderRun(all) {
+    var el = $('run');
+    var run = RUN.data;
+    if (!el || !run) return;
+    if (RUN.timer) { clearTimeout(RUN.timer); RUN.timer = null; }
+    var steps = run.steps || [];
+    el.hidden = false;
+    el.innerHTML = runSummary(run) +
+      '<div class="rbar"><button type="button" class="btn" id="run-replay">Replay</button><button type="button" class="btn" id="run-skip">Skip to verdict</button></div>' +
+      '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps"></div></div>' +
+      '<p class="rhonest">Real CoinGecko responses, saved at the time shown. Tap any number to see the call and field it came from. Scores and verdicts are Guardian\'s own, not CoinGecko fields. Simulation only, not advice. Data by CoinGecko API.</p>';
+    var box = $('run-steps');
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    RUN.i = 0;
+    var next = function () {
+      if (RUN.i < steps.length) {
+        box.insertAdjacentHTML('beforeend', stepHtml(run, steps[RUN.i], RUN.i));
+        RUN.i += 1;
+        RUN.timer = setTimeout(next, 900);
+      } else {
+        box.insertAdjacentHTML('beforeend', verdictHtml(run));
+        $('run-skip').hidden = true;
+        RUN.timer = null;
+      }
+    };
+    if (all || reduce) { RUN.i = steps.length; box.innerHTML = steps.map(function (s, n) { return stepHtml(run, s, n); }).join('') + verdictHtml(run); $('run-skip').hidden = true; }
+    else next();
+    $('run-replay').addEventListener('click', function () { renderRun(false); el.scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+    $('run-skip').addEventListener('click', function () { renderRun(true); });
+  }
+  function openCite(ref) {
+    var id = String(ref).split('.')[0];
+    var box = $('run-steps');
+    if (!box) return;
+    var d = box.querySelector('details[data-call="' + id + '"]');
+    if (!d) return;
+    d.open = true;
+    box.querySelectorAll('tr.hl').forEach(function (r) { r.classList.remove('hl'); });
+    var row = d.querySelector('tr[data-xf="' + ref + '"]');
+    if (row) { row.classList.add('hl'); row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+  }
+  function renderChips() {
+    var chips = [['run', 'Is this token safe?'], ['radar', 'Find your best token'], ['strategy', 'Find your best entry'], ['wallet', 'Should I exit?']];
+    $('sugs').innerHTML = chips.map(function (c) { return '<button class="sug" type="button" data-go="' + c[0] + '">' + esc(c[1]) + '</button>'; }).join('');
+  }
+  function go(where) {
+    if (where === 'run') {
+      if (!RUN.data) { ask("What's trending on Solana right now?"); return; }
+      $('run').hidden = false;
+      renderRun(false);
+      $('run').scrollIntoView({ block: 'start', behavior: 'smooth' });
+      return;
+    }
+    if (where === 'radar') { S.filter = 'trending'; S.more = false; }
+    show(where);
+    if (where === 'radar' && S.radar) renderRadar();
+  }
   function loadChat() {
     var hero = $('hero');
     get('backtest').then(function (bt) { hero.innerHTML = heroHtml(bt); }, function () { hero.innerHTML = '<p class="muted small" style="margin:0">Track record unavailable right now.</p>'; });
     renderScoreboard();
-    get('radar').then(function (rd) { renderSugs(rd); renderTry(rd); }, function () { renderSugs(null); });
+    renderChips();
+    $('try').hidden = true;
+    get('run').then(function (run) { RUN.data = run && run.steps ? run : null; if (RUN.data) renderRun(false); else $('run').hidden = true; }, function () { RUN.data = null; $('run').hidden = true; });
   }
   /** The one flow in one tap: the radar's top token, asked for the chosen preset. */
   function tryToken(rd) {
@@ -248,6 +363,7 @@
   }
   function renderTry(rd) {
     var el = $('try');
+    if (el) { el.hidden = true; return; } // retired: the recorded run (above) is the one-tap demo
     var pick = tryToken(rd);
     if (!pick.main) { el.hidden = true; return; }
     var q1 = 'Is ' + tokName(pick.main) + ' safe for the ' + NAMES[S.preset] + ' preset?';
@@ -296,8 +412,8 @@
     if (!q) return;
     if (S.view !== 'chat') show('chat');
     closeDrawer();
-    $('sugs').innerHTML = '';
     var hero = $('hero');
+    if ($('run') && RUN.data) { if (RUN.timer) { clearTimeout(RUN.timer); RUN.timer = null; } $('run').innerHTML = runSummary(RUN.data) + '<div class="rbar"><button type="button" class="btn" data-go="run">Replay Guardian\'s check</button></div>'; }
     if (hero) hero.hidden = true;
     if ($('scoreboard')) $('scoreboard').hidden = true;
     $('try').hidden = true;
