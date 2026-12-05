@@ -24,6 +24,7 @@ import { loadP4Config, P4_CONFIG_PATH } from '../intelligence/radar-p4';
 import { loadStrategyConfig, STRATEGY_CONFIG_PATH } from '../strategy/wait-rule';
 import { HOLDINGS_CONFIG_PATH, loadHoldingsConfig } from '../holdings/status';
 import { EXIT_CHECK_CONFIG_PATH, loadExitCheckConfig } from '../intelligence/exit-check';
+import { PORTFOLIO_CONFIG_PATH, loadPortfolioConfig } from '../portfolio/paper';
 
 export interface LockEntry {
   version: string;
@@ -47,7 +48,7 @@ export function readRulesLock(stateDir: string): RulesLock {
   }
 }
 
-export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check', version: string, hash: string): string {
+export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio', version: string, hash: string): string {
   return `guardian-${kind}-rules|${version}:${hash}`;
 }
 
@@ -81,6 +82,9 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Exit check xc1 (2026-12-05): no sell-test result is recorded until its
   // exact config hash is recorded here.
   const xc = loadExitCheckConfig(path.join(process.cwd(), EXIT_CHECK_CONFIG_PATH));
+  // Practice portfolio pf1 (2026-12-05): no paper trade is made until its
+  // exact config hash is recorded here.
+  const pf = loadPortfolioConfig(path.join(process.cwd(), PORTFOLIO_CONFIG_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
@@ -89,6 +93,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: st.cfg.version, hash: st.sha256, memo: memoFor('strategy', st.cfg.version, st.sha256) },
     { version: hd.cfg.version, hash: hd.sha256, memo: memoFor('holdings', hd.cfg.version, hd.sha256) },
     { version: xc.cfg.version, hash: xc.sha256, memo: memoFor('exit-check', xc.cfg.version, xc.sha256) },
+    { version: pf.cfg.version, hash: pf.sha256, memo: memoFor('portfolio', pf.cfg.version, pf.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   const changed = wanted.filter((w) => lock[w.version] && lock[w.version].hash !== w.hash);

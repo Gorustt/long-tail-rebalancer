@@ -1,0 +1,23 @@
+{
+  "version": "pf1",
+  "comment": "Guardian practice portfolio pf1: $1,000 of play money that Guardian trades on its own, by locked rules, next to a second book that buys every CoinGecko trending token by the same exit rules. Paper trades only: no swap is built, signed or sent, on mainnet or devnet. Prices and pool money come from the CoinGecko API. Every buy and sell is a row in a hash-chained log whose tip is anchored on Solana devnet. Locked: the sha256 of this file is anchored on devnet before the first trade; a change ships as a NEW version with a changelog line. No win rate is shown before 30 closed trades in a book.",
+  "changelog": [
+    "pf1 (2026-12-05): first version, written before any trade. Stake $100 per buy, at most 8 open per book, one buy per token per book. Guardian buys a token that passes the Balanced preset with both confidences at least 50 and whose sell test (xc1) is not 'no route' or 'thin'. The trending book buys every token on CoinGecko's trending list. Both books sell on the same rules. Costs 1.5% per side (3% round trip, as the Scoreboard). Round numbers set in advance, not fitted to any outcome."
+  ],
+  "startUsd": 1000,
+  "stakeUsd": 100,
+  "maxOpen": 8,
+  "costPctPerSide": 1.5,
+  "entry": {
+    "guardian": { "preset": "balanced", "minConfidence": 50, "skipExitStatus": ["NO_ROUTE", "THIN"] },
+    "trending": { "trendingOnly": true }
+  },
+  "exit": {
+    "comment": "First match wins, checked every collector run (about 15 minutes). A Guardian Watch EXIT alert on the token after the buy, or a sell test that turns 'no route', also sells. With no price for maxStaleHours, the position is sold at the last price read and marked stale.",
+    "stopLossPct": -40,
+    "takeProfitPct": 100,
+    "poolDropPct": -50,
+    "maxHoldHours": 24,
+    "maxStaleHours": 2
+  }
+}

@@ -306,6 +306,20 @@ jobs:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: timeout 3m node dist/scripts/exit-check.js --radar snapshot/radar.json --stateDir state --out snapshot/exitcheck.json || echo "exit check failed (retried next run)"
 
+      - name: Practice portfolio pf1 (paper trades by locked rules; log tip anchored on devnet hourly)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -uo pipefail
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-portfolio.json"
+          umask 077
+          if [ -n "$DEVNET_KEYPAIR_JSON" ]; then printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"; export DEVNET_KEYPAIR_PATH="$KEYFILE"; fi
+          timeout 3m node dist/scripts/portfolio.js --stateDir state --snapshot snapshot --out snapshot/portfolio.json || echo "portfolio step failed (retried next run)"
+          rm -f "$KEYFILE"
+
       - name: Strategy (Buy now, wait or skip; verdicts only after the devnet rules lock)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -359,7 +373,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"
