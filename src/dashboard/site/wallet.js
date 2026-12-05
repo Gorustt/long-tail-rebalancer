@@ -132,7 +132,7 @@
       '#gw-toasts .gw-exit{background:var(--red-bg,#F6E2DC);color:var(--red,#B4452F)}',
       '#gw-toasts .gw-warn{background:var(--amber-bg,#F5EBD6);color:var(--amber,#A8741A)}',
       '@keyframes gw-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
-      '@media (max-width:720px){#gw-toasts{left:16px;right:16px;width:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px))}}',
+      '@media (max-width:760px){#gw-toasts{left:16px;right:16px;width:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px))}}',
       '@media (prefers-reduced-motion:reduce){#gw-toasts .gw-toast{animation:none}}'
     ].join('\n');
     document.head.appendChild(s);
