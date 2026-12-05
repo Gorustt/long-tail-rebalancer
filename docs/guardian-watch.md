@@ -121,6 +121,17 @@ devnet proof. The dashboard mounts it with
 `window.GuardianWallet.mount(rootEl, get)`. Your bought tokens and your
 wallet never appear there.
 
+**Pop-up alerts.** When a watched token goes to WARN or EXIT, a small
+alert pops up in the corner of any Guardian screen (above the bottom
+menu on a phone): the token, the main reason, an **Exit quote** button
+(Jupiter, quote only) and **Open Wallet**. EXIT stays until you close
+it; WARN fades after 12 seconds. It checks `watch.json` every minute
+(`window.GuardianWallet.startAlerts(get)`). In judge Snapshot mode,
+where nothing new arrives, it shows the newest logged alert once per
+visit, labelled "Logged alert", or, before any alert exists, a rug the
+replay caught, labelled "From the replay (past data)". Telegram is
+optional.
+
 ## Run it locally
 
 ```

@@ -7,6 +7,8 @@ const W = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'wallet.j
   render: (w: unknown) => string;
   handoffLink: (bot: unknown, mint: unknown, usd?: unknown) => string | null;
   esc: (s: unknown) => string;
+  planToasts: (w: unknown, lastSeen: string | null, demoShown: boolean, nowMs: number) => { key: string; level: string; symbol: string; why: string; quote: string | null; label: string }[];
+  toastHtml: (t: unknown) => string;
 };
 
 const MINT = 'So11111111111111111111111111111111111111112';
@@ -56,4 +58,44 @@ test('wallet: no data renders a plain notice; no bot shows setup text, not a for
   const html = W.render({ rulesVersion: 'w1', chainOk: true, targets: [], alerts: [], anchors: [] });
   assert.ok(!html.includes('<form'));
   assert.ok(html.includes('/watch'));
+});
+
+const alertRow = (ts: string, level: string, sym = 'RUGME') => ({
+  ts,
+  mint: MINT,
+  symbol: sym,
+  level,
+  signals: [{ code: 'LIQUIDITY_PULLED', level: level === 'EXIT' ? 'exit' : 'warn', detail: 'Liquidity 0.62x of its 6 h peak' }],
+  exitQuote: { amountUsd: 100, receiveUsd: 61.2, priceImpactPct: 3.4, router: 'jupiter', quotedAt: ts },
+});
+
+test('pop-up: new alerts since the last seen one, live label when recent', () => {
+  const now = Date.parse('2026-12-05T10:30:00Z');
+  const w = { alerts: [alertRow('2026-12-05T10:20:00Z', 'EXIT'), alertRow('2026-12-05T09:00:00Z', 'WARN')] };
+  const p = W.planToasts(w, '2026-12-05T09:30:00Z', true, now);
+  assert.equal(p.length, 1);
+  assert.equal(p[0].level, 'EXIT');
+  assert.ok(p[0].label.startsWith('Live alert'));
+  assert.ok(p[0].quote && p[0].quote.includes('nothing is traded'));
+  assert.equal(W.planToasts(w, '2026-12-05T10:20:00Z', true, now).length, 0);
+});
+
+test('pop-up: judge mode shows the newest logged alert once, else a caught rug from the replay', () => {
+  const now = Date.parse('2026-12-06T10:00:00Z');
+  const w = { alerts: [alertRow('2026-12-05T10:20:00Z', 'EXIT')] };
+  const p = W.planToasts(w, '2026-12-05T10:20:00Z', false, now);
+  assert.equal(p.length, 1);
+  assert.ok(p[0].label.startsWith('Logged alert'));
+  const rows = [{ mint: MINT, symbol: 'QEPE', flagTs: 'x', priceRug: true, exitBeforeRug: true, exitAtMin: 124, rugAtMin: 138 }];
+  const r = W.planToasts({ alerts: [], replay: { cadences: { '15': { cadenceMin: 15, rows: [] }, '1': { cadenceMin: 1, rows } } } }, null, false, now);
+  assert.equal(r.length, 1);
+  assert.ok(r[0].why.includes('14 min before'));
+  assert.ok(r[0].label.includes('replay'));
+  assert.equal(W.planToasts({ alerts: [] }, null, false, now).length, 0);
+});
+
+test('pop-up: toast text is escaped', () => {
+  const html = W.toastHtml({ key: 'k', level: 'EXIT', symbol: '<script>x</script>', why: '<i>y</i>', more: '', quote: null, label: 'l' });
+  assert.ok(!html.includes('<script>'));
+  assert.ok(!html.includes('<i>y'));
 });

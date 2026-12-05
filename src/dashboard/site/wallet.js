@@ -115,7 +115,25 @@
       '#watch-root .gw-btn{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:9px 14px;background:var(--green,#4E9A2E);color:#fff;text-decoration:none;cursor:pointer}',
       '#watch-root a{color:var(--green,#4E9A2E)}',
       '#watch-root .gw-foot{color:var(--gw-muted);font-size:12px;text-align:center;margin:8px 0 20px}',
-      '@media (max-width:560px){#watch-root .gw-grid{grid-template-columns:1fr 1fr}}'
+      '@media (max-width:560px){#watch-root .gw-grid{grid-template-columns:1fr 1fr}}',
+      '#gw-toasts{position:fixed;right:16px;bottom:16px;z-index:9999;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 32px));pointer-events:none;font-family:var(--sans,system-ui,sans-serif)}',
+      '#gw-toasts .gw-toast{pointer-events:auto;background:var(--panel,#FBF9F4);color:var(--ink,#2A2925);border:1px solid var(--line,#E2DDD0);border-left:4px solid var(--amber,#A8741A);border-radius:12px;box-shadow:0 8px 24px rgba(42,41,37,.14);padding:12px 12px 10px;animation:gw-in .22s ease-out}',
+      '#gw-toasts .gw-toast.gw-t-exit{border-left-color:var(--red,#B4452F)}',
+      '#gw-toasts .gw-t-top{display:flex;align-items:center;gap:8px}',
+      '#gw-toasts .gw-t-sym{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
+      '#gw-toasts .gw-t-x{border:0;background:none;color:var(--muted,var(--ink3,#8A877D));font-size:18px;line-height:1;cursor:pointer;padding:0 2px}',
+      '#gw-toasts .gw-t-why{font-size:13px;margin:6px 0 0;line-height:1.4;overflow-wrap:anywhere}',
+      '#gw-toasts .gw-t-lab{font-size:11px;color:var(--muted,var(--ink3,#8A877D));margin-top:4px}',
+      '#gw-toasts .gw-t-q{font-size:13px;margin:6px 0 0;padding:8px;border-radius:8px;background:var(--bg,#F5F2EA)}',
+      '#gw-toasts .gw-t-act{display:flex;gap:8px;margin-top:8px}',
+      '#gw-toasts .gw-t-act button{font:inherit;font-size:13px;font-weight:600;border-radius:8px;padding:6px 10px;cursor:pointer;border:1px solid var(--line,#E2DDD0);background:var(--panel,#FBF9F4);color:var(--ink,#2A2925)}',
+      '#gw-toasts .gw-t-act button.gw-t-main{background:var(--green,#4E9A2E);border-color:var(--green,#4E9A2E);color:#fff}',
+      '#gw-toasts .gw-badge{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:2px 8px}',
+      '#gw-toasts .gw-exit{background:var(--red-bg,#F6E2DC);color:var(--red,#B4452F)}',
+      '#gw-toasts .gw-warn{background:var(--amber-bg,#F5EBD6);color:var(--amber,#A8741A)}',
+      '@keyframes gw-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
+      '@media (max-width:720px){#gw-toasts{left:16px;right:16px;width:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px))}}',
+      '@media (prefers-reduced-motion:reduce){#gw-toasts .gw-toast{animation:none}}'
     ].join('\n');
     document.head.appendChild(s);
   }
@@ -164,7 +182,7 @@
 
   function bagHtml(w) {
     var ts = w.targets || [];
-    var body = '<div class="gw-card"><h3>Demo bag</h3><p class="gw-sub">The newest tokens the radar flagged, watched as if you held them.</p>';
+    var body = '<div class="gw-card"><h3>Demo bag</h3><p class="gw-sub">The newest tokens the radar flagged, watched as if you held them. When one turns risky, an alert pops up in the corner of any Guardian screen. <a href="#" data-gw="preview">Show an alert</a></p>';
     if (!ts.length) return body + '<p class="gw-note">Nothing in the bag yet. The radar adds flagged tokens as they come.</p></div>';
     return body + ts.map(targetHtml).join('') + '</div>';
   }
@@ -220,6 +238,170 @@
       '</p></div>';
   }
 
+  /* ---------- Pop-up alerts (in-app toast, works in Snapshot mode) ---------- */
+
+  var LAST_KEY = 'gw-last-alert-ts';
+  var DEMO_KEY = 'gw-demo-shown';
+  function store(kind, key, val) {
+    try {
+      var st = kind === 'session' ? root.sessionStorage : root.localStorage;
+      if (val === undefined) return st.getItem(key);
+      st.setItem(key, val);
+    } catch (e) { /* storage blocked: alerts still show, just again next time */ }
+    return null;
+  }
+
+  function quoteLine(q) {
+    if (!q || typeof q.receiveUsd !== 'number') return null;
+    return 'Sell ' + usd(q.amountUsd) + ' now: about ' + usd(q.receiveUsd) + ' in USDC' +
+      (typeof q.priceImpactPct === 'number' ? ', price impact ' + q.priceImpactPct.toFixed(1) + '%' : '') +
+      '. Jupiter quote at ' + when(q.quotedAt) + '; nothing is traded.';
+  }
+
+  /** A logged alert row as a toast. */
+  function toastFromAlert(a, nowMs) {
+    var sig = (a.signals || []);
+    var exits = sig.filter(function (x) { return x.level === 'exit'; });
+    var main = (exits[0] || sig[0] || {});
+    var age = nowMs - new Date(a.ts).getTime();
+    return {
+      key: 'a:' + a.ts + ':' + a.mint,
+      level: a.level === 'EXIT' ? 'EXIT' : 'WARN',
+      symbol: a.symbol || short(a.mint, 4),
+      why: main.detail || main.code || 'Risk went up',
+      more: sig.length > 1 ? '+' + (sig.length - 1) + ' more reason' + (sig.length > 2 ? 's' : '') : '',
+      quote: quoteLine(a.exitQuote),
+      label: isFinite(age) && age >= 0 && age < 30 * 60000 ? 'Live alert · ' + when(a.ts) : 'Logged alert · ' + when(a.ts)
+    };
+  }
+
+  /** A real caught rug from the replay, for when no live alert exists yet. */
+  function toastFromReplay(w) {
+    var r = w && w.replay && w.replay.cadences;
+    if (!r) return null;
+    var cads = [r['15'], r['1']];
+    for (var c = 0; c < cads.length; c++) {
+      var rows = (cads[c] && cads[c].rows) || [];
+      for (var i = 0; i < rows.length; i++) {
+        var x = rows[i];
+        if (x.priceRug && x.exitBeforeRug && typeof x.exitAtMin === 'number' && typeof x.rugAtMin === 'number') {
+          return {
+            key: 'r:' + x.mint + ':' + x.flagTs,
+            level: 'EXIT',
+            symbol: x.symbol || short(x.mint, 4),
+            why: 'Price rules said EXIT ' + x.exitAtMin + ' min after the radar flag, ' + (x.rugAtMin - x.exitAtMin) + ' min before the price fell 80%.',
+            more: '',
+            quote: null,
+            label: 'From the replay (past data, checks every ' + cads[c].cadenceMin + ' min)'
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  /** New EXIT/WARN alerts since `lastSeen` (ISO), newest first, at most 3. */
+  function newAlerts(w, lastSeen) {
+    var as = (w && w.alerts) || [];
+    return as.filter(function (a) {
+      return (a.level === 'EXIT' || a.level === 'WARN') && (!lastSeen || String(a.ts) > String(lastSeen));
+    }).slice(0, 3);
+  }
+
+  /** What to pop up for one load of watch.json. Pure, for tests. */
+  function planToasts(w, lastSeen, demoShown, nowMs) {
+    var fresh = newAlerts(w, lastSeen).map(function (a) { return toastFromAlert(a, nowMs); });
+    if (fresh.length || demoShown) return fresh;
+    var any = ((w && w.alerts) || []).filter(function (a) { return a.level === 'EXIT' || a.level === 'WARN'; })[0];
+    var demo = any ? toastFromAlert(any, nowMs) : toastFromReplay(w);
+    return demo ? [demo] : [];
+  }
+
+  function toastHtml(t) {
+    var lvl = LEVEL[t.level] || LEVEL.WARN;
+    return '<div class="gw-t-top"><span class="gw-badge ' + lvl.cls + '">' + lvl.label + '</span>' +
+      '<span class="gw-t-sym">' + esc(t.symbol) + '</span>' +
+      '<button class="gw-t-x" type="button" aria-label="Dismiss" data-t="x">×</button></div>' +
+      '<p class="gw-t-why">' + esc(t.why) + (t.more ? ' <span class="gw-t-lab">' + esc(t.more) + '</span>' : '') + '</p>' +
+      '<div class="gw-t-lab">' + esc(t.label) + '</div>' +
+      '<div class="gw-t-q" data-t="q" hidden>' + esc(t.quote || '') + '</div>' +
+      '<div class="gw-t-act">' + (t.quote ? '<button type="button" class="gw-t-main" data-t="quote">Exit quote</button>' : '') +
+      '<button type="button" data-t="open"' + (t.quote ? '' : ' class="gw-t-main"') + '>Open Wallet</button></div>';
+  }
+
+  var shownKeys = {};
+  function showToast(t) {
+    if (typeof document === 'undefined' || !t || shownKeys[t.key]) return;
+    shownKeys[t.key] = true;
+    css();
+    var box = document.getElementById('gw-toasts');
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'gw-toasts';
+      box.setAttribute('role', 'status');
+      box.setAttribute('aria-live', 'polite');
+      document.body.appendChild(box);
+    }
+    var el = document.createElement('div');
+    el.className = 'gw-toast' + (t.level === 'EXIT' ? ' gw-t-exit' : '');
+    el.innerHTML = toastHtml(t);
+    var timer = null;
+    function close() { if (timer) clearTimeout(timer); if (el.parentNode) el.parentNode.removeChild(el); }
+    el.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-t]') : null;
+      if (!b) return;
+      var k = b.getAttribute('data-t');
+      if (k === 'x') close();
+      if (k === 'quote') {
+        var q = el.querySelector('[data-t="q"]');
+        if (q) q.hidden = !q.hidden;
+        if (timer) { clearTimeout(timer); timer = null; }
+      }
+      if (k === 'open') { root.location.hash = '#wallet'; close(); }
+    });
+    box.insertBefore(el, box.firstChild);
+    while (box.children.length > 3) box.removeChild(box.lastChild);
+    if (t.level !== 'EXIT') timer = setTimeout(close, 12000);
+  }
+
+  var poller = { get: null, timer: null, started: false, last: null };
+  function defaultGet() {
+    return fetch('snapshot/watch.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
+  }
+  function checkAlerts() {
+    var g = poller.get || defaultGet;
+    return Promise.resolve().then(function () { return g('watch'); }).then(function (w) {
+      if (!w) return;
+      poller.last = w;
+      var lastSeen = store('local', LAST_KEY);
+      var demoShown = !!store('session', DEMO_KEY);
+      var plan = planToasts(w, lastSeen, demoShown, Date.now());
+      plan.forEach(showToast);
+      if (plan.length) store('session', DEMO_KEY, '1');
+      var newest = (w.alerts || [])[0];
+      if (newest && newest.ts && (!lastSeen || String(newest.ts) > String(lastSeen))) store('local', LAST_KEY, String(newest.ts));
+    }, function () { /* offline: try again on the next tick */ });
+  }
+
+  /** Start pop-up alerts on every Guardian screen. Safe to call more than once. */
+  function startAlerts(get, opts) {
+    if (typeof get === 'function') poller.get = get;
+    var every = (opts && opts.intervalMs) || 60000;
+    if (poller.timer) clearInterval(poller.timer);
+    poller.timer = setInterval(checkAlerts, every);
+    poller.started = true;
+    return checkAlerts();
+  }
+
+  /** Show one alert now (the newest logged one, else a caught rug from the replay). */
+  function previewAlert() {
+    var w = poller.last;
+    var p = w ? planToasts({ alerts: (w.alerts || []).slice(0, 1), replay: w.replay }, '9999', false, Date.now()) : [];
+    if (!p.length && w) { var r = toastFromReplay(w); if (r) p = [r]; }
+    p.forEach(function (t) { delete shownKeys[t.key]; showToast(t); });
+    return p.length;
+  }
+
   function render(w) {
     if (!w || typeof w !== 'object') {
       return '<div class="gw-card"><h2>Guardian Watch</h2><p class="gw-note">No watch data yet. It appears after the first collector run.</p></div>';
@@ -229,6 +411,14 @@
   }
 
   function wire(rootEl, w) {
+    poller.last = w;
+    var prev = rootEl.querySelector('[data-gw="preview"]');
+    if (prev) {
+      prev.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        if (!previewAlert()) prev.textContent = 'No alert logged yet';
+      });
+    }
     var form = rootEl.querySelector('form[data-gw="handoff"]');
     if (!form) return;
     form.addEventListener('submit', function (ev) {
@@ -261,7 +451,12 @@
     });
   }
 
-  var api = { mount: mount, render: render, handoffLink: handoffLink, esc: esc };
+  var api = { mount: mount, render: render, handoffLink: handoffLink, esc: esc, startAlerts: startAlerts, previewAlert: previewAlert, planToasts: planToasts, toastHtml: toastHtml };
   root.GuardianWallet = api;
+  // Pop-ups start by themselves on the page; the dashboard may call
+  // startAlerts(get) to switch to its own loader (live or Snapshot).
+  if (typeof document !== 'undefined' && typeof setTimeout === 'function') {
+    setTimeout(function () { if (!poller.started) startAlerts(); }, 1500);
+  }
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
