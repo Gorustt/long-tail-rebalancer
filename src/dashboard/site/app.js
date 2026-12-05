@@ -1629,7 +1629,7 @@
 
   /* ---------- strategy ---------- */
   function loadStrategy() {
-    if (!S.radar) get('radar').then(function (rd) { S.radar = rd; if (S.st && S.stSel) renderStrategy(S.st); }, function () {});
+    if (!S.radar) get('radar').then(function (rd) { S.radar = rd; if (S.st) renderStrategy(S.st); }, function () {});
     get('strategy').then(renderStrategy, function () {
       $('st-list').innerHTML = errBox('Could not load the entry-timing data. The collector writes it every 15 minutes.');
       $('st-detail').innerHTML = ''; $('st-test').innerHTML = '';
@@ -1642,6 +1642,7 @@
   }
   function loadPositions() {
     get('portfolio').then(function (p) { S.pf = p; renderPortfolio(p); }, function () { $('pf-card').innerHTML = errBox('Could not load Guardian\'s positions. The collector writes them every 15 minutes.'); });
+    if (!S.radar) get('radar').then(function (rd) { S.radar = rd; if (S.pf) renderPortfolio(S.pf); }, function () {});
   }
 
   /* Agent front page: the results of what Guardian did, never a count of tokens scanned. Raw counts until 30. */
@@ -1726,7 +1727,11 @@
     var early = minClosed < 30 ? '<p class="small muted">' + g.closedCount + ' and ' + tr.closedCount + ' of 30 closed trades, too early to call. Counts and balances only, no win rate yet.</p>' : '';
     var posLine = function (o) {
       var ch = isNum(o.pnlPct) ? ' <span class="' + (o.pnlPct >= 0 ? 'good' : 'bad') + '">' + (o.pnlPct >= 0 ? '+' : '−') + Math.abs(o.pnlPct).toFixed(0) + '%</span>' : ' <span class="muted">no price</span>';
-      return '<li>' + esc(o.symbol || o.mint.slice(0, 4)) + ': Guardian entered ' + esc(ago(o.entryAt)) + ', worth $' + Math.round(o.valueUsd) + ch + '</li>';
+      // P0-2: the entry was Balanced's verdict then; say today's word too, so a held token never reads against Chat.
+      var rt = S.radar && S.radar.tokens ? S.radar.tokens.filter(function (x) { return x.mint === o.mint; })[0] : null;
+      var now = rt ? TXT.rowVerdict(rt, 'balanced').word : '';
+      var nowTxt = !now || now === 'Pass' ? '' : '. Balanced now says ' + now + '; Guardian keeps it until its Watch says get out';
+      return '<li>' + esc(o.symbol || o.mint.slice(0, 4)) + ': Guardian entered ' + esc(ago(o.entryAt)) + ', worth $' + Math.round(o.valueUsd) + ch + esc(nowTxt) + '</li>';
     };
     var recent = (p.recent || []).slice(0, 6).map(function (r) {
       var what = r.book === 'guardian' ? (r.kind === 'buy' ? 'entered' : 'exited') : (r.kind === 'buy' ? 'bought' : 'sold');
@@ -1771,6 +1776,9 @@
       var shown = S.stAll ? toks : called.length ? called.slice(0, 6) : toks.slice(0, 3);
       $('st-list').innerHTML = '<div class="st-rows">' + shown.map(function (t) {
         var when = t.state === 'WAIT' ? '<span data-until="' + esc(t.waitEndsAt) + '">re-check in ' + minsLeft(t.waitEndsAt) + ' min</span>' : 'flagged ' + esc(ago(t.flagAt)) + (t.replay ? ' · replay' : '');
+        // P0-2: the timing pill is one check, the preset verdict another. Say the preset's word too, so "Entry OK" here never reads against "Wait" in Chat.
+        var rt = S.radar && S.radar.tokens ? S.radar.tokens.filter(function (x) { return x.mint === t.mint; })[0] : null;
+        if (rt) when += ' · ' + esc(NAMES[S.preset] || 'Balanced') + ' now: ' + esc(TXT.rowVerdict(rt, S.preset).word);
         return '<button type="button" class="st-row' + (t.episode === pick.episode ? ' on' : '') + '" data-ep="' + esc(t.episode) + '">' + avatar(t) +
           '<span class="st-name"><b>' + esc(tokName(t)) + '</b><small>' + when + '</small></span><span class="pill ' + (ST_CLASS[t.state] || '') + '">' + esc(ST_WORD[t.state] || t.state) + '</span></button>';
       }).join('') + '</div>' +
