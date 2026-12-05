@@ -36,7 +36,11 @@ name: Data collector
 
 on:
   schedule:
-    - cron: '7,22,37,52 * * * *'
+    # Re-saved 2026-12-05: the schedule never fired after the first merge.
+    # GitHub runs a schedule as the account that last changed the cron line;
+    # that commit was authored as github-actions[bot], which may not start
+    # scheduled runs. This line change ships through the owner's merge.
+    - cron: '3,18,33,48 * * * *'
   workflow_dispatch:
     inputs:
       start_fresh:
