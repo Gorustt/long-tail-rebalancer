@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', discovery: '/api/discovery' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -236,6 +236,7 @@
   function loadChat() {
     var hero = $('hero');
     get('backtest').then(function (bt) { hero.innerHTML = heroHtml(bt); }, function () { hero.innerHTML = '<p class="muted small" style="margin:0">Track record unavailable right now.</p>'; });
+    renderScoreboard();
     get('radar').then(function (rd) { renderSugs(rd); renderTry(rd); }, function () { renderSugs(null); });
   }
   /** The one flow in one tap: the radar's top token, asked for the chosen preset. */
@@ -298,6 +299,7 @@
     $('sugs').innerHTML = '';
     var hero = $('hero');
     if (hero) hero.hidden = true;
+    if ($('scoreboard')) $('scoreboard').hidden = true;
     $('try').hidden = true;
     var th = $('thread');
     var u = document.createElement('div');
@@ -309,7 +311,7 @@
     a.innerHTML = AI_HEAD + sk(2);
     th.appendChild(a);
     a.scrollIntoView({ block: 'end', behavior: 'smooth' });
-    var done = function (html) { a.innerHTML = AI_HEAD + html; a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
+    var done = function (html) { a.innerHTML = AI_HEAD + html; fillRv(a); a.scrollIntoView({ block: 'end', behavior: 'smooth' }); };
     if (S.mode !== 'live') { snapshotAnswer(q).then(done, function () { done('<p>The snapshot could not be read. Try again in a moment.</p>'); }); return; }
     fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ }) })
       .then(function (r) { return r.json().then(function (b) { return { status: r.status, body: b }; }); })
@@ -405,6 +407,7 @@
     if (b.peers.length) more += '<h4>Against today\'s trending tokens</h4><ul class="bl">' + b.peers.map(function (c) { return '<li>' + esc(c) + srcTag('GeckoTerminal') + '</li>'; }).join('') + '</ul>';
     if (b.watch.length) more += '<h4>What Guardian would watch after a buy</h4><ul class="bl">' + b.watch.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>';
     if (more) h += '<div class="more" hidden>' + more + '</div><button class="btn more-btn" type="button" data-more>Show more</button>';
+    h += rvSlot(t.mint);
     if (b.notChecked.length) h += '<p class="small muted nc">Not checked: ' + esc(b.notChecked.join(', ')) + '</p>';
     h += '<p class="small muted">Safety is a screening signal, not a guarantee. Data as of ' + esc(fmtTime(t.ts)) + ' · Data by CoinGecko API</p></div>';
     return h;
@@ -430,6 +433,94 @@
   function glossary(q) {
     for (var i = 0; i < GLOSSARY.length; i++) if (GLOSSARY[i][0].test(q)) return GLOSSARY[i][1];
     return null;
+  }
+
+  /* ---------- Real Volume (rules rv1) ----------
+     How much of a token's latest trades look like wash trading, from the
+     trades page the radar already reads (CoinGecko onchain). A slot is
+     placed where it belongs and filled once real-volume.json is read. */
+  function rvSlot(mint) { return '<div class="rv-slot" data-rv="' + esc(mint) + '"></div>'; }
+  function fillRv(root) {
+    var slots = root ? root.querySelectorAll('[data-rv]') : [];
+    if (!slots.length) return;
+    get('real-volume').then(function (d) {
+      slots.forEach(function (el) {
+        var c = d && d.tokens ? d.tokens[el.getAttribute('data-rv')] : null;
+        el.innerHTML = c ? rvHtml(c, d) : '';
+      });
+    }, function () {});
+  }
+  function rvHtml(c, d) {
+    var cls = c.verdict === 'low' ? 'g' : c.verdict === 'high' ? 'r' : c.verdict === 'mid' ? 'a' : '';
+    var h = '<div class="rv"><h4>Real volume <span class="pill ' + cls + '">' + esc(c.label) + '</span></h4>';
+    var span = isNum(c.windowMinutes) ? (c.windowMinutes >= 90 ? n1(c.windowMinutes / 60) + ' h' : Math.round(c.windowMinutes) + ' min') : null;
+    if (c.verdict === 'none') {
+      h += '<p class="small">Only ' + int(c.tradeCount) + ' trades (' + usd(c.totalVolumeUsd) + ') on the latest page: too few to judge.</p>';
+    } else {
+      var realPct = c.totalVolumeUsd > 0 ? Math.max(0, Math.min(100, (c.realVolumeUsd / c.totalVolumeUsd) * 100)) : 0;
+      h += '<p class="small"><b>' + usd(c.realVolumeUsd) + '</b> of ' + usd(c.totalVolumeUsd) + ' looks real across the last ' + int(c.tradeCount) + ' trades' + (span ? ' (' + span + ')' : '') + '. ' +
+        (isNum(c.washSharePct) ? n1(c.washSharePct) + '% matches wash-trading patterns.' : '') + '</p>' +
+        '<div class="rvbar" title="Real ' + n1(realPct) + '%"><em style="width:' + realPct.toFixed(1) + '%"></em></div>';
+      var cell = function (label, value, src) { return '<div><small>' + esc(label) + '</small><b>' + esc(value) + '</b><em>' + esc(src) + '</em></div>'; };
+      h += '<div class="facts">' +
+        cell('Buy + sell in one tx', usd(c.byPattern.sameTxRoundTrip), 'rv1 pattern') +
+        cell('Wallet round trips', usd(c.byPattern.walletRoundTrip), 'rv1 pattern') +
+        cell('Dust padding', usd(c.byPattern.dustPadding), 'rv1 pattern') +
+        cell('Wallets', int(c.wallets), 'trades page') +
+        cell('Wallets on both sides', isNum(c.bothSidesWalletPct) ? n1(c.bothSidesWalletPct) + '%' : '—', 'trades page') +
+        cell('CoinGecko flagged', isNum(c.anomalousSharePct) ? n1(c.anomalousSharePct) + '%' : 'not compared', 'include_anomalous') +
+        '</div>';
+    }
+    h += srcLine('CoinGecko onchain pool trades (up to 300, last 24h) · rules ' + (d.rulesVersion || 'rv1') + (d.lockTx ? ' (locked on devnet)' : ''), c.fetchedAt) + '</div>';
+    return h;
+  }
+
+  /* ---------- Scoreboard (rules sb1) on the landing ----------
+     $100 in every token Guardian looked at, 6 hours later: what it
+     allowed, what it refused, and three baselines. Honest when small. */
+  function money(v) { return isNum(v) ? (v < 0 ? '−$' : '+$') + Math.abs(Math.round(v)).toLocaleString('en-US') : '—'; }
+  function meanTxt(g) {
+    if (!g || !g.done) return '—';
+    return pctTxt(g.meanReturnPct) + (isNum(g.meanCi.lo) ? ' <small class="muted">(' + pctTxt(g.meanCi.lo) + ' to ' + pctTxt(g.meanCi.hi) + ')</small>' : '');
+  }
+  function rugTxt(g) { return g && g.rugs && g.rugs.n ? g.rugs.k + ' of ' + g.rugs.n : '—'; }
+  function sbRow(name, note, g, net) {
+    return '<tr><td><b>' + esc(name) + '</b><small>' + esc(note) + '</small></td><td class="num">' + (g ? int(g.done) : '—') + '</td><td class="num">' + meanTxt(g) + '</td>' +
+      '<td class="num ' + (isNum(net) ? (net >= 0 ? 'up' : 'down') : '') + '">' + money(net) + '</td><td class="num">' + rugTxt(g) + '</td></tr>';
+  }
+  function renderScoreboard() {
+    var el = $('scoreboard');
+    if (!el) return;
+    get('scoreboard').then(function (d) {
+      var sb = d && d.scoreboard;
+      var hz = sb && sb.horizons ? sb.horizons['6'] : null;
+      if (!hz) { el.hidden = true; return; }
+      var p = hz.presets.filter(function (x) { return x.preset === S.preset; })[0] || hz.presets[0];
+      if (!p) { el.hidden = true; return; }
+      var min = 30;
+      var verdict;
+      if (p.allowed.done < min) verdict = 'Too early to call: ' + p.allowed.done + ' of ' + min + ' finished trades for ' + (NAMES[p.preset] || p.preset) + '.';
+      else verdict = { better: 'Guardian\'s picks beat buying everything it checked (95% intervals apart).', worse: 'Guardian\'s picks did worse than buying everything it checked.', 'no-clear-difference': 'No clear difference from buying everything it checked yet.' }[p.vsBuyAll] || '';
+      var refusedNote = isNum(p.lossAvoidedUsd) && p.lossAvoidedUsd < 0 ? 'kept you out of ' + money(p.lossAvoidedUsd).replace('−', '') + ' in losses' : 'scored, never flagged in 24h';
+      var rnd = p.random && p.random.draws ? { done: p.random.size, meanReturnPct: null, meanCi: {}, rugs: null } : null;
+      var tbl = '<table class="sbt"><thead><tr><th></th><th class="num">Tokens</th><th class="num">Avg per $100</th><th class="num">Net</th><th class="num">Rugs</th></tr></thead><tbody>' +
+        sbRow('Guardian allowed', NAMES[p.preset] + ' preset', p.allowed, p.allowed.netUsd) +
+        sbRow('Guardian refused', refusedNote, p.refused, p.refused.netUsd) +
+        sbRow('Buy everything checked', 'every token Guardian scored', hz.buyAll, hz.buyAll.netUsd) +
+        sbRow('Random picks', p.random && p.random.draws ? 'median of 1,000 draws, range ' + money(p.random.lowNetUsd) + ' to ' + money(p.random.highNetUsd) : 'not enough tokens yet', rnd, p.random ? p.random.medianNetUsd : null) +
+        sbRow('CoinGecko trending', 'every trending token, first seen', hz.trending, hz.trending.netUsd) +
+        '</tbody></table>';
+      var rv = hz.realVolumeTest;
+      var rvLine = rv && rv.mostlyFake.done + rv.mostlyReal.done > 0
+        ? '<p class="small">Real volume test: rugs ' + rugTxt(rv.mostlyFake) + ' for "Mostly fake" vs ' + rugTxt(rv.mostlyReal) + ' for "Mostly real"' + (rv.rugVerdict === 'too-early' ? ' (too early to call).' : rv.rugVerdict === 'worse' ? ' (fake volume rugs more, intervals apart).' : '.') + '</p>'
+        : '';
+      var lock = sb.lockedAt ? 'Rules ' + esc(sb.rulesVersion) + ' locked on devnet ' + esc(fmtTime(sb.lockedAt)) + (sb.lockTx ? ' · <a href="https://explorer.solana.com/tx/' + encodeURIComponent(sb.lockTx) + '?cluster=devnet" target="_blank" rel="noopener">memo ↗</a>' : '') : 'Rules ' + esc(sb.rulesVersion) + ' (devnet lock pending)';
+      var live = p.split && p.split.live ? ' · since lock: ' + p.split.live.done + ' finished' : '';
+      el.innerHTML = '<h3>Scoreboard</h3><p class="muted small" style="margin:0 0 6px">$100 in each token at the price Guardian saw, sold 6 hours later, 3% trading cost included</p>' +
+        '<p class="verdict-line ' + (p.allowed.done < min ? 'unknown' : p.vsBuyAll === 'better' ? 'allow' : p.vsBuyAll === 'worse' ? 'block' : '') + '">' + esc(verdict) + '</p>' + tbl + rvLine +
+        '<p class="srcline">' + lock + live + ' · updated ' + esc(ago(sb.generatedAt)) + ' · prices: CoinGecko onchain 15-min OHLCV · Data by CoinGecko API</p>';
+      el.hidden = false;
+    }, function () { el.hidden = true; });
   }
 
   function snapshotAnswer(q) {
@@ -899,7 +990,7 @@
       '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Opportunity</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' +
       (pool ? '' : '<p class="srcline">Price, liquidity and age from the radar snapshot at ' + esc(fmtTime(t.ts)) + ' (GeckoTerminal via CoinGecko API).</p>') +
       (pool ? windowsHtml(pool) : '') +
-      securityHtml(t) + holdersHtml(t, pg) + gtHtml(t.info) +
+      securityHtml(t) + holdersHtml(t, pg) + rvSlot(t.mint) + gtHtml(t.info) +
       '<h3>Guardian presets</h3>' +
       PRESETS.map(function (p) {
         var pv = (t.presets || {})[p] || {};
@@ -917,6 +1008,7 @@
     $('drawer-root').innerHTML = html;
     var dr = $('drawer-root').querySelector('.drawer');
     if (dr) dr.scrollTop = top;
+    fillRv($('drawer-root'));
     $('close').addEventListener('click', closeDrawer);
     $('scrim').addEventListener('click', closeDrawer);
     document.querySelectorAll('.wtabs button').forEach(function (b) {

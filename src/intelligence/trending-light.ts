@@ -95,7 +95,7 @@ import {
   screenToken,
   V0_NOT_COMPUTABLE,
 } from './score';
-import { computeTradeFeatures } from './trades';
+import { computeTradeFeatures, type TradesPage } from './trades';
 import { ev, ScoredToken, ScreenedOut } from './types';
 
 export const TRENDING_LIGHT_MAX_RANK = 10;
@@ -120,8 +120,8 @@ export async function scoreTrendingLight(args: {
    */
   client?: CoinGeckoClient;
 }): Promise<
-  | { scored: ScoredToken; observation: RadarObservation; screened: null; earlyTrades: EarlyTradeSummary | null }
-  | { scored: null; observation: null; screened: ScreenedOut; earlyTrades: null }
+  | { scored: ScoredToken; observation: RadarObservation; screened: null; earlyTrades: EarlyTradeSummary | null; tradesPage?: TradesPage | null }
+  | { scored: null; observation: null; screened: ScreenedOut; earlyTrades: null; tradesPage?: null }
 > {
   const { candidate, history, nowMs } = args;
   const cfg = args.radarConfig ?? DEFAULT_RADAR_CONFIG;
@@ -544,5 +544,11 @@ export async function scoreTrendingLight(args: {
     provenance,
     observedAt: assembledAt,
   };
-  return { scored, observation, screened: null, earlyTrades: earlyTradesSummary };
+  // Real Volume (rv1): hand the trades page already fetched back to
+  // runRadar — display/research only, 0 extra calls.
+  const tradesPage: TradesPage | null =
+    tradesR !== null && tradesR.status === 'fulfilled' && pool.address !== null
+      ? { pool: pool.address, fetchedAt: tradesR.value.fetchedAt, source: tradesR.value.source, trades: tradesR.value.data }
+      : null;
+  return { scored, observation, screened: null, earlyTrades: earlyTradesSummary, tradesPage };
 }

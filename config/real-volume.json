@@ -1,0 +1,39 @@
+{
+  "version": "rv1",
+  "comment": "Guardian Real Volume rules rv1. Locked: a change ships as a NEW version (rv2) with a changelog line, never as an edit of rv1. The sha256 of this file is anchored on Solana devnet before any result is read. Display and research only: rv1 does NOT change Safety, Opportunity, flags or decisions (p2-v2 / d1-v2 stay active). Using it in a decision needs a new decision config (d1-v3) and the owner's yes.",
+  "changelog": [
+    "rv1 (2026-12-05): first rules. Patterns and thresholds come from Bitquery's published wash-trading studies (Sep 2026: ~95% of flagged Solana DEX volume was a wallet buying and selling the same token in one transaction; top wash wallets had buy/sell ratios 0.95-1.00; nine in ten padding trades were under $5), set BEFORE any Guardian data was looked at. The test below is a test of rv1, not a tuning step."
+  ],
+  "source": {
+    "comment": "CoinGecko onchain GET /onchain/networks/solana/pools/{pool}/trades: the newest page (up to 300 trades, last 24h) on the token's primary pool. The default call (anomalous trades removed by CoinGecko) is the one the radar already makes every cycle, so rv1 costs no extra call. `rawCompare` adds ONE extra call with include_anomalous=true for up to `maxPerCycle` tokens per cycle, to show how much CoinGecko already removed.",
+    "rawCompare": { "enabled": true, "maxPerCycle": 8 }
+  },
+  "patterns": {
+    "sameTxRoundTrip": {
+      "comment": "Every trade in a transaction that holds both a buy and a sell of this token. One transaction cannot be two independent traders' decisions.",
+      "enabled": true
+    },
+    "walletRoundTrip": {
+      "comment": "A wallet that both bought and sold in the window, with min(buyUsd, sellUsd) / max(buyUsd, sellUsd) >= minRatio and at least minTrades trades: all its trades. Real traders rarely sell almost exactly what they bought inside the same few minutes.",
+      "minRatio": 0.8,
+      "minTrades": 2
+    },
+    "dustPadding": {
+      "comment": "Trades under maxTradeUsd from a wallet with at least minWalletTrades trades in the window: trade-count padding.",
+      "maxTradeUsd": 5,
+      "minWalletTrades": 5
+    }
+  },
+  "verdict": {
+    "comment": "washSharePct = USD volume matched by any pattern / total USD volume in the window (a trade is counted once). Real volume = total - matched. Fewer than minTrades trades or less than minVolumeUsd = 'Not enough trades' (no verdict, never guessed).",
+    "minTrades": 30,
+    "minVolumeUsd": 500,
+    "mostlyRealBelowPct": 20,
+    "mostlyFakeFromPct": 50,
+    "labels": { "low": "Mostly real", "mid": "Mixed", "high": "Mostly fake", "none": "Not enough trades" }
+  },
+  "test": {
+    "comment": "Hypothesis H1, fixed before any data: tokens Guardian scored whose Real Volume verdict was 'Mostly fake' at first sighting end worse than 'Mostly real' ones: higher 6h rug rate (the radar's own RUG price leg: low <= 20% of entry within 6h) and lower median 6h return after costs (same rules as scoreboard sb1). Wilson 95% intervals on rates, bootstrap 95% intervals on returns (seed 20261205). Split: earlier half vs later half by time, and 'before lock' vs 'live' (rows after the devnet anchor). Fewer than 30 resolved tokens in either group = 'Too early to call'. A difference only counts when the intervals do not overlap.",
+    "minPerGroup": 30
+  }
+}

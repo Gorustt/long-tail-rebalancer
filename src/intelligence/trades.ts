@@ -18,6 +18,14 @@
  */
 import { TradeData } from './fetch';
 
+/** One raw trades page as fetched (kept in memory for Real Volume rv1; never persisted raw). */
+export interface TradesPage {
+  pool: string;
+  fetchedAt: string;
+  source: string;
+  trades: TradeData[];
+}
+
 export interface TradeFeatures {
   /** Distinct buyer wallets in the window. */
   uniqueBuyers: number | null;

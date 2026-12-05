@@ -46,7 +46,7 @@ import {
   Fetched,
   PoolData,
   TrendingCandidate, marketPulse } from './fetch';
-import { computeTradeFeatures, TradeFeatures } from './trades';
+import { computeTradeFeatures, TradeFeatures, type TradesPage } from './trades';
 import { readSnapshotHistory, SnapshotRow } from './snapshots';
 import { evaluateFlagsForToken, EarlyTradeSummary, FlagRow } from './flags';
 import {
@@ -541,6 +541,8 @@ interface TokenDatasets {
   earlyTrades?: TradeFeatures | null;
   /** P2-4: receipt time of the latest-trades fetch. */
   tradesFetchedAt?: string | null;
+  /** Real Volume rv1: the raw trades page (in memory only; display/research, not scoring). */
+  tradesPage?: TradesPage | null;
   /** P2-4: previous snapshot rows for this mint (past cycles only — trend + fade inputs). */
   history?: SnapshotRow[];
 }
@@ -657,6 +659,7 @@ async function fetchOneToken(
       const trades = await fetchPoolTrades(client, primary.address);
       ds.trades = computeTradeFeatures(trades.data);
       ds.tradesFetchedAt = trades.fetchedAt;
+      ds.tradesPage = { pool: primary.address, fetchedAt: trades.fetchedAt, source: trades.source, trades: trades.data };
     } catch (err) {
       note('pool trades', err);
       ds.trades = null;
@@ -741,6 +744,8 @@ export interface RadarRun {
   universePools: TrendingCandidate[];
   /** P2-4: flag/block rows decided this cycle (chaining + cooldown happen at append time, in the CLI). */
   flagRows: Omit<FlagRow, 'prevHash' | 'hash'>[];
+  /** Real Volume rv1: the trades page each scored token was fetched with (mint -> page). Optional; display/research only. */
+  tradesPages?: Map<string, TradesPage>;
   /** The quota-guard check for this poll (when a guard was passed) — the CLI reads it for the 70% slow ceiling. */
   quotaCheck?: QuotaCheck;
 }
@@ -1322,8 +1327,10 @@ export async function runRadar(
   const observations: RadarObservation[] = [];
   const screenedOut: ScreenedOut[] = [];
   const adviceInputs = new Map<string, AdviceInput>();
+  const tradesPages = new Map<string, TradesPage>();
   for (const ds of datasets) {
     const { scored: s, screened, adviceInput, observation } = scoreOneToken(ds, nowMs, radarConfig);
+    if (s && ds.tradesPage) tradesPages.set(s.mint, ds.tradesPage);
     if (s) {
       scored.push(s);
       if (adviceInput) adviceInputs.set(s.mint, adviceInput);
@@ -1351,7 +1358,7 @@ export async function runRadar(
     for (const c of discovery.trendingTokens) {
       if ((c.trendingRank ?? 99) > TRENDING_LIGHT_MAX_RANK) continue;
       if (scoredMints.has(c.mint)) continue;
-      const { scored: s, observation, screened, earlyTrades } = await scoreTrendingLight({
+      const { scored: s, observation, screened, earlyTrades, tradesPage } = await scoreTrendingLight({
         candidate: c,
         history: historyByMint.get(c.mint) ?? [],
         rpc: opts.rpc,
@@ -1360,6 +1367,7 @@ export async function runRadar(
         client: discovery.quotaCheck?.decision === 'cache-only' ? undefined : client,
       });
       if (earlyTrades !== null) lightEarlyByMint.set(c.mint, earlyTrades);
+      if (s && tradesPage) tradesPages.set(s.mint, tradesPage);
       if (s) {
         scored.push(s);
         scoredMints.add(s.mint);
@@ -1488,6 +1496,7 @@ export async function runRadar(
     errors: [],
     universePools: discovery.discoveredPools,
     flagRows,
+    tradesPages,
     quotaCheck: discovery.quotaCheck,
   };
 }

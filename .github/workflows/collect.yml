@@ -252,6 +252,35 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
           rm -f "$KEYFILE"
 
+      - name: Devnet lock of the Real Volume + Scoreboard rules (once per version)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -euo pipefail
+          if [ -z "$DEVNET_KEYPAIR_JSON" ]; then exit 0; fi
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-rules.json"
+          umask 077
+          printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"
+          DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/scoreboard/rules-lock.js --stateDir state || echo "rules lock not sent (retried next run)"
+          rm -f "$KEYFILE"
+
+      - name: Scoreboard (every 3 hours, after the rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: |
+          set +e
+          due=$(node -e '
+            const fs=require("fs");
+            try { const s=JSON.parse(fs.readFileSync("state/scoreboard/scoreboard.json","utf8")); console.log(Date.now()-Date.parse(s.generatedAt) > 170*60000 ? "yes" : "no"); }
+            catch { console.log("yes"); }')
+          if [ "$due" != 'yes' ]; then echo "scoreboard updated < 3h ago — skipping"; exit 0; fi
+          timeout 3m node dist/scripts/scoreboard.js --stateDir state --out state/scoreboard/scoreboard.json
+          echo "scoreboard exit code: $?"
+
       - name: Export the judge Snapshot
         if: steps.data.outputs.ok == 'true'
         env:
@@ -259,6 +288,7 @@ jobs:
         run: |
           node dist/scripts/export-snapshot.js --stateDir state --out snapshot
           node dist/src/watch/export.js --stateDir state --out snapshot
+          node dist/src/scoreboard/export.js --stateDir state --out snapshot
 
       - name: Commit state + snapshot to the data branch
         if: steps.data.outputs.ok == 'true'
@@ -267,7 +297,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"

@@ -1,0 +1,104 @@
+/**
+ * Pre-register the Real Volume (rv1) and Scoreboard (sb1) rules on
+ * Solana DEVNET before their results are read: one memo each,
+ * "guardian-real-volume-rules|<version>:<sha256>" and
+ * "guardian-scoreboard-rules|<version>:<sha256>". The memo tx and its
+ * time go to state/scoreboard/rules-lock.json; a version whose hash is
+ * already there is not sent again. The Scoreboard splits its numbers
+ * at that time ("before lock" vs "live").
+ *
+ *   SOLANA_RPC_URL=<devnet RPC> DEVNET_KEYPAIR_PATH=<file outside the repo> \
+ *     node dist/src/scoreboard/rules-lock.js [--stateDir state]
+ *
+ * Exits 0 without sending when no devnet keypair is configured.
+ */
+import * as fs from 'fs';
+import * as path from 'path';
+import { Connection } from '@solana/web3.js';
+import { loadDevnetKeypair, sendMemo } from '../decision/memo';
+import { loadRealVolumeConfig } from '../intelligence/real-volume';
+import { loadScoreboardConfig, SCOREBOARD_CONFIG_PATH } from './scoreboard';
+
+export interface LockEntry {
+  version: string;
+  hash: string;
+  memo: string;
+  tx: string;
+  at: string;
+}
+
+export type RulesLock = Record<string, LockEntry>;
+
+export function rulesLockPath(stateDir: string): string {
+  return path.join(stateDir, 'scoreboard', 'rules-lock.json');
+}
+
+export function readRulesLock(stateDir: string): RulesLock {
+  try {
+    return JSON.parse(fs.readFileSync(rulesLockPath(stateDir), 'utf8')) as RulesLock;
+  } catch {
+    return {};
+  }
+}
+
+export function memoFor(kind: 'real-volume' | 'scoreboard', version: string, hash: string): string {
+  return `guardian-${kind}-rules|${version}:${hash}`;
+}
+
+/** Lock time of a version, only when the recorded hash is the current one. */
+export function lockedAt(lock: RulesLock, version: string, hash: string): string | null {
+  const e = lock[version];
+  return e && e.hash === hash ? e.at : null;
+}
+
+async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
+  const i = argv.indexOf('--stateDir');
+  const stateDir = path.resolve(i >= 0 ? argv[i + 1] : 'state');
+  const rpc = process.env.SOLANA_RPC_URL;
+  if (!rpc || !/devnet/.test(rpc)) {
+    console.error('rules lock: SOLANA_RPC_URL must be a devnet RPC');
+    return 2;
+  }
+  const rv = loadRealVolumeConfig(path.join(process.cwd(), 'config', 'real-volume.json'));
+  const sb = loadScoreboardConfig(path.join(process.cwd(), SCOREBOARD_CONFIG_PATH));
+  const wanted = [
+    { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
+    { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
+  ];
+  const lock = readRulesLock(stateDir);
+  const changed = wanted.filter((w) => lock[w.version] && lock[w.version].hash !== w.hash);
+  for (const c of changed) {
+    console.error(`rules lock: ${c.version} was anchored with another hash — a rules change must ship as a new version; not sent`);
+  }
+  const todo = wanted.filter((w) => !lock[w.version]);
+  if (todo.length === 0) {
+    console.log(`rules lock: nothing to send (${wanted.map((w) => `${w.version} ${lock[w.version]?.tx.slice(0, 8) ?? '-'}…`).join(', ')})`);
+    return changed.length > 0 ? 1 : 0;
+  }
+  let keypair;
+  try {
+    keypair = loadDevnetKeypair(process.env.DEVNET_KEYPAIR_PATH, process.cwd());
+  } catch {
+    console.log(`rules lock: no devnet keypair — not sent (${todo.map((t) => t.memo).join(' ; ')})`);
+    return 0;
+  }
+  const conn = new Connection(rpc, 'confirmed');
+  for (const t of todo) {
+    try {
+      const tx = await sendMemo(conn, keypair, t.memo);
+      lock[t.version] = { ...t, tx, at: new Date().toISOString() };
+      console.log(`rules lock: ${t.memo} tx ${tx}`);
+    } catch (e) {
+      console.log(`rules lock: send failed for ${t.version} (${e instanceof Error ? e.message.slice(0, 80) : 'error'})`);
+    }
+  }
+  fs.mkdirSync(path.dirname(rulesLockPath(stateDir)), { recursive: true });
+  fs.writeFileSync(rulesLockPath(stateDir), JSON.stringify(lock, null, 1) + '\n', 'utf8');
+  return 0;
+}
+
+if (require.main === module) {
+  main().then((c) => {
+    process.exitCode = c;
+  });
+}
