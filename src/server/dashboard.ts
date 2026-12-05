@@ -11,6 +11,9 @@
  * Day files are UTC-named (YYYY-MM-DD.jsonl). "Today" is the
  * UTC day of the caller's nowMs (injectable for tests).
  */
+import { safeImageUrl } from '../intelligence/token-image';
+import { readHot5m, readTokenInfo, readTrendingWindows, type Hot5m, type TokenInfo, type TrendItem } from '../intelligence/token-info';
+import type { MarketPulse } from '../intelligence/fetch';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FlagRow } from '../intelligence/flags';
@@ -22,6 +25,8 @@ import type { FlagAnchorRow } from '../decision/memo';
 import { DEFAULT_RADAR_CONFIG, loadRadarConfig, type RadarConfig } from '../intelligence/radar-scores';
 import { presetVerdicts, type PresetVerdicts } from '../chat/radar-tools';
 import { displayName } from './display-name';
+import { buildTokenBrief, type TokenBrief } from './token-brief';
+import { readTokenPages, type TokenPage } from '../intelligence/token-page';
 
 /** One token as the Radar screen shows it (latest snapshot row per mint). */
 export interface RadarToken {
@@ -40,6 +45,14 @@ export interface RadarToken {
   opportunityConfidence: number | null;
   scoring: 'full' | 'light';
   trendingRank: number | null;
+  /** Token logo (https, CoinGecko/GeckoTerminal hosts only); null when none. */
+  imageUrl: string | null;
+  /** Primary-pool pulse from CoinGecko (5m/1h/24h change, 1h buyers vs sellers). Display only. */
+  market: MarketPulse | null;
+  /** CoinGecko token info (GT score, holders, dev holding, authorities, socials). Display only. */
+  info: TokenInfo | null;
+  /** Position in CoinGecko's 5-minute trending list when read within 30 min of this snapshot; else null. */
+  hot5mRank: number | null;
   /** Score flags (e.g. PRICE_SOURCE_MISMATCH) — shown in Radar's Why column. */
   flags?: string[];
   /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
@@ -66,6 +79,21 @@ export interface RadarToken {
   name?: string;
   /** True when the symbol was missing or had to be cleaned (shown as "Unverified ticker"). */
   nameUnverified?: boolean;
+  /** Facts from the latest full snapshot (CoinGecko onchain), null when absent. */
+  top10Pct?: number | null;
+  top1Pct?: number | null;
+  marketCapUsd?: number | null;
+  uniqueTradersH24?: number | null;
+  holderTrend7dPct?: number | null;
+  /** p2 Safety before the p3 screen, and the caps the screen applied. */
+  safetyRaw?: { score: number; confidence: number } | null;
+  safetyCaps?: string[];
+  opportunityParts?: { key: string; score: number; reason: string }[];
+  fading?: boolean | null;
+  /** When the token page's pool stats were read (null = no page yet). */
+  pageAt?: string | null;
+  /** Guardian brief: reds/greens with sources, what would change it, peers, watch, all details. */
+  brief?: TokenBrief;
   ts: string;
 }
 
@@ -76,6 +104,13 @@ export interface RadarData {
   generatedAt: string | null;
   tokens: RadarToken[];
   counts: { tracked: number; runners: number; blocks: number };
+  /**
+   * GeckoTerminal's trending lists for 5m, 1h and 6h, in its order, as
+   * read this cycle (the 24h list is the tokens' trendingRank). A token
+   * Guardian scored is matched by mint on the client; the rest show
+   * GeckoTerminal's numbers with "Not scored yet".
+   */
+  trending?: Partial<Record<'m5' | 'h1' | 'h6', { fetchedAt: string; items: (TrendItem & { name: string; nameUnverified: boolean })[] }>>;
 }
 
 /** One flag (or block) in the 24h Replay, with its outcome and its hourly devnet anchor. */
@@ -202,6 +237,13 @@ function loadConfigOrDefault(configPath?: string): RadarConfig {
   return DEFAULT_RADAR_CONFIG;
 }
 
+function hotRank(hot: Hot5m | null, mint: string, ts: string): number | null {
+  if (hot === null) return null;
+  if (Math.abs(Date.parse(hot.fetchedAt) - Date.parse(ts)) > 30 * 60_000) return null;
+  const i = hot.mints.indexOf(mint);
+  return i === -1 ? null : i + 1;
+}
+
 export function readRadar(stateDir: string, nowMs: number = Date.now(), configPath?: string): RadarData {
   const cfg = loadConfigOrDefault(configPath);
   const today = utcDay(new Date(nowMs));
@@ -212,9 +254,14 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
     rows = readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), day));
   }
   const byMint = new Map<string, SnapshotRow>();
+  // Logo: the newest row that carried one (a rescoring path may not).
+  const imgByMint = new Map<string, { ts: string; url: string }>();
   for (const row of rows) {
     const prev = byMint.get(row.mint);
     if (prev === undefined || row.ts >= prev.ts) byMint.set(row.mint, row);
+    const url = safeImageUrl((row as { imageUrl?: unknown }).imageUrl);
+    const seen = imgByMint.get(row.mint);
+    if (url !== null && (seen === undefined || row.ts >= seen.ts)) imgByMint.set(row.mint, { ts: row.ts, url });
   }
   // Pool age comes from the universe log (the snapshot has no
   // createdAt): latest universe row per mint.
@@ -225,6 +272,8 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
     if (prev === undefined || u.ts >= prev.ts) universeByMint.set(u.mint, u);
   }
   const detail = readTokenDetail(stateDir);
+  const infoByMint = readTokenInfo(stateDir);
+  const hot = readHot5m(stateDir);
   const tokens: RadarToken[] = [...byMint.values()]
     .map((r) => ({
       mint: r.mint,
@@ -242,6 +291,10 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
       opportunityConfidence: r.opportunityConfidence,
       scoring: (r as { scoring?: 'full' | 'light' }).scoring ?? 'full',
       trendingRank: r.trendingRank ?? null,
+      imageUrl: imgByMint.get(r.mint)?.url ?? infoByMint[r.mint]?.imageUrl ?? null,
+      market: (r as { market?: MarketPulse }).market ?? null,
+      info: infoByMint[r.mint] ?? null,
+      hot5mRank: hotRank(hot, r.mint, r.ts),
       flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
       dangers: detail.get(r.mint)?.dangers ?? [],
@@ -256,16 +309,39 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
         (r.safetyConfidence !== null && r.safetyConfidence < 50) ||
         (r.opportunityConfidence !== null && r.opportunityConfidence < 50),
       ...displayName(r.symbol, r.mint),
+      top10Pct: detail.get(r.mint)?.top10Pct ?? null,
+      top1Pct: detail.get(r.mint)?.top1Pct ?? null,
+      marketCapUsd: detail.get(r.mint)?.marketCapUsd ?? null,
+      uniqueTradersH24: detail.get(r.mint)?.uniqueTradersH24 ?? null,
+      holderTrend7dPct: detail.get(r.mint)?.holderTrend7dPct ?? null,
+      safetyRaw: detail.get(r.mint)?.safetyRaw ?? null,
+      safetyCaps: detail.get(r.mint)?.safetyCaps ?? [],
+      opportunityParts: detail.get(r.mint)?.opportunityParts ?? [],
+      fading: detail.get(r.mint)?.fading ?? null,
       ts: r.ts,
     }))
     .sort((a, b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
+  // The brief compares each token with the others of the same snapshot,
+  // and reads the token page (pool stats per window, top holders).
+  const pages = readTokenPages(stateDir);
+  for (const t of tokens as RadarToken[]) {
+    const pg = pages[t.mint];
+    t.pageAt = pg?.pool?.fetchedAt ?? null;
+    t.brief = buildTokenBrief(t, tokens, cfg, pg);
+  }
   const generatedAt = rows.length > 0 ? rows.reduce((m, r) => (r.ts > m ? r.ts : m), rows[0].ts) : null;
 
   const tracked = new Set(universe.map((u) => u.mint)).size;
   const flagsToday = readJsonl<FlagRow>(dayFile(path.join(stateDir, 'flags'), today));
   const runners = flagsToday.filter((f) => f.kind === 'flag').length;
   const blocks = flagsToday.filter((f) => f.kind === 'block').length;
-  return { day, generatedAt, tokens, counts: { tracked, runners, blocks } };
+  const trending: RadarData['trending'] = {};
+  for (const [k, l] of Object.entries(readTrendingWindows(stateDir)) as [keyof NonNullable<RadarData['trending']>, { fetchedAt: string; items: TrendItem[] }][]) {
+    // Lists older than 2h are stale: not shown.
+    if (!l || nowMs - Date.parse(l.fetchedAt) > 2 * 3_600_000) continue;
+    trending[k] = { fetchedAt: l.fetchedAt, items: l.items.map((i) => ({ ...i, ...displayName(i.symbol, i.mint) })) };
+  }
+  return { day, generatedAt, tokens, counts: { tracked, runners, blocks }, trending };
 }
 
 /**
@@ -408,6 +484,22 @@ export interface TokenDetail {
   dangers: string[];
   reasons: string[];
   unavailable: string[];
+  /** Facts from the same full snapshot (CoinGecko onchain), null when absent. */
+  top10Pct?: number | null;
+  top1Pct?: number | null;
+  marketCapUsd?: number | null;
+  uniqueTradersH24?: number | null;
+  holderTrend7dPct?: number | null;
+  /** p2-v2 Safety before the p3 screen, and the caps the screen applied. */
+  safetyRaw?: { score: number; confidence: number } | null;
+  safetyCaps?: string[];
+  /** Opportunity components (key, 0-100 score, plain reason) and the fade flag. */
+  opportunityParts?: { key: string; score: number; reason: string }[];
+  fading?: boolean | null;
+}
+
+function numOrNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
 function stringArray(v: unknown): string[] {
@@ -442,10 +534,28 @@ export function readTokenDetail(stateDir: string): Map<string, TokenDetail> {
     if (typeof mint !== 'string') continue;
     const s = (typeof safety === 'object' && safety !== null ? safety : {}) as Record<string, unknown>;
     const o = (typeof opp === 'object' && opp !== null ? opp : {}) as Record<string, unknown>;
+    const facts = ((t as { facts?: unknown }).facts ?? {}) as Record<string, unknown>;
+    const raw = (s.raw ?? null) as Record<string, unknown> | null;
+    const comps = Array.isArray(o.components) ? (o.components as unknown[]) : [];
     out.set(mint, {
       dangers: stringArray(s.dangers),
       reasons: stringArray(s.reasons),
       unavailable: [...new Set([...stringArray(s.unavailable), ...stringArray(o.unavailable)])],
+      top10Pct: numOrNull(facts.top10SumPct),
+      top1Pct: numOrNull(facts.top1Pct),
+      marketCapUsd: numOrNull(facts.marketCapUsd),
+      uniqueTradersH24: numOrNull(facts.uniqueTradersH24),
+      holderTrend7dPct: numOrNull(facts.holderTrend7dPct),
+      safetyRaw:
+        raw && numOrNull(raw.score) !== null && numOrNull(raw.confidence) !== null
+          ? { score: raw.score as number, confidence: raw.confidence as number }
+          : null,
+      safetyCaps: stringArray(s.caps),
+      opportunityParts: comps
+        .filter((c): c is Record<string, unknown> => typeof c === 'object' && c !== null)
+        .filter((c) => typeof c.key === 'string' && numOrNull(c.score) !== null)
+        .map((c) => ({ key: c.key as string, score: c.score as number, reason: typeof c.reason === 'string' ? c.reason : '' })),
+      fading: typeof o.fading === 'boolean' ? o.fading : null,
     });
   }
   return out;
@@ -495,4 +605,19 @@ export function readPriceHistory(
     out[mint] = thinned;
   }
   return out;
+}
+
+/**
+ * Token pages for the Radar drawer and the chat (GeckoTerminal-standard
+ * details): pool stats per window, top holders and the hourly chart,
+ * each with the time it was read. Pages older than 24h are left out.
+ */
+export function readPages(stateDir: string, nowMs: number = Date.now()): { pages: Record<string, TokenPage> } {
+  const all = readTokenPages(stateDir);
+  const pages: Record<string, TokenPage> = {};
+  for (const [mint, p] of Object.entries(all)) {
+    const newest = Math.max(...[p.pool?.fetchedAt, p.holders?.fetchedAt, p.chart?.fetchedAt].map((t) => (t ? Date.parse(t) : 0)));
+    if (nowMs - newest <= 24 * 3_600_000) pages[mint] = p;
+  }
+  return { pages };
 }

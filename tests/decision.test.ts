@@ -298,7 +298,7 @@ test('DecisionService: one GET /order, no /execute, no swap — the decision quo
   // (the temp repo root has no config file, so the compiled
   // defaults apply: d1-v2 limits, p2-v2/d1-v2 version).
   assert.equal(outcome.record.priceImpactLimitPct, 2);
-  assert.equal(outcome.record.configVersion, 'p2-v2/d1-v2');
+  assert.equal(outcome.record.configVersion, 'p3-v1/d1-v2');
   // The live API sends priceImpactPct as a string — the service
   // parses it to a number (live 2026-12-05: a number-only check
   // silently dropped it and blocked every decision).
@@ -385,7 +385,7 @@ test('DecisionService: low confidence on a Demo key -> Not enough data card with
   assert.match(outcome.card.reason, /Not enough data to decide/);
   // The record is stored (proof pending — no keypair in the test).
   assert.equal(outcome.card.proofStatus, 'pending');
-  assert.equal(outcome.record.configVersion, 'p2-v2/d1-v2');
+  assert.equal(outcome.record.configVersion, 'p3-v1/d1-v2');
 });
 
 test('DecisionService: an allow card shows each score with its confidence, never bare', async () => {

@@ -62,7 +62,7 @@
  */
 import type { RadarObservation } from './radar';
 import type { CoinGeckoClient } from './coingecko';
-import { TrendingCandidate } from './fetch';
+import { TrendingCandidate, marketPulse } from './fetch';
 import {
   fetchHoldersChart,
   fetchPoolTrades,
@@ -377,6 +377,8 @@ export async function scoreTrendingLight(args: {
     // otherwise 'light' — the token's flags stay out of the main
     // metrics until it is fully scored.
     scoring: promotionOk ? 'full' : 'light',
+    ...(candidate.imageUrl ? { imageUrl: candidate.imageUrl } : {}),
+    ...(marketPulse(pool) ? { market: marketPulse(pool) } : {}),
   };
 
   // Safety (P2-3): RPC + the promoted holder data. The early-buyer

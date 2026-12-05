@@ -45,8 +45,8 @@ test('readTokenDetail: dangers, reasons and unavailable signals per mint; empty 
     }),
   );
   const d = readTokenDetail(dir);
-  assert.deepEqual(d.get('M1'), { dangers: ['mint authority ACTIVE'], reasons: ['top-10 hold 61%'], unavailable: ['top holders', 'holder growth'] });
-  assert.deepEqual(d.get('M2'), { dangers: [], reasons: [], unavailable: [] });
+  assert.deepEqual(d.get('M1'), { dangers: ['mint authority ACTIVE'], reasons: ['top-10 hold 61%'], unavailable: ['top holders', 'holder growth'], top10Pct: null, top1Pct: null, marketCapUsd: null, uniqueTradersH24: null, holderTrend7dPct: null, safetyRaw: null, safetyCaps: [], opportunityParts: [], fading: null });
+  assert.deepEqual(d.get('M2'), { dangers: [], reasons: [], unavailable: [], top10Pct: null, top1Pct: null, marketCapUsd: null, uniqueTradersH24: null, holderTrend7dPct: null, safetyRaw: null, safetyCaps: [], opportunityParts: [], fading: null });
   fs.writeFileSync(path.join(dir, 'intelligence.json'), '{not json');
   assert.equal(readTokenDetail(dir).size, 0);
 });
@@ -79,10 +79,10 @@ test('readPriceHistory: last 24h only, oldest first, bad prices dropped, thinned
   assert.equal(h.M2, undefined);
 });
 
-test('buildSnapshot: all seven files, snapshot mode, chain status from the backtest', () => {
+test('buildSnapshot: all eight files, snapshot mode, chain status from the backtest', () => {
   const dir = tmpDir('snap-');
   const snap = buildSnapshot(dir, path.join(dir, 'no-config.json'), NOW);
-  assert.deepEqual(Object.keys(snap).sort(), ['backtest.json', 'config.json', 'decisions.json', 'flags.json', 'meta.json', 'prices.json', 'radar.json']);
+  assert.deepEqual(Object.keys(snap).sort(), ['backtest.json', 'config.json', 'decisions.json', 'flags.json', 'meta.json', 'pages.json', 'prices.json', 'radar.json']);
   const meta = snap['meta.json'] as { mode: string; exportedAt: string; chainOk: boolean; dataBy: string };
   assert.equal(meta.mode, 'snapshot');
   assert.equal(meta.exportedAt, new Date(NOW).toISOString());
@@ -101,5 +101,5 @@ test('export main writes the files and refuses nothing on clean data', () => {
   const out = path.join(dir, 'out');
   const code = exportMain(['--stateDir', dir, '--out', out]);
   assert.equal(code, 0);
-  assert.equal(fs.readdirSync(out).length, 7);
+  assert.equal(fs.readdirSync(out).length, 8);
 });

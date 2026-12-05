@@ -37,8 +37,21 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-/** Maximum chat requests per user per UTC day (AD-10, AD-24). */
-export const CHAT_DAILY_LIMIT = 20;
+/** Default chat requests per UTC day (AD-10, AD-24; owner-approved 20). */
+export const DEFAULT_CHAT_DAILY_LIMIT = 20;
+
+/**
+ * The daily cap, from CHAT_DAILY_LIMIT when it is a whole number from
+ * 1 to 500 (an operator with a paid Gemini plan can raise it); anything
+ * else keeps the default of 20.
+ */
+export function chatDailyLimitFromEnv(raw: string | undefined): number {
+  const n = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
+  return Number.isInteger(n) && n >= 1 && n <= 500 ? n : DEFAULT_CHAT_DAILY_LIMIT;
+}
+
+/** Maximum chat requests per user per UTC day. */
+export const CHAT_DAILY_LIMIT = chatDailyLimitFromEnv(process.env.CHAT_DAILY_LIMIT);
 
 /** Hard cap on output tokens per request (AD-10, AD-24). */
 export const CHAT_OUTPUT_HARD_CAP_TOKENS = 4000;

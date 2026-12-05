@@ -22,7 +22,7 @@ import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
 import { buildClient, resolveClient } from '../intelligence/cli';
 import { computeBacktest } from '../intelligence/backtest';
-import { readDecisions, readPriceHistory, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
+import { readDecisions, readPages, readPriceHistory, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
 import { envString } from '../util/env';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
@@ -590,6 +590,10 @@ function handlePrices(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, { prices: readPriceHistory(deps.stateDir) });
 }
 
+function handlePages(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, readPages(deps.stateDir));
+}
+
 function handleReplayFlags(res: http.ServerResponse, deps: ServerDeps): void {
   sendJson(res, 200, { flags: readReplayFlags(deps.stateDir) });
 }
@@ -686,6 +690,10 @@ export async function handleRequest(
     }
     if (method === 'GET' && pathname === '/api/prices') {
       handlePrices(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/pages') {
+      handlePages(res, deps);
       return;
     }
     if (method === 'GET' && pathname === '/api/flags') {

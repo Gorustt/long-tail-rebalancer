@@ -57,7 +57,8 @@
       "mintAuthorityActive",
       "freezeAuthorityActive",
       "lpCreatorHeldUnlocked",
-      "topHolderPctOver30"
+      "topHolderPctOver30",
+      "honeypotFlagged"
     ],
     "dangerThreshold": 50,
     "penalties": {
@@ -87,7 +88,38 @@
     "slowTierMinutes": 60,
     "tokensPerCycle": 8
   },
-  "version": "p2-v2",
+  "version": "p3-v1",
+  "changelog": [
+    "p3-v1 (2026-12-05, owner request): Safety screen added after the unchanged p2-v2 Safety checks. Reason: p2-v2 scored a token with no measured red flag as Safety 100 / confidence 100 (QI, 5 Dec), which reads as a guarantee. p3-v1 adds three market checks (holder count, CoinGecko honeypot flag, developer holding), weights confidence 70% on-chain / 30% market, caps Safety at 90, at 50 + 0.4 x confidence, at 65 on the bonding curve and at 80 for pools under 24h, and adds small penalties (under 300 holders -10, liquidity $10K-$50K -5, developer over 10% -15, honeypot -60 and a danger). Preset thresholds, Opportunity, outcomes and the decision config are unchanged. p2-v2 is kept as config/radar-p2-v2.json; flags written under it keep their version and stay in the record. Backtest comparison: npm run backtest -- --compare config/radar-p2-v2.json.",
+    "p2-v2 (2026-12-05): locked preset thresholds and outcome definitions."
+  ],
+  "safetyScreen": {
+    "comment": "p3-v1 Safety screen, see src/intelligence/safety-screen.ts. Applied after the p2-v2 checks; never raises a score.",
+    "ceiling": 90,
+    "confidenceCap": {
+      "base": 50,
+      "perPoint": 0.4
+    },
+    "onchainWeightPct": 70,
+    "bondingCurveCap": 65,
+    "youngPool": {
+      "underHours": 24,
+      "cap": 80
+    },
+    "fewHolders": {
+      "under": 300,
+      "penalty": 10
+    },
+    "shallowLiquidity": {
+      "underUsd": 50000,
+      "penalty": 5
+    },
+    "devHolding": {
+      "overPct": 10,
+      "penalty": 15
+    },
+    "honeypotPenalty": 60
+  },
   "presets": {
     "comment": "LOCKED 2026-12-05 (docs/flags-and-outcomes.md). A flag is written per preset whose thresholds the token meets. solPerTrade / takeProfitPct / stopLossPct / timeoutHours are the simulation's locked exit rules (P4/P5).",
     "safe": {
@@ -116,7 +148,7 @@
     }
   },
   "outcomes": {
-    "comment": "LOCKED 2026-12-05 (docs/flags-and-outcomes.md). Do not change after seeing data. OHLCV: 15-min candles, limit 100 (25h in one call); minute candles cannot cover 24h (limit cap < 1500, probed live 2026-12-05). Checkpoints (owner 2026-12-05): each flag is checked at +1/+3/+6/+12/+24h, NOT every 15 min — one OHLCV call already covers 25h. A confirmed RUG stops further checks; a RUN keeps being checked until +24h so the peak is final.",
+    "comment": "LOCKED 2026-12-05 (docs/flags-and-outcomes.md). Do not change after seeing data. OHLCV: 15-min candles, limit 100 (25h in one call); minute candles cannot cover 24h (limit cap < 1500, probed live 2026-12-05). Checkpoints (owner 2026-12-05): each flag is checked at +1/+3/+6/+12/+24h, NOT every 15 min \u2014 one OHLCV call already covers 25h. A confirmed RUG stops further checks; a RUN keeps being checked until +24h so the peak is final.",
     "runMultiple": 2,
     "runWindowHours": 24,
     "leadMultiple": 1.5,
@@ -128,14 +160,20 @@
     "minLiquidityUsd": 10000,
     "ohlcvAggregateMinutes": 15,
     "ohlcvLimit": 100,
-    "checkpointsHours": [1, 3, 6, 12, 24]
+    "checkpointsHours": [
+      1,
+      3,
+      6,
+      12,
+      24
+    ]
   },
   "flags": {
     "comment": "One flag per token per preset per 24h.",
     "cooldownHours": 24
   },
   "decision": {
-    "comment": "LOCKED 2026-12-05 by owner approval (P4 follow-up): price-impact limits per preset, in percent. Safe 1% / Balanced 2% / Degen 5%. Versioned separately (d1-v2) from the radar thresholds (p2-v2) — locking these never re-opens the radar config. A decision record carries both versions as p2-v2/d1-v2. d1-v2 adds the low-confidence guard (owner approval 2026-12-05): when Safety or Opportunity confidence is below 50, the verdict is 'Not enough data' — never an allow — unless a real danger is measured, which still blocks.",
+    "comment": "LOCKED 2026-12-05 by owner approval (P4 follow-up): price-impact limits per preset, in percent. Safe 1% / Balanced 2% / Degen 5%. Versioned separately (d1-v2) from the radar thresholds (p2-v2) \u2014 locking these never re-opens the radar config. A decision record carries both versions as p2-v2/d1-v2. d1-v2 adds the low-confidence guard (owner approval 2026-12-05): when Safety or Opportunity confidence is below 50, the verdict is 'Not enough data' \u2014 never an allow \u2014 unless a real danger is measured, which still blocks.",
     "version": "d1-v2",
     "priceImpactLimitsPct": {
       "safe": 1,
