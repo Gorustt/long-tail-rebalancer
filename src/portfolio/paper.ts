@@ -308,3 +308,98 @@ export function viewBooks(rows: TradeRow[], cfg: PortfolioConfig, priceOf: (mint
 export function portfolioMemoText(version: string, hash: string, tip: string, rows: number): string {
   return `guardian-portfolio|rules=${version}:${hash}|tip=${tip}|rows=${rows}`;
 }
+
+/**
+ * After an exit: did the token rug within `hours` of Guardian's sell?
+ * Report only (it never changes a trade). Uses the same RUG line as the
+ * Scoreboard: the price falls to 20% of the price Guardian sold at, or
+ * the pool loses 70% of the money it had at the sell. Prices are sampled
+ * once a collector run (about 15 minutes), so a fast wick can be missed.
+ */
+export interface AfterExit {
+  mint: string;
+  symbol: string | null;
+  exitAt: string;
+  exitPrice: number;
+  exitPool: number | null;
+  low: number;
+  poolLow: number | null;
+  rugged: boolean;
+  ruggedAt?: string;
+  done: boolean;
+}
+
+export const AFTER_EXIT_HOURS = 6;
+
+export function afterExitKey(r: { mint: string; ts: string }): string {
+  return `${r.mint}|${r.ts}`;
+}
+
+/** Guardian-book sells still inside the watch window (whose later price is still read). */
+export function afterExitMints(rows: TradeRow[], nowMs: number, hours = AFTER_EXIT_HOURS): string[] {
+  const since = nowMs - hours * 3_600_000;
+  return [...new Set(rows.filter((r) => r.book === 'guardian' && r.kind === 'sell' && r.priceUsd > 0 && Date.parse(r.ts) >= since).map((r) => r.mint))];
+}
+
+export function updateAfterExit(
+  prev: Record<string, AfterExit>,
+  rows: TradeRow[],
+  quotes: Record<string, Quote>,
+  nowMs: number,
+  hours = AFTER_EXIT_HOURS,
+): Record<string, AfterExit> {
+  const out: Record<string, AfterExit> = { ...prev };
+  const nowIso = new Date(nowMs).toISOString();
+  for (const r of rows) {
+    if (r.book !== 'guardian' || r.kind !== 'sell' || !(r.priceUsd > 0)) continue;
+    const k = afterExitKey(r);
+    // A sell first seen after its window closed was never checked: leave it out.
+    if (!out[k] && nowMs - Date.parse(r.ts) > hours * 3_600_000) continue;
+    if (!out[k]) out[k] = { mint: r.mint, symbol: r.symbol, exitAt: r.ts, exitPrice: r.priceUsd, exitPool: r.poolUsd, low: r.priceUsd, poolLow: r.poolUsd, rugged: false, done: false };
+    const a = { ...out[k] };
+    if (a.done) continue;
+    const inWindow = nowMs - Date.parse(a.exitAt) <= hours * 3_600_000;
+    const q = quotes[a.mint];
+    if (inWindow && q && Date.parse(a.exitAt) < nowMs) {
+      if (q.priceUsd !== null && q.priceUsd > 0) a.low = Math.min(a.low, q.priceUsd);
+      if (q.poolUsd !== null && q.poolUsd > 0) a.poolLow = a.poolLow === null ? q.poolUsd : Math.min(a.poolLow, q.poolUsd);
+      const priceRug = a.low <= a.exitPrice * 0.2;
+      const poolRug = a.exitPool !== null && a.exitPool > 0 && a.poolLow !== null && a.poolLow <= a.exitPool * 0.3;
+      if (!a.rugged && (priceRug || poolRug)) {
+        a.rugged = true;
+        a.ruggedAt = nowIso;
+      }
+    }
+    if (!inWindow) a.done = true;
+    out[k] = a;
+  }
+  return out;
+}
+
+/** Raw counts for the front page: exits checked for 6 hours, and how many rugged after Guardian sold. */
+export function afterExitSummary(state: Record<string, AfterExit>): {
+  finished: number;
+  watching: number;
+  rugged: number;
+  list: { symbol: string | null; mint: string; exitAt: string; ruggedAt?: string }[];
+} {
+  const all = Object.values(state);
+  const rugged = all.filter((a) => a.rugged).sort((x, y) => y.exitAt.localeCompare(x.exitAt));
+  return {
+    finished: all.filter((a) => a.done).length,
+    watching: all.filter((a) => !a.done).length,
+    rugged: rugged.length,
+    list: rugged.slice(0, 10).map((a) => ({ symbol: a.symbol, mint: a.mint, exitAt: a.exitAt, ...(a.ruggedAt ? { ruggedAt: a.ruggedAt } : {}) })),
+  };
+}
+
+/** One Telegram message for this run's Guardian exits; `esc` makes names safe for Telegram HTML. */
+export function exitAlertText(rows: NewRow[], esc: (s: string | null) => string): string | null {
+  const g = rows.filter((r) => r.book === 'guardian' && r.kind === 'sell');
+  if (!g.length) return null;
+  const lines = g.map((r) => {
+    const pnl = r.pnlUsd !== undefined ? ` (${r.pnlUsd >= 0 ? '+' : '-'}$${Math.abs(r.pnlUsd).toFixed(0)})` : '';
+    return `• Guardian exited <b>${esc(r.symbol ?? r.mint.slice(0, 4))}</b>${pnl}: ${esc(r.reason)}`;
+  });
+  return ['<b>Guardian practice portfolio</b>', ...lines, 'Paper trade only: nothing was signed or sent.'].join('\n');
+}

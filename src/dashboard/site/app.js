@@ -20,7 +20,7 @@
   var TZ = 'UTC';
   try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { TZ = 'UTC'; }
 
-  var S = { tw: ['m5', 'h1', 'h6', 'h24'].indexOf(store('tw2')) >= 0 ? store('tw2') : 'h1', mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'trending', more: false, view: 'chat', replayT: 1000, timer: null };
+  var S = { tw: ['m5', 'h1', 'h6', 'h24'].indexOf(store('tw2')) >= 0 ? store('tw2') : 'h1', mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'trending', more: false, view: 'agent', replayT: 1000, timer: null };
   if (PRESETS.indexOf(S.preset) < 0) S.preset = 'balanced';
 
   /* ---------- helpers ---------- */
@@ -172,8 +172,11 @@
     var root = document.getElementById('watch-root');
     if (root && window.GuardianWallet && typeof window.GuardianWallet.mount === 'function') window.GuardianWallet.mount(root, get);
   }
-  var loaders = { chat: loadChat, radar: loadRadar, strategy: loadStrategy, wallet: loadWallet, settings: loadSettings };
+  var loaders = { agent: loadStrategy, positions: loadPositions, chat: loadChat, radar: loadRadar, wallet: loadWallet, settings: loadSettings };
+  /* Old addresses still open the right screen (Strategy became Agent, Wallet is Watch). */
+  var ALIAS = { strategy: 'agent', watch: 'wallet' };
   function show(v) {
+    v = ALIAS[v] || v;
     S.view = v;
     document.querySelectorAll('.view[id]').forEach(function (s) { if (s.id !== 'banner-wrap') s.classList.toggle('on', s.id === v); });
     document.querySelectorAll('[data-v]').forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-v') === v); });
@@ -374,7 +377,7 @@
     if (row) { row.classList.add('hl'); row.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
   }
   function renderChips() {
-    var chips = [['run', 'Is this token safe?'], ['radar', 'Find your best token'], ['strategy', 'Find your best entry'], ['wallet', 'Should I exit?']];
+    var chips = [['run', 'Is this token safe?'], ['radar', 'Find your best token'], ['agent', 'What did Guardian do today?'], ['wallet', 'Should I exit?']];
     $('sugs').innerHTML = chips.map(function (c) { return '<button class="sug" type="button" data-go="' + c[0] + '">' + esc(c[1]) + '</button>'; }).join('');
   }
   function go(where) {
@@ -1548,36 +1551,77 @@
   function loadStrategy() {
     if (!S.radar) get('radar').then(function (rd) { S.radar = rd; if (S.st && S.stSel) renderStrategy(S.st); }, function () {});
     get('strategy').then(renderStrategy, function () {
-      $('st-list').innerHTML = errBox('Could not load the Strategy data. The collector writes it every 15 minutes.');
+      $('st-list').innerHTML = errBox('Could not load the entry-timing data. The collector writes it every 15 minutes.');
       $('st-detail').innerHTML = ''; $('st-test').innerHTML = '';
     });
     loadPresetBlock();
-    get('portfolio').then(function (p) { renderPortfolio(p); S.pf = p; renderAgentLog(); }, function () { $('pf-card').innerHTML = ''; });
+    get('portfolio').then(function (p) { renderPortfolio(p); S.pf = p; renderAgentLog(); renderAgentHead(); }, function () { $('pf-card').innerHTML = ''; renderAgentHead(); });
     get('agent').then(function (a) { S.agent = a; renderAgentLog(); }, function () {});
+    get('scoreboard').then(function (d) { S.sbd = d; renderAgentHead(); }, function () {});
+    if (!S.radar) get('radar').then(function (rd) { S.radar = rd; renderAgentLog(); }, function () {}); else renderAgentLog();
+  }
+  function loadPositions() {
+    get('portfolio').then(function (p) { S.pf = p; renderPortfolio(p); }, function () { $('pf-card').innerHTML = errBox('Could not load Guardian\'s positions. The collector writes them every 15 minutes.'); });
   }
 
-  /* Agent log: the last 24 h of what Guardian did on its own (portfolio trades + investigator steps). */
-  var ACTOR = { ai: 'AI', rules: 'Rules', guardian: 'Guardian', trade: 'Portfolio' };
+  /* Agent front page: the results of what Guardian did, never a count of tokens scanned. Raw counts until 30. */
+  function renderAgentHead() {
+    var el = $('ag-head');
+    if (!el) return;
+    var p = S.pf, g = p && p.books ? p.books.guardian : null;
+    var sb = S.sbd && S.sbd.scoreboard, hz = sb && sb.horizons ? sb.horizons['6'] : null;
+    var bal = hz ? hz.presets.filter(function (x) { return x.preset === 'balanced'; })[0] : null;
+    var ref = bal && bal.refused && bal.refused.rugs ? bal.refused.rugs : null;
+    var ax = p && p.afterExit;
+    var cell = function (label, big, sub, cls) { return '<div class="agh"><small>' + esc(label) + '</small><b class="' + (cls || '') + '">' + big + '</b><span>' + sub + '</span></div>'; };
+    var balCell = g
+      ? cell('Balance', '$' + Math.round(g.equityUsd).toLocaleString('en-US'), (g.changePct >= 0 ? '+' : '−') + Math.abs(g.changePct).toFixed(1) + '% from $' + p.startUsd.toLocaleString('en-US') + ' · ' + g.open.length + ' open, ' + g.closedCount + ' closed', g.changePct > 0.05 ? 'good' : g.changePct < -0.05 ? 'bad' : '')
+      : cell('Balance', '$' + ((p && p.startUsd) || 1000).toLocaleString('en-US'), p && !p.books ? 'Rules being locked on devnet before the first trade' : 'Not loaded yet');
+    var rugCell = ref
+      ? cell('Rugs avoided', String(ref.k), ref.k + ' of ' + ref.n + ' tokens Guardian skipped rugged within 6 hours')
+      : cell('Rugs avoided', '—', 'Not measured yet');
+    var exitCell = ax
+      ? cell('Exits before a rug', String(ax.rugged), ax.rugged + ' of ' + (ax.finished + ax.watching) + ' exits were followed by a rug within 6 hours' + (ax.watching ? ' (' + ax.watching + ' still being watched)' : ''))
+      : cell('Exits before a rug', '—', g && g.closedCount ? 'Counted from the next run' : 'No exit yet');
+    var closed = g ? g.closedCount : 0;
+    var note = closed < 30 ? '<p class="small muted" style="margin:6px 0 0">' + closed + ' of 30 closed trades, too early to call. Raw counts only, no rates yet.</p>' : '';
+    el.innerHTML = '<div class="card aghead"><div class="aghs">' + balCell + rugCell + exitCell + '</div>' + note +
+      '<p class="srcline">Balance: Guardian\'s practice portfolio (paper, $' + ((p && p.stakeUsd) || 100) + ' a trade). Rugs avoided: Scoreboard, Balanced preset, tokens it refused, 6-hour RUG line. Exits: price read about every 15 minutes after each sell. Data by CoinGecko API.</p></div>';
+  }
+
+  /* Agent log: the last 24 h of what Guardian did on its own, Guardian as the one acting. */
+  var ACTOR = { ai: 'AI', rules: 'Rules', guardian: 'Guardian', trade: 'Trade', skip: 'Skip', base: 'Baseline' };
   function renderAgentLog() {
     var el = $('agent-card');
     if (!el) return;
     var a = S.agent, p = S.pf, since = new Date(Date.now() - 864e5).toISOString(), items = [];
-    ((a && a.steps) || []).forEach(function (x) { items.push({ ts: x.ts, actor: x.actor, who: x.symbol || x.mint.slice(0, 4), text: x.text, step: x.step }); });
+    var nm = function (sym, mint) { return '<b>' + esc(sym || String(mint || '').slice(0, 4)) + '</b>'; };
+    ((a && a.steps) || []).forEach(function (x) {
+      if (x.step === 'trigger') items.push({ ts: x.ts, actor: x.actor, html: 'Guardian looked into ' + nm(x.symbol, x.mint) + ': ' + esc(x.text) });
+      else if (x.step === 'report') items.push({ ts: x.ts, actor: x.actor, html: 'Guardian found on ' + nm(x.symbol, x.mint) + ': ' + esc(x.text) });
+      else if (S.aglAll) items.push({ ts: x.ts, actor: x.actor, html: 'Guardian checked ' + nm(x.symbol, x.mint) + ': ' + esc(x.text) });
+    });
     ((p && (p.day || p.recent)) || []).forEach(function (r) {
       var pnl = r.kind === 'sell' && isNum(r.pnlUsd) ? ' (' + money(r.pnlUsd) + ')' : '';
-      items.push({ ts: r.ts, actor: 'trade', who: r.symbol || r.mint.slice(0, 4), text: (r.book === 'guardian' ? 'Guardian' : 'Trending book') + (r.kind === 'buy' ? ' bought' : ' sold') + pnl + ': ' + r.reason });
+      if (r.book === 'guardian') items.push({ ts: r.ts, actor: 'trade', html: 'Guardian ' + (r.kind === 'buy' ? 'entered ' : 'exited ') + nm(r.symbol, r.mint) + pnl + ': ' + esc(r.reason) });
+      else if (S.aglAll) items.push({ ts: r.ts, actor: 'base', html: 'The trending book ' + (r.kind === 'buy' ? 'bought ' : 'sold ') + nm(r.symbol, r.mint) + pnl + ': ' + esc(r.reason) });
+    });
+    var rd = S.radar;
+    ((rd && rd.tokens) || []).forEach(function (t) {
+      if (!t.dangers || !t.dangers.length) return;
+      var ts = t.firstSeenAt || rd.generatedAt;
+      if (ts) items.push({ ts: ts, actor: 'skip', html: 'Guardian skipped ' + nm(t.symbol, t.mint) + ': ' + esc(t.dangers.map(TXT.dangerText).join(', ')) });
     });
     items = items.filter(function (x) { return x.ts >= since; }).sort(function (x, y) { return String(y.ts).localeCompare(String(x.ts)); });
-    var head = '<h3 style="margin-top:0">Agent log</h3><p class="small">What Guardian did on its own in the last 24 hours. The AI picks extra checks and writes reports; the locked rules make every buy, sell and verdict.</p>';
-    if (a && !a.lockedAt) { el.innerHTML = '<div class="card agl">' + head + '<p class="small muted">The investigator rules are being locked on Solana devnet first. Its steps show here after that.</p></div>'; return; }
-    if (!items.length) { el.innerHTML = '<div class="card agl">' + head + '<p class="small muted">Nothing in the last 24 hours yet.</p></div>'; return; }
+    var head = '<h3 style="margin-top:0">What Guardian did in the last 24 hours</h3><p class="small">The locked rules make every entry, exit and skip; the AI picks extra checks and writes the findings.</p>';
+    if (!items.length) { el.innerHTML = '<div class="card agl">' + head + '<p class="small muted">' + (a && !a.lockedAt ? 'Guardian is locking its rules on Solana devnet first. Its actions show here after that.' : 'Nothing in the last 24 hours yet.') + '</p></div>'; return; }
     var shown = S.aglAll ? items : items.slice(0, 15);
-    var row = function (x) { return '<li><span class="agt">' + esc(fmtTime(x.ts, { timeOnly: true })) + '</span><span class="agb ' + esc(x.actor) + '">' + esc(ACTOR[x.actor] || x.actor) + '</span><span class="agx"><b>' + esc(x.who) + '</b> ' + esc(x.text) + '</span></li>'; };
+    var row = function (x) { return '<li><span class="agt">' + esc(fmtTime(x.ts, { timeOnly: true })) + '</span><span class="agb ' + esc(x.actor) + '">' + esc(ACTOR[x.actor] || x.actor) + '</span><span class="agx">' + x.html + '</span></li>'; };
     var anchors = [a && a.lastAnchor && a.lastAnchor.tx ? 'investigator log ' + devnetTx(a.lastAnchor.tx, 'devnet memo ↗') : '', p && p.lastAnchor && p.lastAnchor.tx ? 'trade log ' + devnetTx(p.lastAnchor.tx, 'devnet memo ↗') : ''].filter(Boolean).join(' · ');
     el.innerHTML = '<div class="card agl">' + head + '<ul class="agl-list">' + shown.map(row).join('') + '</ul>' +
-      (items.length > 15 ? '<button type="button" class="linkbtn" id="agl-all">' + (S.aglAll ? 'Show fewer' : 'Show all ' + items.length) + '</button>' : '') +
-      '<p class="srcline">Every step is a row in a hash-chained log' + (anchors ? '; tips anchored on devnet: ' + anchors : '') + '. Checks use the CoinGecko API and Jupiter quotes; nothing is signed or traded.</p></div>';
-    if ($('agl-all')) $('agl-all').addEventListener('click', function () { S.aglAll = !S.aglAll; renderAgentLog(); });
+      '<button type="button" class="linkbtn" id="agl-all">' + (S.aglAll ? 'Show the main steps only' : 'Show every step') + '</button>' +
+      '<p class="srcline">Every step is a row in a hash-chained log' + (anchors ? '; tips anchored on devnet: ' + anchors : '') + '. Skips come from the radar snapshot. Checks use the CoinGecko API and Jupiter quotes; nothing is signed or traded.</p></div>';
+    $('agl-all').addEventListener('click', function () { S.aglAll = !S.aglAll; renderAgentLog(); });
   }
 
   /* Practice portfolio pf1 (scripts/portfolio.ts): paper trades by locked rules. */
@@ -1602,17 +1646,17 @@
     var early = minClosed < 30 ? '<p class="small muted">' + g.closedCount + ' and ' + tr.closedCount + ' of 30 closed trades, too early to call. Counts and balances only, no win rate yet.</p>' : '';
     var posLine = function (o) {
       var ch = isNum(o.pnlPct) ? ' <span class="' + (o.pnlPct >= 0 ? 'good' : 'bad') + '">' + (o.pnlPct >= 0 ? '+' : '−') + Math.abs(o.pnlPct).toFixed(0) + '%</span>' : ' <span class="muted">no price</span>';
-      return '<li>' + esc(o.symbol || o.mint.slice(0, 4)) + ': bought ' + esc(ago(o.entryAt)) + ', worth $' + Math.round(o.valueUsd) + ch + '</li>';
+      return '<li>' + esc(o.symbol || o.mint.slice(0, 4)) + ': Guardian entered ' + esc(ago(o.entryAt)) + ', worth $' + Math.round(o.valueUsd) + ch + '</li>';
     };
     var recent = (p.recent || []).slice(0, 6).map(function (r) {
-      var what = r.kind === 'buy' ? 'Bought' : 'Sold';
+      var what = r.book === 'guardian' ? (r.kind === 'buy' ? 'entered' : 'exited') : (r.kind === 'buy' ? 'bought' : 'sold');
       var pnl = r.kind === 'sell' && isNum(r.pnlUsd) ? ' (' + money(r.pnlUsd) + ')' : '';
-      return '<li><b>' + esc(names[r.book] === 'Guardian' ? 'Guardian' : 'Trending book') + '</b> ' + what + ' ' + esc(r.symbol || r.mint.slice(0, 4)) + ' ' + esc(ago(r.ts)) + pnl + ': ' + esc(r.reason) + '</li>';
+      return '<li><b>' + esc(r.book === 'guardian' ? 'Guardian' : 'Trending book') + '</b> ' + what + ' ' + esc(r.symbol || r.mint.slice(0, 4)) + ' ' + esc(ago(r.ts)) + pnl + ': ' + esc(r.reason) + '</li>';
     }).join('');
     el.innerHTML = '<div class="card pf">' + head +
       '<div class="pfcols">' + col('guardian') + col('trending') + '</div>' + early +
       (g.open.length ? '<h4>Guardian holds</h4><ul class="bl">' + g.open.map(posLine).join('') + '</ul>' : '<p class="small">Guardian holds nothing right now: no token passed the Balanced preset with enough data and a working sell route.</p>') +
-      (recent ? '<details><summary>Last trades</summary><ul class="bl">' + recent + '</ul></details>' : '') +
+      (recent ? '<h4>Last trades</h4><ul class="bl">' + recent + '</ul>' : '') +
       '<p class="srcline">Every trade is a row in a hash-chained log (' + p.rows + ' rows)' + (p.lastAnchor && p.lastAnchor.tx ? '; tip anchored on devnet ' + esc(fmtTime(p.lastAnchor.at)) + ' · ' + devnetTx(p.lastAnchor.tx, 'devnet memo ↗') : '') + '. Rules ' + esc(p.version) + ' locked on devnet ' + esc(fmtTime(p.lockedAt)) + ' before the first trade. Prices from the CoinGecko API, 1.5% cost per side.</p></div>';
   }
 
@@ -1631,7 +1675,7 @@
   function renderStrategy(st) {
     S.st = st;
     if (!st || !st.locked) {
-      $('st-list').innerHTML = '<div class="card">Guardian is locking the Strategy rules ' + esc(st && st.rules ? st.rules.version : '') + ' on Solana devnet first. Verdicts start after that, so no rule can be tuned to the results.</div>';
+      $('st-list').innerHTML = '<div class="card">Guardian is locking the entry-timing rules ' + esc(st && st.rules ? st.rules.version : '') + ' on Solana devnet first. Verdicts start after that, so no rule can be tuned to the results.</div>';
       $('st-detail').innerHTML = ''; $('st-test').innerHTML = '<div class="card muted small">Nothing computed before the lock.</div>';
       return;
     }
@@ -1686,7 +1730,7 @@
     var cls = ST_CLASS[t.state] || '';
     var line;
     if (t.replay) {
-      line = 'Guardian flagged ' + name + ' before the Strategy rules were locked on devnet, so this is a replay on stored candles, not a live verdict. Only the price check can be replayed. ' +
+      line = 'Guardian flagged ' + name + ' before the entry-timing rules were locked on devnet, so this is a replay on stored candles, not a live verdict. Only the price check can be replayed. ' +
         (t.state === 'BUY NOW' ? 'At the 30-minute mark the price was at or above the flag price.' : t.state === 'SKIP' ? 'It would have been a Skip.' : 'There was no candle to replay it on.');
     } else if (t.state === 'WAIT') {
       line = 'Guardian flagged ' + name + ' at ' + esc(fmtTime(t.flagAt, { timeOnly: true })) + '. Don\'t buy yet: it checks again at the first cycle after ' + esc(fmtTime(t.waitEndsAt, { timeOnly: true })) +
@@ -1996,7 +2040,8 @@
   detect().then(function () {
     showMode();
     var start = (location.hash || '').slice(1);
-    show(['chat', 'radar', 'strategy', 'wallet', 'docs', 'settings'].indexOf(start) >= 0 ? start : 'chat');
+    start = ALIAS[start] || start;
+    show(['agent', 'positions', 'chat', 'radar', 'wallet', 'docs', 'settings'].indexOf(start) >= 0 ? start : 'agent');
     if (window.GuardianWallet && typeof window.GuardianWallet.startAlerts === 'function') window.GuardianWallet.startAlerts(get);
   });
 })();

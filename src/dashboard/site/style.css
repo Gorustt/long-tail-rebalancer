@@ -524,3 +524,14 @@ h2 { font-size: 24px; }
 .pill { font-size: 11px; line-height: 1.4; padding: 1px 6px; border-radius: 999px; background: var(--grey-bg); color: var(--ink3); white-space: nowrap; }
 .pill b { font-family: var(--mono); font-weight: 600; color: var(--ink); }
 .pill.bad, .pill.bad b { color: var(--red); background: rgba(220, 50, 50, .08); }
+
+/* Agent front page (P0-7): results first */
+.aghs{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.agh{background:var(--grey-bg,#f4f1ea);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.agh small{font-size:12px;color:var(--ink3,#555)}
+.agh b{font-size:24px;font-family:var(--mono)}
+.agh b.good{color:var(--green)} .agh b.bad{color:var(--red)}
+.agh span{font-size:12px;color:var(--ink3,#555);line-height:1.35}
+@media (max-width:560px){.aghs{grid-template-columns:1fr}.agh{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:4px 10px}.agh span{flex-basis:100%}}
+.agl-list .agb.skip{background:var(--red-bg);color:var(--red)}
+.agl-list .agb.trade{background:var(--green-bg);color:#2F6A16}

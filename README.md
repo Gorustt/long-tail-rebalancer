@@ -63,10 +63,11 @@ works the same on a phone (bottom tabs) and a desktop.
 
 ## What to try
 
-1. **Chat** opens on today's #1 trending token, checked live: a verdict, one reason, the key numbers and every CoinGecko call behind them. A short AI explanation sits under the verdict; the verdict itself always comes from Guardian's rules.
-2. **Radar**: today's trending first, then new pairs. Each row gives one word and one reason for your preset (Safe, Balanced or Degen). Tap a token for its page.
-3. **Strategy**: "Buy now, wait, or skip?" Every flagged token starts as Wait; 30 minutes later Guardian checks price, liquidity and buys vs sells and answers Buy now or Skip. This is entry timing, shown next to the preset verdict.
-4. **Wallet**: paste a Solana wallet and get Get out, Take profit, Careful or OK to hold per token, with the reasons. The public page shows a real wallet recorded hourly; any wallet works on the local server.
+1. **Agent** (front page): what Guardian did on its own. Its results come first: the practice portfolio's balance, rugs avoided (tokens it refused that rugged within 6 hours) and exits before a rug (tokens that rugged within 6 hours after it sold). Raw counts only until 30 closed trades. Under them, the last 24 hours in Guardian's own words ("Guardian skipped X", "Guardian entered X", "Guardian exited X"), the investigator's findings, and entry timing: every flagged token starts as Wait; 30 minutes later Guardian checks price, liquidity and buys vs sells once more.
+2. **Positions**: what Guardian holds in its $1,000 practice portfolio and every trade, next to a book that buys every CoinGecko trending token. Paper trades by rules locked on devnet; nothing is signed or sent. When Guardian Watch fires on a token Guardian holds, the position closes on the next run and, if a Telegram bot is set, Guardian sends the exit.
+3. **Watch**: paste a Solana wallet and get Get out, Take profit, Careful or OK to hold per token, with the reasons. The public page shows a real wallet recorded hourly; any wallet works on the local server.
+4. **Radar** ("What Guardian is watching"): today's trending first, then new pairs. Each row gives one word and one reason for your preset (Safe, Balanced or Degen). Tap a token for its page.
+5. **Ask Guardian** (chat icon at the top): today's #1 trending token, checked live, with every CoinGecko call behind the answer. **Settings** (gear icon) holds the Docs.
 
 The public page reads real data that the collector exports every 15 minutes on GitHub Actions. Under 50% of checks run, Guardian says "Not enough data" instead of guessing.
 

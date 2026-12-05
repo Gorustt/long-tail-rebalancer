@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import * as P from '../src/portfolio/paper';
 import {
   appendTradeLog,
   chainRows,
@@ -113,4 +114,22 @@ test('portfolio: the view values open positions after the selling cost', () => {
   assert.ok(Math.abs(v.trending.equityUsd - (900 + 98.5 * 2 * 0.985)) < 1e-9);
   assert.equal(v.guardian.equityUsd, 1000);
   assert.equal(v.trending.closedCount, 0);
+});
+
+test('portfolio: after an exit, a later 80% price drop counts as a rug Guardian got out before', () => {
+  const sell = { ts: '2026-12-05T10:00:00.000Z', book: 'guardian', kind: 'sell', mint: 'M1', symbol: 'AAA', priceUsd: 1, qty: 1, usd: 97, poolUsd: 50000, reason: 'Guardian Watch said get out', rulesVersion: 'pf1', rulesHash: 'h', prevHash: 'p', hash: 'x' } as const;
+  const old = { ...sell, ts: '2026-12-04T10:00:00.000Z', mint: 'M0' };
+  const t0 = Date.parse(sell.ts);
+  let st = P.updateAfterExit({}, [old, sell], {}, t0 + 15 * 60_000);
+  assert.equal(Object.keys(st).length, 1, 'a sell first seen after its window is left out');
+  st = P.updateAfterExit(st, [sell], { M1: { mint: 'M1', symbol: 'AAA', priceUsd: 0.5, poolUsd: 40000 } }, t0 + 60 * 60_000);
+  assert.equal(P.afterExitSummary(st).rugged, 0);
+  st = P.updateAfterExit(st, [sell], { M1: { mint: 'M1', symbol: 'AAA', priceUsd: 0.15, poolUsd: 30000 } }, t0 + 2 * 3_600_000);
+  st = P.updateAfterExit(st, [sell], {}, t0 + 7 * 3_600_000);
+  const sum = P.afterExitSummary(st);
+  assert.deepEqual([sum.rugged, sum.finished, sum.watching], [1, 1, 0]);
+  assert.deepEqual(P.afterExitMints([sell], t0 + 3_600_000), ['M1']);
+  const msg = P.exitAlertText([{ ...sell, pnlUsd: -3 }], (x) => String(x));
+  assert.match(String(msg), /Guardian exited <b>AAA<\/b> \(-\$3\): Guardian Watch said get out/);
+  assert.equal(P.exitAlertText([{ ...sell, book: 'trending' }], String), null);
 });

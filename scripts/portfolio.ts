@@ -29,9 +29,15 @@ import {
   verifyTradeLog,
   viewBooks,
   BOOKS,
+  afterExitMints,
+  afterExitSummary,
+  exitAlertText,
+  updateAfterExit,
+  type AfterExit,
   type Quote,
   type RadarLike,
 } from '../src/portfolio/paper';
+import { safeText, sendTelegramAlert } from '../src/watch/alert';
 
 function readJson<T>(file: string): T | null {
   try {
@@ -110,13 +116,26 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const openMints = [...new Set(BOOKS.flatMap((b) => replayBooks(rows, cfg)[b].open.map((p) => p.mint)))];
   let quotes: Record<string, Quote> = {};
   try {
-    quotes = await readQuotes(openMints);
+    quotes = await readQuotes([...new Set([...openMints, ...afterExitMints(rows, nowMs)])]);
   } catch (e) {
     console.log(`portfolio: price read failed (${e instanceof Error ? e.name : 'error'}); open positions use the radar price`);
   }
   const planned = planRun(rows, { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt }, cfg);
   const added = appendTradeLog(dir, rows, planned, { version: cfg.version, hash: sha256 });
   const all = [...rows, ...added];
+
+  // Telegram (optional): one message for this run's Guardian exits, Watch exits included.
+  const alert = exitAlertText(added, (x) => safeText(x, 80));
+  if (alert) {
+    const sent = await sendTelegramAlert(alert, { token: process.env.TELEGRAM_BOT_TOKEN, chatId: process.env.TELEGRAM_CHAT_ID });
+    if (sent !== null) console.log(`portfolio: exit alert ${sent ? 'sent' : 'not delivered'}`);
+  }
+
+  // After each Guardian exit: did the token rug within 6 hours? (report only)
+  const afterFile = path.join(dir, 'after-exit.json');
+  const after = updateAfterExit(readJson<Record<string, AfterExit>>(afterFile) ?? {}, all, quotes, nowMs);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(afterFile, JSON.stringify(after) + '\n');
 
   // Last price time for each open position (stale rule).
   const radarBy = new Map(radar.map((t) => [t.mint, t]));
@@ -152,6 +171,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     ...base,
     books: viewBooks(all, cfg, priceOf),
     rows: all.length,
+    afterExit: afterExitSummary(after),
     tip,
     chainOk: true,
     lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null,
