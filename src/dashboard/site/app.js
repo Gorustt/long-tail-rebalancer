@@ -600,7 +600,8 @@
         var generic = html.indexOf('<!--generic-->') === 0;
         var aiOn = !!(S.bridge && S.bridge.chat);
         if (!(generic && aiOn)) done(html);
-        if (!aiOn) return;
+        // A live CoinGecko read of an unscored token is the whole answer; the AI has no numbers for it.
+        if (!aiOn || html.indexOf('<!--live-->') === 0) return;
         bridgeChat(q).then(function (b) {
           var ai = '<div class="ai-text">' + md(b.answer) + '</div><p class="small muted">Written by ' + esc(b.model || 'AI') + ' just now from Guardian\'s numbers. The verdict comes from Guardian\'s rules, not the AI.</p>';
           if (generic) done(ai); else a.insertAdjacentHTML('beforeend', ai);
@@ -1069,7 +1070,7 @@
       var others = Object.keys(mints).length - 1;
       var head = '**' + String(pools[0].attributes.name).split(' / ')[0] + '** · ' + mint.slice(0, 4) + '…: Guardian hasn\'t checked this token yet, so here is a live CoinGecko read of the top Solana match.' +
         (others > 0 ? ' ' + others + ' other token' + (others > 1 ? 's use' : ' uses') + ' this name too, so paste the contract address to check a specific one.' : '');
-      return liveTokenHtml(mint).then(function (h) { return md(head) + h + md(liveFoot); });
+      return liveTokenHtml(mint).then(function (h) { return '<!--live-->' + md(head) + h + md(liveFoot); });
     }).catch(function () { return '<!--generic-->' + md('Guardian couldn\'t search CoinGecko for "' + nm + '" just now. Paste its contract address or try again in a minute.' + foot); });
   }
   function liveTokenHtml(mint) {
@@ -1123,7 +1124,7 @@
       }
       var ca = q.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
       var liveFoot = '\nSimulation only · not financial advice · Data by CoinGecko API';
-      if (ca && S.bridge && S.bridge.coingecko) return liveTokenHtml(ca[0]).then(function (h) { return h + md(liveFoot); }, function () { return md('Guardian hasn\'t checked this token yet, and the live CoinGecko read did not answer just now. Try again in a minute.' + foot); });
+      if (ca && S.bridge && S.bridge.coingecko) return liveTokenHtml(ca[0]).then(function (h) { return '<!--live-->' + h + md(liveFoot); }, function () { return md('Guardian hasn\'t checked this token yet, and the live CoinGecko read did not answer just now. Try again in a minute.' + foot); });
       var preset = TXT.presetIn(q, null);
       var list = null, title = '';
       if (/trending/i.test(q)) {
