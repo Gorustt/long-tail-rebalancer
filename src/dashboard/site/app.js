@@ -1,766 +1,542 @@
-/* Reads state/state.json + state/decisions.jsonl (runtime state, git-ignored,
-   never committed to the public repo) and renders holdings, drift, breaker
-   state, decision log. Public demo data comes from state-demo/ (Token Radar
-   falls back to the committed Gate 3 snapshot when runtime state is absent).
-   Token Radar is read-only (state/intelligence.json snapshot); the AI Chat
-   calls the Guardian Backend API (POST /api/chat, same origin) — there is
-   no in-page answer router and no LLM endpoint is ever contacted from
-   this page. */
-const chatData = { state: null, log: [], radar: null };
-async function load() {
-  // Each section loads independently: a missing state.json must not block
-  // the decision log or the radar snapshot (both exist locally).
-  // State (holdings + breaker + meta).
-  try {
-    const state = await (await fetch('../state/state.json')).json();
-    chatData.state = state;
-    document.getElementById('meta').textContent =
-      `Last cycle: ${state.lastCycle} · Total: $${state.totalUsd.toFixed(2)} · Prices: ${state.priceSource}`;
-    const tbody = document.querySelector('#holdings tbody');
-    tbody.innerHTML = state.holdings.map(h => `<tr>
-      <td>${h.symbol}</td><td>${h.amount}</td><td>$${h.priceUsd}</td>
-      <td>$${h.valueUsd.toFixed(2)}</td><td>${h.currentPct.toFixed(1)}%</td>
-      <td>${h.targetPct}%</td>
-      <td class="${h.driftPct >= 0 ? 'positive' : 'negative'}">${h.driftPct.toFixed(2)}pp</td>
-    </tr>`).join('');
-    const breaker = document.getElementById('breaker');
-    breaker.innerHTML = (state.trips && state.trips.length)
-      ? state.trips.map(t => `<li><b>${t.symbol} TRIPPED</b> — ${t.reasons.join(' ')}</li>`).join('')
-      : '<li>All holdings armed, none tripped.</li>';
-  } catch {
-    document.getElementById('meta').textContent = 'No state yet — the agent has not run. See README for setup.';
-    document.getElementById('breaker').innerHTML = '<li>No state yet — breaker status unknown.</li>';
-  }
-  // Decision log. A non-OK response (e.g. 404 when state/ is absent) must
-  // fall through to the catch below ("No decisions yet.") — never render
-  // the error page body as if it were log content.
-  try {
-    const logResp = await fetch('../state/decisions.jsonl');
-    if (!logResp.ok) throw new Error(`decisions fetch failed: HTTP ${logResp.status}`);
-    const logText = await logResp.text();
-    document.getElementById('log').textContent = logText.split('\n').filter(Boolean).slice(-10).join('\n') || 'No decisions yet.';
-    chatData.log = logText.split('\n').filter(Boolean).map(l => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-    // P0-5: demo label for the Decision Log. The <pre> above shows the
-    // last 10 lines, so the label describes exactly those displayed
-    // entries. Shown only when a displayed entry carries mode 'demo'
-    // or priceSource 'mock' — both are real fields on the stored
-    // entries (G-E10: the current log is 10 mock cycles). A live log
-    // (mode 'pro', no mock priceSource) shows no label.
-    const logLabelEl = document.getElementById('log-label');
-    if (logLabelEl) {
-      logLabelEl.hidden = !chatData.log.slice(-10).some(e => e && (e.mode === 'demo' || e.priceSource === 'mock'));
-    }
-  } catch {
-    document.getElementById('log').textContent = 'No decisions yet.';
-    chatData.log = [];
-    const logLabelEl = document.getElementById('log-label');
-    if (logLabelEl) logLabelEl.hidden = true;
-  }
-  // Token Radar (P0-1/P0-2): read-only snapshot with transparency meta.
-  // Primary: ../state/intelligence.json (runtime state, gitignored).
-  // Fallback (fresh clone): ../state-demo/intelligence.json — the
-  // committed Gate 3 snapshot, labelled as a demo fixture. The fallback
-  // applies ONLY when the primary is absent (404/unreachable); a
-  // present-but-malformed primary never falls back (fail-closed: never
-  // substitute demo data for corrupt production data).
-  async function fetchRadarJson(path) {
-    // { status: 'ok', data } — file present and valid JSON.
-    // { status: 'absent' } — file missing (404) or unreachable.
-    // Throws — file present but malformed JSON (caller must NOT fall back).
-    let resp;
-    try { resp = await fetch(path); } catch { return { status: 'absent', data: null }; }
-    if (!resp.ok) return { status: 'absent', data: null };
-    return { status: 'ok', data: await resp.json() };
-  }
-  // Transparency line, built ONLY from snapshot fields — nothing is
-  // hardcoded and nothing is invented. Missing/null metadata is shown
-  // as unknown, never fabricated.
-  function radarMetaText(radar, source) {
-    const tokens = Array.isArray(radar.tokens) ? radar.tokens : [];
-    if (!tokens.length) return null;
-    const parts = [];
-    const label = source === 'demo-fixture' ? 'Demo snapshot' : 'Snapshot';
-    const generatedAt = typeof radar.generatedAt === 'string' && radar.generatedAt.length > 0
-      ? radar.generatedAt : null;
-    parts.push(generatedAt ? `${label}: ${generatedAt}` : `${label} date unknown`);
-    const statuses = [...new Set(tokens.map(t => t.scoreStatus).filter(s => typeof s === 'string' && s.length > 0))];
-    if (statuses.length > 0) parts.push(`Scores ${statuses.join('/')}`);
-    const coverages = [...new Set(tokens.map(t => t.coveragePct).filter(n => typeof n === 'number' && Number.isFinite(n)))];
-    const comps = Array.isArray(tokens[0].components) ? tokens[0].components : [];
-    const computable = comps.filter(c => c && c.status === 'COMPUTABLE').length;
-    if (coverages.length === 1) {
-      let cov = `Coverage ${coverages[0].toFixed(1)}%`;
-      if (comps.length > 0) cov += ` (${computable} of ${comps.length} components)`;
-      parts.push(cov);
-    } else if (coverages.length > 1) {
-      parts.push('Coverage varies by token');
-    } else {
-      parts.push('Coverage unknown');
-    }
-    parts.push('Historical snapshot — not real-time data.');
-    return parts.join(' · ');
-  }
-  // Ranking-screen rendering (approved corrected plan, ranking screen only).
-  // All values come from the already-loaded snapshot; nothing is invented.
-  // Text interpolated into HTML is escaped; snapshot strings are rendered
-  // verbatim (evidence rows are never rewritten).
+/* Guardian AI — P6 dashboard (single-page app, live data only).
+ *
+ * Every number comes from the server's read-only endpoints
+ * (/api/chat, /api/radar, /api/flags, /api/backtest, /api/decisions,
+ * /api/config, /api/status). Nothing here is typed by hand: when
+ * there is no data yet the screen says so, never a placeholder.
+ * No key or secret is ever in this file or in any response it
+ * reads — the server returns yes/no for keys, never values.
+ */
+(function () {
+  'use strict';
+
+  var MIN_N = 30;
+  var state = {
+    view: 'chat',
+    status: null,
+    config: null,
+    backtest: null,
+    radar: null,
+    flags: null,
+    decisions: null,
+    radarFilter: 'all',
+    recent: [],
+  };
+
+  function $(id) { return document.getElementById(id); }
   function esc(s) {
-    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
-  function fmtUsd(v) {
-    if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
-    if (v >= 1e6) return `$${(v / 1e6).toFixed(2)}M`;
-    if (v >= 1e3) return `$${(v / 1e3).toFixed(2)}K`;
-    return `$${v.toFixed(2)}`;
+  function num(x, d) {
+    if (x === null || x === undefined || Number.isNaN(x)) return '—';
+    return Number(x).toFixed(d === undefined ? 1 : d);
   }
-  function fmtTrend(v) {
-    if (typeof v !== 'number' || !Number.isFinite(v)) return '—';
-    const sign = v < 0 ? '' : '+';
-    return `${sign}${v.toFixed(1)}% holders (7d)`;
+  function fmtUsd(x) {
+    if (x === null || x === undefined) return '—';
+    if (x >= 1000000) return '$' + (x / 1000000).toFixed(2) + 'M';
+    if (x >= 1000) return '$' + (x / 1000).toFixed(1) + 'k';
+    return '$' + x.toFixed(0);
   }
-  function compOf(t, key) {
-    const cs = Array.isArray(t.components) ? t.components : [];
-    return cs.find(x => x && x.key === key) || null;
+  function fmtInt(x) {
+    if (x === null || x === undefined) return '—';
+    return Math.round(x).toLocaleString('en-US');
   }
-  function compScore(c) {
-    if (!c || c.status !== 'COMPUTABLE' || typeof c.score !== 'number' || !Number.isFinite(c.score)) return null;
-    return c.score;
-  }
-  function fmtScore(s) {
-    if (s === null || s === undefined) return '—';
-    return Number.isInteger(s) ? String(s) : s.toFixed(1);
-  }
-  // Ranking view state: sort key, risk filter, search query.
-  let radarSort = 'composite';
-  let radarRisk = null; // 'low' | 'medium' | 'high' | null
-  let radarQuery = '';
-  function radarSortValue(t) {
-    if (radarSort === 'composite') return (typeof t.composite === 'number' && Number.isFinite(t.composite)) ? t.composite : null;
-    return compScore(compOf(t, radarSort));
-  }
-  function radarMatches(t) {
-    if (radarRisk) {
-      const a = t.advice;
-      if (radarRisk === 'high' && !(a === 'AVOID' || a === 'HIGH_RISK')) return false;
-      if (radarRisk === 'medium' && a !== 'INVESTIGATE') return false;
-      if (radarRisk === 'low' && a !== 'WATCHLIST') return false;
-    }
-    if (radarQuery) {
-      const q = radarQuery.toLowerCase();
-      const hay = [t.symbol, t.name, t.mint, ...((t.components || []).flatMap(c => (c && c.evidence) || []))].filter(Boolean).join(' ').toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  }
-  function renderRadar() {
-    const radar = chatData.radar;
-    const tbody = document.getElementById('radar');
-    const countsEl = document.getElementById('radar-counts');
-    if (!radar || !tbody) return;
-    const scored = [...(radar.tokens || [])].sort((a, b) => {
-      const av = radarSortValue(a), bv = radarSortValue(b);
-      if (av === null && bv === null) return (b.composite ?? 0) - (a.composite ?? 0);
-      if (av === null) return 1;
-      if (bv === null) return -1;
-      if (bv !== av) return bv - av;
-      return (b.composite ?? 0) - (a.composite ?? 0);
-    });
-    const shown = scored.filter(radarMatches);
-    // Stat card: AI Confidence Avg (mean of confidencePct). OD1–OD3 stay
-    // "—" (owner decision: undecided) and are not computed here.
-    const confAvgEl = document.getElementById('stat-conf-avg');
-    if (confAvgEl) {
-      const confs = scored.map(t => t.confidencePct).filter(n => typeof n === 'number' && Number.isFinite(n));
-      confAvgEl.textContent = confs.length ? `${Number((confs.reduce((s, n) => s + n, 0) / confs.length).toFixed(1))}%` : '—';
-    }
-    if (!shown.length) {
-      const msg = scored.length === 0 ? 'No radar data yet.'
-        : radarQuery ? `No tokens match '${radarQuery}' in this snapshot.`
-        : radarRisk === 'low' ? 'No Low-risk tokens in this snapshot (WATCHLIST is unreachable in v0).'
-        : 'No tokens match this filter in this snapshot.';
-      tbody.innerHTML = `<tr class="empty-row"><td colspan="8">${esc(msg)}</td></tr>`;
-    } else {
-      tbody.innerHTML = shown.map(t => {
-        const m = compOf(t, 'M'), l = compOf(t, 'L'), h = compOf(t, 'H');
-        const ms = compScore(m), ls = compScore(l), hs = compScore(h);
-        const comp = (typeof t.composite === 'number' && Number.isFinite(t.composite)) ? t.composite : null;
-        const chipCls = comp === null ? 'chip chip-neutral' : (comp >= 80 ? 'chip chip-green' : 'chip chip-yellow');
-        const compText = comp === null ? '—' : `${comp.toFixed(1)}/100`;
-        const vol = fmtUsd(t.facts ? t.facts.volumeH24Usd : null);
-        const trendV = t.facts ? t.facts.holderTrend7dPct : null;
-        const trend = fmtTrend(trendV);
-        const trendCls = (typeof trendV === 'number' && trendV < 0) ? 'negative' : 'positive';
-        const conf = (typeof t.confidencePct === 'number' && Number.isFinite(t.confidencePct)) ? t.confidencePct : null;
-        const confBarCls = conf !== null && conf >= 90 ? 'conf-green' : 'conf-blue';
-        const confText = conf === null ? '—' : `${conf}%`;
-        const confTitle = t.confidenceBand ? `Confidence band: ${t.confidenceBand}` : '';
-        const initials = (t.symbol || '—').slice(0, 2).toUpperCase();
-        const evidence = (t.components || []).flatMap(c => (c && c.evidence) || []).slice(0, 2);
-        const rationale = evidence.length ? evidence.map(e => {
-          const short = e.length > 90 ? `${e.slice(0, 90)}…` : e;
-          return `<div class="evidence" title="${esc(e)}">${esc(short)}</div>`;
-        }).join('') : '<div class="evidence">—</div>';
-        return `<tr>
-          <td><span class="asset-cell"><span class="avatar-initials" aria-hidden="true">${esc(initials)}</span><span class="asset-id"><b>${esc(t.symbol ?? '—')}</b><span class="asset-name">${esc(t.name ?? '—')}</span></span></span></td>
-          <td><span class="${chipCls}">${compText}</span></td>
-          <td><span class="mlh"><span class="mlh-item"><span class="mlh-badge" title="Momentum: ${esc(m && m.band ? m.band : '—')}">${fmtScore(ms)}</span><span class="mlh-name">Momentum</span></span><span class="mlh-item"><span class="mlh-badge" title="Liquidity: ${esc(l && l.band ? l.band : '—')}">${fmtScore(ls)}</span><span class="mlh-name">Liquidity</span></span><span class="mlh-item"><span class="mlh-badge" title="Holder: ${esc(h && h.band ? h.band : '—')}">${fmtScore(hs)}</span><span class="mlh-name">Holder</span></span></span></td>
-          <td class="num">${vol}</td>
-          <td><span class="${trendCls}">${trend}</span></td>
-          <td><span class="conf-text">${confText}</span><span class="conf-bar" title="${esc(confTitle)}"><span class="conf-fill ${confBarCls}" style="width:${conf === null ? 0 : conf}%"></span></span></td>
-          <td class="rationale">${rationale}</td>
-          <td><button type="button" class="actions-btn analyze-btn" data-mint="${esc(t.mint ?? '')}" aria-label="Analyze ${esc(t.symbol ?? 'token')}">Analyze</button></td>
-        </tr>`;
-      }).join('');
-    }
-    // Top / screening transparency: counts read from the snapshot fields,
-    // never hardcoded. Missing/invalid counts are omitted, never invented.
-    if (countsEl) {
-      const scoredN = scored.length;
-      const screened = Array.isArray(radar.screenedOut) ? radar.screenedOut.length : null;
-      if (scoredN > 0) {
-        let label = `Top ${shown.length} of ${scoredN} scored tokens`;
-        if (screened !== null) label += ` · ${screened} screened out`;
-        countsEl.textContent = label + '.';
-      } else {
-        countsEl.textContent = '';
-      }
-    }
-  }
-  const radarMetaEl = document.getElementById('radar-meta');
-  try {
-    let radar = null;
-    let radarSource = null;
-    let primaryMalformed = false;
+  function fmtWib(iso) {
+    if (!iso) return '—';
     try {
-      const primary = await fetchRadarJson('../state/intelligence.json');
-      if (primary.status === 'ok') { radar = primary.data; radarSource = 'state'; }
-    } catch {
-      primaryMalformed = true;
+      return new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', hour12: false,
+      }).format(new Date(iso)) + ' WIB';
+    } catch (e) { return String(iso); }
+  }
+  function fmtWibUtc(iso) {
+    if (!iso) return '—';
+    try {
+      var wib = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Jakarta', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', hour12: false,
+      }).format(new Date(iso));
+      var utc = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'UTC', month: 'short', day: 'numeric',
+        hour: '2-digit', minute: '2-digit', hour12: false,
+      }).format(new Date(iso));
+      return wib + ' WIB · ' + utc + ' UTC';
+    } catch (e) { return String(iso); }
+  }
+  function fmtAge(hours) {
+    if (hours === null || hours === undefined) return '—';
+    if (hours <= 0) return 'just now';
+    if (hours < 1) {
+      var m = Math.round(hours * 60);
+      return m <= 0 ? 'just now' : m + ' min';
     }
-    if (radar === null && !primaryMalformed) {
-      try {
-        const demo = await fetchRadarJson('../state-demo/intelligence.json');
-        if (demo.status === 'ok') { radar = demo.data; radarSource = 'demo-fixture'; }
-      } catch {
-        // Fixture malformed too — fall through to "no radar data".
-      }
-    }
-    if (radar === null) throw new Error('no radar snapshot');
-    chatData.radar = radar;
-    renderRadar();
-    const meta = radarMetaText(radar, radarSource);
-    if (radarMetaEl) radarMetaEl.textContent = `Continuous Solana token analysis powered by Guardian AI. ${meta ?? 'Radar snapshot metadata unavailable.'}`;
-    const pillEl = document.getElementById('radar-pill');
-    if (pillEl) pillEl.textContent = radarSource === 'demo-fixture' ? 'ILLUSTRATIVE SNAPSHOT — NOT LIVE FEED' : 'SNAPSHOT — NOT LIVE FEED';
-    // Filter controls (ranking view only). Signal Tier "All" is the default
-    // and needs no handler; High-Yield / Guardian Protected are disabled
-    // in the markup. Risk buttons toggle; Score Filter re-sorts.
-    const scoreSel = document.getElementById('score-filter');
-    if (scoreSel) scoreSel.addEventListener('change', () => { radarSort = scoreSel.value; renderRadar(); });
-    document.querySelectorAll('.risk-btn').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const r = btn.getAttribute('data-risk');
-        radarRisk = radarRisk === r ? null : r;
-        document.querySelectorAll('.risk-btn').forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute('data-risk') === radarRisk)));
-        renderRadar();
-      });
+    if (hours < 24) return Math.round(hours) + ' h';
+    if (hours < 24 * 30) return Math.round(hours / 24) + ' days';
+    return Math.round(hours / (24 * 30)) + ' mo';
+  }
+  function tierLabel(tier) {
+    if (tier === 'demo') return 'CoinGecko: Demo (limited data)';
+    if (tier === 'pro') return 'CoinGecko: Analyst';
+    return 'CoinGecko: not connected';
+  }
+  function precisionText(p, n) {
+    if (p === null || p === undefined || n < MIN_N) return 'Collecting data · N=' + n;
+    return num(p, 1) + '%';
+  }
+  function shortHash(h) {
+    if (!h) return '—';
+    return h.slice(0, 6) + '…' + h.slice(-4);
+  }
+  function scorePill(score, conf) {
+    if (score === null || score === undefined) return '<span class="pill a">n/a</span>';
+    var cls = score >= 70 ? 'g' : score >= 50 ? 'a' : 'r';
+    var confTxt = conf === null || conf === undefined ? 'conf ?' : 'conf ' + num(conf, 1);
+    var low = conf !== null && conf !== undefined && conf < 50
+      ? '<span class="lowconf">Low confidence · not enough data</span>' : '';
+    return '<span class="pill ' + cls + '">' + num(score, 0) + '</span> <small class="muted conf">' + confTxt + '</small>' + low;
+  }
+  function verdictLabel(v) {
+    if (v === 'allow') return 'Allow';
+    if (v === 'block') return 'Block';
+    if (v === 'not_enough_data') return 'Not enough data';
+    return 'Pending';
+  }
+  function verdictClass(v) { return v === 'allow' ? 'allow' : v === 'block' ? 'block' : v === 'not_enough_data' ? 'not_enough_data' : 'pending'; }
+
+  function getJSON(url) {
+    return fetch(url).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
     });
-    const searchInput = document.getElementById('radar-search');
-    if (searchInput) searchInput.addEventListener('input', () => { radarQuery = searchInput.value.trim(); renderRadar(); });
-  } catch {
-    document.getElementById('radar').innerHTML = '<tr class="empty-row"><td colspan="8">No radar data yet.</td></tr>';
-    if (radarMetaEl) radarMetaEl.textContent = 'Continuous Solana token analysis powered by Guardian AI. No radar data yet.';
-    const radarCountsEl = document.getElementById('radar-counts');
-    if (radarCountsEl) radarCountsEl.textContent = '';
-    // F-A1: the pill must not keep its static "ILLUSTRATIVE SNAPSHOT"
-    // default when no valid snapshot loaded — fail-closed means no data.
-    const pillEl = document.getElementById('radar-pill');
-    if (pillEl) pillEl.textContent = 'NO RADAR DATA';
   }
-  // Recommended exits from the last decision — append to the breaker list.
-  try {
-    const last = chatData.log[chatData.log.length - 1];
-    const exits = last && last.recommendedExit ? (Array.isArray(last.recommendedExit) ? last.recommendedExit : [last.recommendedExit]) : [];
-    const breaker = document.getElementById('breaker');
-    for (const e of exits) if (e && e.asset && typeof e.amountUsd === 'number') {
-      const li = document.createElement('li');
-      li.textContent = `Recommended exit (needs owner approval): ${e.asset} $${e.amountUsd}`;
-      breaker.appendChild(li);
+  function errorBox(msg, retry) {
+    return '<div class="errbox">' + esc(msg) + (retry ? ' <button class="btn" type="button" data-retry="' + retry + '">Retry</button>' : '') + '</div>';
+  }
+  function emptyBox(msg) { return '<div class="emptybox">' + esc(msg) + '</div>'; }
+
+  /* ---------- views ---------- */
+  var loaders = { chat: loadCaughtEarly, radar: loadRadar, strategy: loadStrategy, docs: null, settings: loadSettings };
+  function showView(name) {
+    state.view = name;
+    document.querySelectorAll('.view').forEach(function (s) { s.classList.toggle('on', s.id === name); });
+    document.querySelectorAll('[data-v]').forEach(function (x) { x.classList.toggle('on', x.getAttribute('data-v') === name); });
+    var loader = loaders[name];
+    if (loader) loader();
+    window.scrollTo(0, 0);
+  }
+  document.querySelectorAll('[data-v]').forEach(function (el) {
+    el.addEventListener('click', function () { showView(el.getAttribute('data-v')); });
+  });
+  $('settings-gear').addEventListener('click', function () { showView('settings'); });
+  $('settings-gear').addEventListener('keydown', function (e) { if (e.key === 'Enter') showView('settings'); });
+  $('new-chat').addEventListener('click', function () {
+    $('thread').innerHTML = '';
+    $('suggestions').style.display = '';
+    showView('chat');
+    $('chat-input').focus();
+  });
+  $('replay-btn').addEventListener('click', function () {
+    showView('strategy');
+    var el = $('replay-body');
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  });
+  document.addEventListener('click', function (e) {
+    var r = e.target.closest('[data-retry]');
+    if (r) {
+      var v = r.getAttribute('data-retry');
+      if (v === 'radar') loadRadar();
+      if (v === 'strategy') loadStrategy();
+      if (v === 'caught') loadCaughtEarly();
+      if (v === 'settings') loadSettings();
     }
-  } catch { /* keep the breaker list as rendered */ }
-}
-// AI Chat — Guardian Backend API (Stage D3). The in-page keyword mock
-// router was REMOVED: answers come only from POST /api/chat on the same
-// origin. There is deliberately no in-page fallback: if the backend is
-// unreachable the chat says so and the rest of the dashboard keeps
-// working. The browser never contacts any LLM endpoint.
-const CHAT_UNAVAILABLE = 'Guardian backend is unavailable — start the local server (npm run build && node dist/src/server/main.js) and retry.';
+  });
 
-// P0-3: renderChatResponse takes whether the request that produced
-// this response carried a mint. When a mint was requested but the
-// backend found no stored record for it (recordFound: false), the
-// status line says so explicitly instead of a silent '—'; the
-// backend's note is shown in #chat-note as before. Without a
-// requested mint, the old behavior is kept ('—', no marker).
-function renderChatResponse(data, mintRequested) {
-  const out = document.getElementById('chat-out');
-  const statusEl = document.getElementById('chat-status');
-  const engineEl = document.getElementById('chat-engine');
-  const runIdEl = document.getElementById('chat-runid');
-  const noteEl = document.getElementById('chat-note');
-  out.textContent = data.answer;
-  // Analysis status verbatim in its own element ('—' when null,
-  // 'Not yet analyzed' when a mint was requested but has no record).
-  if (statusEl) statusEl.textContent = data.status ?? (data.recordFound === false && mintRequested ? 'Not yet analyzed' : '—');
-  if (runIdEl) runIdEl.textContent = data.runId ? `(run ${data.runId})` : '';
-  // Engine identity: 'Gemini' only when the LLM answered with a model
-  // name; anything else is the rules fallback.
-  if (engineEl) engineEl.textContent = (data.engine === 'llm' && data.model) ? 'Gemini' : 'Rules Fallback';
-  // Note shown when present. When the daily limit blocks the call, the
-  // limit message is shown FIRST and the backend note (if any) after it —
-  // the not-analyzed note must never hide the limit fact (P0-3 correction).
-  const limitNote = data.limitReached ? 'Daily chat limit reached — the answer below is the rules fallback.' : '';
-  const note = [limitNote, data.note].filter(Boolean).join(' ');
-  if (noteEl) {
-    noteEl.textContent = note;
-    noteEl.hidden = !note;
-  }
-}
-
-// P0-1: the last record rendered in #section-strategies (P0-2). The
-// 503 note references its runId when it is the recorded fixture
-// analysis for the mint just analyzed — never invented, only read
-// from a record this page actually loaded.
-let lastStrategiesRecord = null;
-
-// G-1 (D-4 Workstream B): central in-flight guard for runAnalysis.
-// ONE module-level flag is the authoritative guard — NOT the disabled
-// state of any button, because renderRadar replaces the Radar rows
-// on every sort/filter/search and a re-render can drop a row
-// button's disabled state mid-run. Checked FIRST in runAnalysis
-// (before the empty-mint check); set before the fetch; reset ONLY
-// in the finally block, so no path — including a network throw —
-// can leave it stuck. No queue: an ignored request is never run later.
-let analysisInFlight = false;
-
-// G-2 (D-4 Workstream C): the last Analysis record successfully
-// DISPLAYED by runAnalysis (after the GET re-read). The ONLY source
-// is the stored record rendered by renderAnalysisRecord — never the
-// POST body. Used ONLY as the chat fallback when the question names
-// no explicit mint or runId (Explicit Context Precedence rule 4).
-// NEVER updated on any failure path (re-read failure, 503, 400, 429,
-// network throw), so a failed analysis cannot damage the last valid
-// context. Never read by the Strategies panel (that uses
-// lastStrategiesRecord, a different record).
-let lastAnalysisMint = null;
-let lastAnalysisRunId = null;
-
-// G-2: strict runId recognizer. runIds are generated by generateRunId
-// (src/analysis/analyze.ts) as `analysis-<ISO 8601 UTC with
-// millis>-<6 lowercase hex>`. Anything that does not match exactly
-// is NOT a runId — a loose pattern would misread ordinary words
-// (R12: the bare word "analysis" must never count as a runId).
-const RUN_ID_RE = /\banalysis-\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z-[0-9a-f]{6}\b/;
-function runIdFromQuestion(q) {
-  const m = (q || '').match(RUN_ID_RE);
-  return m ? m[0] : null;
-}
-
-// P0-2: Strategies panel — renders ONE stored AnalysisRecord verbatim.
-// Data comes only from GET /api/analysis/:runId (D1, no new route).
-// Render-only: the status is never recomputed in the browser, only
-// displayed. All record strings go through textContent, never innerHTML,
-// so they are shown word-for-word and cannot inject markup. The RO-01 /
-// RO-02 line in the markup is static text reflecting the current config
-// (absoluteLiquidityThresholdUsd and momentum.* are null in
-// config/analysis.json); it is not derived from the record, because the
-// dashboard has no config source.
-function renderStrategiesRecord(record) {
-  const panel = document.getElementById('section-strategies');
-  if (!panel || !record || typeof record !== 'object') return;
-  if (typeof record.runId === 'string' && record.runId.length > 0) lastStrategiesRecord = record;
-  const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
-  setText('strat-status', typeof record.status === 'string' ? record.status : '—');
-  setText('strat-mint', typeof record.mint === 'string' ? record.mint : '—');
-  setText('strat-runid', typeof record.runId === 'string' && record.runId.length > 0 ? `(run ${record.runId})` : '');
-  setText('strat-pools', typeof record.validPoolCount === 'number' ? String(record.validPoolCount) : '—');
-  const prov = [record.endpoint, record.fetchedAt, record.freshness].filter(v => typeof v === 'string' && v.length > 0);
-  setText('strat-provenance', prov.length ? prov.join(' · ') : '—');
-  // P0-5b: the source label comes ONLY from the stored record.origin.
-  // source, endpoint, URL, and server mode are NEVER read for it.
-  // A legacy record without origin reads as 'Origin unknown'.
-  const originLabel =
-    record.origin === 'live' ? 'Live'
-    : record.origin === 'fixture' ? 'Fixture'
-    : 'Origin unknown';
-  setText('strat-origin', originLabel);
-  // Quote metadata verbatim when a quote was taken; "no quote taken"
-  // (not an ambiguous "—") when the record carries none.
-  setText('strat-quote', record.quote ? JSON.stringify(record.quote) : 'no quote taken');
-  setText('strat-failure', typeof record.failureReason === 'string' ? record.failureReason : '');
-  const failureRow = document.getElementById('strat-failure-row');
-  if (failureRow) failureRow.hidden = typeof record.failureReason !== 'string' || record.failureReason.length === 0;
-  const versions = [record.scorerVersion, record.analysisRuleVersion, record.policyVersion].filter(v => typeof v === 'string' && v.length > 0);
-  setText('strat-versions', versions.length ? versions.join(' · ') : '—');
-  const reasonsEl = document.getElementById('strat-reasons');
-  if (reasonsEl) {
-    reasonsEl.innerHTML = '';
-    const reasons = Array.isArray(record.reasons) ? record.reasons : [];
-    reasons.forEach(r => {
-      const li = document.createElement('li');
-      li.textContent = r;
-      reasonsEl.appendChild(li);
+  /* ---------- status (tier badge, composer, settings) ---------- */
+  function loadStatus() {
+    return getJSON('/api/status').then(function (s) {
+      state.status = s;
+      var badge = $('tier-badge');
+      badge.querySelector('span').textContent = tierLabel(s.tier);
+      badge.classList.toggle('demo', s.tier === 'demo');
+      var meta = s.chatEngine === 'llm'
+        ? (s.chatModel ? s.chatModel + ' · live CoinGecko data' : 'Gemini · live CoinGecko data')
+        : 'Rules engine · live CoinGecko data (no Gemini key)';
+      $('composer-meta').textContent = meta;
+      return s;
+    }).catch(function () {
+      $('tier-badge').querySelector('span').textContent = 'CoinGecko: not connected';
+      return null;
     });
-    if (reasons.length === 0) {
-      const li = document.createElement('li');
-      li.textContent = '—';
-      reasonsEl.appendChild(li);
-    }
   }
-  const emptyEl = document.getElementById('strat-empty');
-  if (emptyEl) emptyEl.hidden = true;
-  const bodyEl = document.getElementById('strat-body');
-  if (bodyEl) bodyEl.hidden = false;
-}
 
-async function fetchStrategiesRecord(runId) {
-  try {
-    const resp = await fetch(`/api/analysis/${encodeURIComponent(runId)}`);
-    if (!resp.ok) return; // Leave the panel unchanged — never fabricate.
-    renderStrategiesRecord(await resp.json());
-  } catch { /* leave the panel unchanged */ }
-}
-
-// P0-1: Analysis trigger (Radar → Analyze). The dashboard POSTs the
-// mint to the existing POST /api/analyze route and renders the STORED
-// record (GET /api/analysis/:runId) — never the POST body alone, never
-// a recomputed status. All record strings go through textContent,
-// never innerHTML. Errors are shown honestly: 503 means no CoinGecko
-// credentials (the recorded fixture is the fallback, never a fake
-// result); 400 is a validation message; 429 is the rate limit.
-function showAnalysisNote(message) {
-  const noteEl = document.getElementById('analysis-note');
-  if (!noteEl) return;
-  noteEl.textContent = message || '';
-  noteEl.hidden = !message;
-}
-
-function renderAnalysisRecord(record) {
-  const panel = document.getElementById('section-analysis');
-  if (!panel || !record || typeof record !== 'object') return;
-  const setText = (id, value) => { const el = document.getElementById(id); if (el) el.textContent = value; };
-  setText('analysis-status', typeof record.status === 'string' ? record.status : '—');
-  setText('analysis-mint-out', typeof record.mint === 'string' ? record.mint : '—');
-  setText('analysis-runid', typeof record.runId === 'string' && record.runId.length > 0 ? `(run ${record.runId})` : '');
-  setText('analysis-pools', typeof record.validPoolCount === 'number' ? String(record.validPoolCount) : '—');
-  const prov = [record.endpoint, record.fetchedAt, record.freshness].filter(v => typeof v === 'string' && v.length > 0);
-  setText('analysis-provenance', prov.length ? prov.join(' · ') : '—');
-  // P0-5b: the source label comes ONLY from the stored record.origin.
-  const originLabel =
-    record.origin === 'live' ? 'Live'
-    : record.origin === 'fixture' ? 'Fixture'
-    : 'Origin unknown';
-  setText('analysis-origin', originLabel);
-  const reasonsEl = document.getElementById('analysis-reasons');
-  if (reasonsEl) {
-    reasonsEl.innerHTML = '';
-    const reasons = Array.isArray(record.reasons) ? record.reasons : [];
-    reasons.forEach(r => {
-      const li = document.createElement('li');
-      li.textContent = r;
-      reasonsEl.appendChild(li);
-    });
-    if (reasons.length === 0) {
-      const li = document.createElement('li');
-      li.textContent = '—';
-      reasonsEl.appendChild(li);
-    }
+  /* ---------- chat ---------- */
+  function toolLabel(name) {
+    if (name === 'get_token') return 'CoinGecko token data';
+    if (name === 'get_radar') return 'radar snapshot';
+    if (name === 'get_trending') return 'CoinGecko trending';
+    if (name === 'get_flag_history') return 'flag history';
+    return name;
   }
-  const emptyEl = document.getElementById('analysis-empty');
-  if (emptyEl) emptyEl.hidden = true;
-  const bodyEl = document.getElementById('analysis-body');
-  if (bodyEl) bodyEl.hidden = false;
-  showAnalysisNote('');
-}
-
-async function runAnalysis(mint) {
-  const input = document.getElementById('analyze-mint');
-  const runBtn = document.getElementById('analyze-run');
-  // G-1: central in-flight guard — checked first, before the
-  // empty-mint check: "still running" is the truer fact while a run
-  // is in flight. No queue: an ignored request is never executed later.
-  if (analysisInFlight) {
-    showAnalysisNote('An analysis is already running — please wait for it to finish.');
-    return;
-  }
-  const m = (mint || '').trim();
-  if (!m) {
-    showAnalysisNote('Paste a mint address first.');
-    return;
-  }
-  if (input) input.value = m;
-  if (runBtn) runBtn.disabled = true;
-  if (input) input.disabled = true;
-  // G-1: row buttons are disabled for UX, but the flag above is the
-  // authoritative guard — a Radar re-render can drop their disabled
-  // state mid-run, the flag cannot be dropped.
-  document.querySelectorAll('.analyze-btn').forEach((b) => { b.disabled = true; });
-  analysisInFlight = true;
-  showAnalysisNote('Analyzing…');
-  try {
-    const resp = await fetch('/api/analyze', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mint: m }),
-    });
-    let data = null;
-    try { data = await resp.json(); } catch { data = null; }
-    if (resp.status === 200 && data && typeof data.runId === 'string' && data.runId.length > 0) {
-      // Render the STORED record, not the POST body: the panel must
-      // equal the HTTP response AND the stored record. If the re-read
-      // fails, fail closed — never render an unverified result.
-      const storedResp = await fetch(`/api/analysis/${encodeURIComponent(data.runId)}`);
-      if (!storedResp.ok) {
-        showAnalysisNote('Analysis ran but the stored record could not be read back — try again.');
+  function renderMarkdown(text) {
+    var lines = String(text || '').split('\n');
+    var html = '';
+    var inList = false;
+    function flushList() { if (inList) { html += '</ul>'; inList = false; } }
+    lines.forEach(function (line) {
+      var t = line.trim();
+      if (t === '') { flushList(); return; }
+      if (t.charAt(0) === '*' || t.charAt(0) === '-') {
+        if (!inList) { html += '<ul>'; inList = true; }
+        var item = t.replace(/^[*-]\s*/, '');
+        html += '<li>' + inlineMd(item) + '</li>';
         return;
       }
-      const stored = await storedResp.json();
-      renderAnalysisRecord(stored);
-      // G-2: store the chat fallback context from the DISPLAYED
-      // record only — never from the POST body. The record was just
-      // re-read from storage and rendered, so its runId/mint are
-      // real. Also enables the "Ask AI Chat about this result"
-      // button: a record is now displayed to ask about.
-      if (typeof stored.mint === 'string' && stored.mint.length > 0 && typeof stored.runId === 'string' && stored.runId.length > 0) {
-        lastAnalysisMint = stored.mint;
-        lastAnalysisRunId = stored.runId;
-        const askBtn = document.getElementById('analyze-ask-chat');
-        if (askBtn) askBtn.disabled = false;
-      }
-      // P0-2: the run's record also feeds the Strategies panel.
-      fetchStrategiesRecord(data.runId);
-      return;
-    }
-    if (resp.status === 503) {
-      // Honest 503 (plan E-P0-1 (b)): no CoinGecko credentials — the
-      // demo runs on the recorded fixture. Never a fake result, never
-      // a generic error. The Strategies runId is shown ONLY when the
-      // Strategies record's mint equals the mint just requested
-      // (checked below); otherwise the neutral fallback claims
-      // nothing about a record for this mint.
-      let msg = 'CoinGecko credentials are unavailable (HTTP 503 COINGECKO_UNAVAILABLE) — no CoinGecko credentials — demo runs on the recorded fixture.';
-      const known = lastStrategiesRecord;
-      if (known && known.mint === m && typeof known.runId === 'string' && known.runId.length > 0) {
-        const kind = known.origin === 'fixture' ? 'fixture' : 'recorded';
-        msg += ` The ${kind} analysis (run ${known.runId}) is shown in the Strategies panel.`;
-      } else {
-        // No runId here: the Strategies record (if any) is for a
-        // different mint, or none is loaded. Never claim a record
-        // belongs to the mint just requested.
-        msg += ' No recorded analysis for this mint is shown in the Strategies panel.';
-      }
-      showAnalysisNote(msg);
-      return;
-    }
-    if (resp.status === 400) {
-      const detail = (data && typeof data.message === 'string' && data.message.length > 0) ? data.message : 'mint must be a base58 address (32 bytes)';
-      const code = (data && typeof data.error === 'string' && data.error.length > 0) ? data.error : 'INVALID_REQUEST';
-      showAnalysisNote(`Invalid mint address (HTTP 400 ${code}): ${detail}`);
-      return;
-    }
-    if (resp.status === 429) {
-      showAnalysisNote('Analysis rate limited (HTTP 429 ANALYZE_RATE_LIMITED) — at most 6 per minute. Try again shortly.');
-      return;
-    }
-    const code = (data && typeof data.error === 'string' && data.error.length > 0) ? ` ${data.error}` : '';
-    showAnalysisNote(`Analysis request failed (HTTP ${resp.status}${code}) — try again.`);
-  } catch {
-    showAnalysisNote('Guardian backend is unavailable — start the local server (npm run build && node dist/src/server/main.js) and retry.');
-  } finally {
-    // G-1: the ONLY reset of the in-flight flag — every path, success
-    // or failure (including a network throw), releases the guard.
-    analysisInFlight = false;
-    if (runBtn) runBtn.disabled = false;
-    if (input) input.disabled = false;
-    document.querySelectorAll('.analyze-btn').forEach((b) => { b.disabled = false; });
-  }
-}
-
-function escapeRegExp(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// The backend resolves the stored AnalysisRecord ONLY from the mint /
-// runId in the request body (never from the question text), and the
-// page has no mint/runId inputs — so the mint is derived from what
-// the user already supplied in the question, using only data this
-// page already holds. 1) a base58 mint pasted verbatim in the
-// question; 2) a token symbol/name that matches exactly ONE token in
-// the already-loaded radar snapshot (ambiguous matches send no mint,
-// so a wrong record's status is never attached). Returns null when
-// no mint can be identified.
-function mintFromQuestion(q) {
-  const text = q || '';
-  const verbatim = text.match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/);
-  if (verbatim) return verbatim[0];
-  const radar = chatData.radar;
-  if (radar && Array.isArray(radar.tokens)) {
-    const s = text.toLowerCase();
-    const hits = radar.tokens.filter(t => {
-      const sym = (t.symbol || '').toLowerCase();
-      const name = (t.name || '').toLowerCase();
-      if (sym && new RegExp(`\\b${escapeRegExp(sym)}\\b`).test(s)) return true;
-      if (name && s.includes(name)) return true;
-      return false;
+      flushList();
+      html += '<p>' + inlineMd(t) + '</p>';
     });
-    if (hits.length === 1 && typeof hits[0].mint === 'string' && hits[0].mint) return hits[0].mint;
+    flushList();
+    return html;
   }
-  return null;
-}
-
-async function postChat(body) {
-  const resp = await fetch('/api/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  function inlineMd(s) {
+    return esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  }
+  function renderDecisionCard(card) {
+    if (!card || card.verdict === 'pending') {
+      return '<div class="decision"><div class="hd"><b>Guardian decision</b><span class="sim">Simulation</span></div>' +
+        '<p class="muted" style="margin:0">No decision computed for this question yet. Ask about a token Guardian has scored.</p></div>';
+    }
+    var v = card.verdict;
+    var q = card.quote;
+    var impact = q && q.priceImpactPct !== null && q.priceImpactPct !== undefined
+      ? num(q.priceImpactPct, 2) + '%' : '—';
+    var limit = card.priceImpactLimitPct !== null && card.priceImpactLimitPct !== undefined
+      ? num(card.priceImpactLimitPct, 0) + '%' : '—';
+    var outAmt = q ? fmtInt(Number(q.outAmountRaw)) + ' <small class="muted">raw units</small>' : '—';
+    var route = q ? esc((q.routeLabels || []).join(' · ') || q.router || '—') : '—';
+    var inSol = q ? (q.inAmountLamports / 1e9).toFixed(2) + ' SOL' : '—';
+    var proof = card.explorerUrl
+      ? '<a href="' + esc(card.explorerUrl) + '" target="_blank" rel="noopener">View on Solana Explorer ↗</a>'
+      : 'devnet proof pending';
+    var notChecked = (card.scoring === 'light' && card.notChecked && card.notChecked.length > 0)
+      ? '<div class="notchecked">Not checked: ' + esc(card.notChecked.join(', ')) + '.</div>' : '';
+    var demoNote = card.note && card.note.indexOf('Demo key:') >= 0
+      ? '<div class="notchecked">Demo key: holder data unavailable. Use an Analyst key for full checks.</div>' : '';
+    var preset = card.preset ? card.preset.charAt(0).toUpperCase() + card.preset.slice(1) : 'Balanced';
+    return '<div class="decision">' +
+      '<div class="hd"><b>Guardian decision · ' + esc(preset) + ' strategy</b><span><span class="verdict ' + verdictClass(v) + '">' + esc(verdictLabel(v)) + '</span> <span class="sim">Simulation</span></span></div>' +
+      '<p style="margin:0 0 12px;font-size:13px;color:var(--ink2)">' + esc(card.reason || '') + '</p>' +
+      '<div class="scorecard">' +
+        '<div class="sc"><small>Safety score</small><div class="n">' + (card.safetyScore === null || card.safetyScore === undefined ? '—' : num(card.safetyScore, 0)) + ' <small>conf ' + (card.safetyConfidence === null || card.safetyConfidence === undefined ? '?' : num(card.safetyConfidence, 1)) + '</small></div><div class="bar"><i style="width:' + (card.safetyScore || 0) + '%;background:var(--green)"></i></div>' +
+        (card.safetyConfidence !== null && card.safetyConfidence !== undefined && card.safetyConfidence < 50 ? '<span class="lowconf">Low confidence · not enough data</span>' : '') + '</div>' +
+        '<div class="sc"><small>Opportunity score</small><div class="n">' + (card.opportunityScore === null || card.opportunityScore === undefined ? '—' : num(card.opportunityScore, 1)) + ' <small>conf ' + (card.opportunityConfidence === null || card.opportunityConfidence === undefined ? '?' : num(card.opportunityConfidence, 1)) + '</small></div><div class="bar"><i style="width:' + (card.opportunityScore || 0) + '%;background:var(--green-brand)"></i></div>' +
+        (card.opportunityConfidence !== null && card.opportunityConfidence !== undefined && card.opportunityConfidence < 50 ? '<span class="lowconf">Low confidence · not enough data</span>' : '') + '</div>' +
+      '</div>' +
+      notChecked + demoNote +
+      '<div class="kv">' +
+        '<div><small>Jupiter quote · in</small>' + esc(inSol) + '</div>' +
+        '<div><small>Out amount</small>' + outAmt + '</div>' +
+        '<div><small>Price impact (limit ' + esc(limit) + ')</small>' + esc(impact) + '</div>' +
+        '<div><small>Route</small>' + route + '</div>' +
+      '</div>' +
+      '<div class="ft"><span>Config ' + esc(card.configVersion || '—') + ' · ' + esc(fmtWibUtc(card.decidedAt)) + '</span><span>' + proof + '</span></div>' +
+      '</div>';
+  }
+  function addRecent(q) {
+    state.recent.unshift(q);
+    state.recent = state.recent.slice(0, 5);
+    var list = $('recent-list');
+    $('recent-label').hidden = state.recent.length === 0;
+    list.innerHTML = state.recent.map(function (r) {
+      return '<div class="recent" data-q="' + esc(r) + '">' + esc(r) + '</div>';
+    }).join('');
+    list.querySelectorAll('.recent').forEach(function (el) {
+      el.addEventListener('click', function () { ask(el.getAttribute('data-q')); });
+    });
+  }
+  function ask(question) {
+    var q = (question || '').trim();
+    if (!q) return;
+    showView('chat');
+    $('suggestions').style.display = 'none';
+    addRecent(q);
+    var thread = $('thread');
+    var userDiv = document.createElement('div');
+    userDiv.className = 'msg-user';
+    userDiv.innerHTML = '<div>' + esc(q) + '</div>';
+    thread.appendChild(userDiv);
+    var aiDiv = document.createElement('div');
+    aiDiv.className = 'msg-ai';
+    aiDiv.innerHTML = '<div class="ai-head"><svg class="mark"><use href="#iconA"/></svg>Guardian</div><p class="muted">Thinking…</p>';
+    thread.appendChild(aiDiv);
+    aiDiv.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: q }),
+    }).then(function (res) { return res.json(); })
+      .then(function (body) {
+        var html = '<div class="ai-head"><svg class="mark"><use href="#iconA"/></svg>Guardian</div>';
+        if (body.note) {
+          html += '<div class="info-banner">' + esc(body.note) + '</div>';
+        }
+        if (body.toolsUsed && body.toolsUsed.length > 0) {
+          html += '<div class="tool">✓ Called <b>' + esc(body.toolsUsed.map(toolLabel).join(' · ')) + '</b> · engine ' + esc(body.engine || '') + (body.model ? ' · ' + esc(body.model) : '') + '</div>';
+        } else if (body.engine) {
+          html += '<div class="tool">Engine: <b>' + esc(body.engine) + '</b>' + (body.model ? ' · ' + esc(body.model) : '') + '</div>';
+        }
+        html += renderMarkdown(body.answer || '(no answer)');
+        if (body.decisionCard) html += renderDecisionCard(body.decisionCard);
+        aiDiv.innerHTML = html;
+        aiDiv.scrollIntoView({ behavior: 'smooth', block: 'end' });
+      })
+      .catch(function () {
+        aiDiv.innerHTML = '<div class="ai-head"><svg class="mark"><use href="#iconA"/></svg>Guardian</div>' +
+          '<div class="info-banner err">Chat is busy, try again in a minute.</div>';
+      });
+  }
+  $('chat-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var q = $('chat-input').value;
+    $('chat-input').value = '';
+    ask(q);
   });
-  let data = null;
-  try { data = await resp.json(); } catch { data = null; }
-  return { resp, data };
-}
+  document.querySelectorAll('.sug').forEach(function (b) {
+    b.addEventListener('click', function () { ask(b.getAttribute('data-q')); });
+  });
 
-async function askChat() {
-  const input = document.getElementById('chat-q');
-  const out = document.getElementById('chat-out');
-  const sendBtn = document.getElementById('chat-send');
-  const question = (input.value || '').trim();
-  if (!question) {
-    out.textContent = 'Type a question first.';
-    return;
+  /* ---------- caught early (chat hero) ---------- */
+  function loadCaughtEarly() {
+    var body = $('caught-early-body');
+    getJSON('/api/backtest').then(function (bt) {
+      state.backtest = bt;
+      var now = Date.now();
+      var rows = (bt.caughtEarly || []).filter(function (r) { return Date.parse(r.ts) >= now - 24 * 3600 * 1000; });
+      if (!bt.chainOk) {
+        body.innerHTML = '<p class="muted">Backtest data is UNVERIFIED — the flag hash chain failed. Numbers are not shown.</p>';
+        return;
+      }
+      if (rows.length === 0) {
+        body.innerHTML = '<p class="muted">Collecting data · N=' + bt.flagRows + ' — no token has been caught early yet. A flag counts only when it fired before the 2× run, was not late, and used full scoring.</p>';
+        return;
+      }
+      var leads = rows.map(function (r) { return r.leadTimeMin; }).filter(function (x) { return x !== null; }).sort(function (a, b) { return a - b; });
+      var median = leads.length > 0 ? leads[Math.floor(leads.length / 2)] : null;
+      body.innerHTML = rows.slice(0, 5).map(function (r) {
+        return '<div class="erow"><div><b>' + esc(r.symbol) + '</b><small>flagged ' + esc(fmtWib(r.ts)) + ' · ' + esc(r.preset) + '</small></div>' +
+          '<div><span class="lead">' + (r.leadTimeMin === null ? '—' : r.leadTimeMin + ' min') + '</span><br><small>before the run</small></div>' +
+          '<div class="hide"><span class="up">+' + (r.peakMultiple === null ? '—' : Math.round((r.peakMultiple - 1) * 100) + '%') + '</span><br><small>peak after flag</small></div></div>';
+      }).join('') +
+        '<div class="replay"><span>' + rows.length + ' caught early in the last 24h' + (median !== null ? ' · median lead ' + median + ' min' : '') + '</span><span>Full scoring only · late flags excluded</span></div>';
+    }).catch(function () {
+      body.innerHTML = errorBox('Could not load the backtest.', 'caught');
+    });
   }
-  sendBtn.disabled = true;
-  out.textContent = 'Asking the Guardian backend…';
-  try {
-    // G-2/G-7 + Explicit Context Precedence (D-4 Workstream C).
-    // Explicit context from the question text ALWAYS wins over the
-    // last-displayed-Analysis fallback, and the fallback is added
-    // ONLY when the question carries NEITHER an explicit mint NOR
-    // an explicit runId (rule 4). The backend resolves runId first
-    // (runId wins over mint there too), so sending both explicit
-    // values is safe: the record used is the runId's record
-    // (rule 5). No context at all sends { question } only — the
-    // existing no-context behavior (rule 3 / P0-3).
-    const explicitMint = mintFromQuestion(question);
-    const explicitRunId = runIdFromQuestion(question);
-    const body = { question };
-    if (explicitRunId) body.runId = explicitRunId;
-    if (explicitMint) body.mint = explicitMint;
-    if (!explicitRunId && !explicitMint && lastAnalysisRunId) {
-      body.runId = lastAnalysisRunId;
-      if (lastAnalysisMint) body.mint = lastAnalysisMint;
-    }
-    // Track whether the request that produced this response carried
-    // a mint: the 400 retry below re-sends question-only.
-    let mintSent = Boolean(body.mint);
-    let { resp, data } = await postChat(body);
-    // The 400 question-only retry exists for a mint DERIVED from the
-    // question that the server rejects (e.g. a word that looked
-    // like a mint). It must NEVER fire when the request carried an
-    // explicit runId: a 400 there is an honest error about the
-    // requested record, and a retry would silently substitute the
-    // fallback record (R11). It also never fires for a fallback
-    // request: fallback values come from a stored record, so they
-    // cannot be mis-derived — a 400 there is a real error.
-    if (resp.status === 400 && explicitMint && !explicitRunId) {
-      ({ resp, data } = await postChat({ question }));
-      mintSent = false;
-    }
-    // 200 and 429 both carry the same JSON shape with a fallback
-    // answer; render it whenever a usable answer is present.
-    if (data && typeof data.answer === 'string') {
-      renderChatResponse(data, mintSent);
-      // P0-2: the chat response carries the record's runId; fetch the
-      // full stored record and render it verbatim in the Strategies
-      // panel. No runId (no record) leaves the panel unchanged.
-      if (typeof data.runId === 'string' && data.runId.length > 0) fetchStrategiesRecord(data.runId);
+
+  /* ---------- radar ---------- */
+  function presetBadges(token, cfg) {
+    if (!cfg) return '';
+    return ['safe', 'balanced', 'degen'].filter(function (p) {
+      var pr = cfg.presets[p];
+      return token.safety !== null && token.opportunity !== null &&
+        token.safety >= pr.safetyMin && token.opportunity >= pr.opportunityMin;
+    }).map(function (p) {
+      return '<span class="pill g">' + p.charAt(0).toUpperCase() + p.slice(1) + '</span>';
+    }).join(' ');
+  }
+  function loadRadar() {
+    var body = $('radar-body');
+    Promise.all([getJSON('/api/radar'), getJSON('/api/config'), getJSON('/api/backtest'), getJSON('/api/flags')])
+      .then(function (parts) {
+        var rd = parts[0]; state.radar = rd;
+        state.config = parts[1];
+        state.backtest = parts[2];
+        state.flags = parts[3].flags || [];
+        var flagReason = {};
+        state.flags.forEach(function (f) {
+          if (f.kind === 'flag' && !flagReason[f.mint]) flagReason[f.mint] = f;
+        });
+        $('radar-sub').textContent = rd.tokens.length > 0
+          ? 'Young Solana meme tokens that are starting to run, updated ' + fmtWib(rd.generatedAt) + '.'
+          : 'No radar data yet — the next cycle writes the first snapshot.';
+        var bal = state.backtest.presets ? state.backtest.presets.balanced.full : null;
+        $('radar-stats').innerHTML =
+          '<div class="stat"><small>Tracked</small><div>' + rd.counts.tracked + '</div></div>' +
+          '<div class="stat"><small>Runners detected</small><div>' + rd.counts.runners + '</div></div>' +
+          '<div class="stat"><small>Scams filtered</small><div>' + rd.counts.blocks + '</div></div>' +
+          '<div class="stat"><small>Balanced precision' + (bal ? ' (N=' + bal.nFlags + ')' : '') + '</small><div style="font-size:20px">' + (bal ? precisionText(bal.precision, bal.nFlags) : '—') + '</div></div>';
+        var filters = [
+          ['all', 'All'], ['trending', 'Trending'], ['runners', 'Runners'],
+          ['danger', 'Danger'], ['bonding', 'Bonding curve'], ['light', 'Light scoring'],
+        ];
+        $('radar-filters').innerHTML = filters.map(function (f) {
+          return '<span class="chip' + (state.radarFilter === f[0] ? ' on' : '') + '" data-f="' + f[0] + '">' + f[1] + '</span>';
+        }).join('');
+        document.querySelectorAll('#radar-filters .chip').forEach(function (c) {
+          c.addEventListener('click', function () { state.radarFilter = c.getAttribute('data-f'); loadRadar(); });
+        });
+        renderRadarTable(rd, flagReason);
+      })
+      .catch(function () {
+        body.innerHTML = errorBox('Could not load the radar.', 'radar');
+      });
+  }
+  function renderRadarTable(rd, flagReason) {
+    var body = $('radar-body');
+    var tokens = rd.tokens.slice();
+    var f = state.radarFilter;
+    if (f === 'trending') tokens = tokens.filter(function (t) { return t.trendingRank !== null; }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
+    if (f === 'runners') tokens = tokens.filter(function (t) { return t.opportunity !== null && t.opportunity >= 70; });
+    if (f === 'danger') tokens = tokens.filter(function (t) { return t.safety !== null && t.safety < 50; });
+    if (f === 'bonding') tokens = tokens.filter(function (t) { return t.phase === 'bonding-curve'; });
+    if (f === 'light') tokens = tokens.filter(function (t) { return t.scoring === 'light'; });
+    if (tokens.length === 0) {
+      body.innerHTML = emptyBox(rd.tokens.length === 0 ? 'No data yet — the radar has not written a snapshot.' : 'No tokens match this filter.');
       return;
     }
-    // Honest error display (G-2/G-7, R11): a 404 for an explicit
-    // runId — or for the fallback runId — is NOT "backend
-    // unavailable" and must never be retried with the fallback.
-    // Show the server's not-found message verbatim, and clear the
-    // status line: no record was used, so a stale runId/status from
-    // an earlier answer must not stay on show.
-    if (resp.status === 404) {
-      const detail = data && typeof data.message === 'string' && data.message.length > 0 ? data.message : 'no analysis record found';
-      out.textContent = `No analysis record found (HTTP 404 NOT_FOUND): ${detail}`;
-      clearChatRecordLine();
-      return;
-    }
-    // A 400 that survives (or was never eligible for) the retry is
-    // an honest request error, not a backend outage: show it.
-    if (resp.status === 400) {
-      const code = data && typeof data.error === 'string' && data.error.length > 0 ? data.error : 'INVALID_REQUEST';
-      const detail = data && typeof data.message === 'string' && data.message.length > 0 ? data.message : 'invalid request';
-      out.textContent = `Invalid chat request (HTTP 400 ${code}): ${detail}`;
-      clearChatRecordLine();
-      return;
-    }
-    throw new Error(`chat request failed: HTTP ${resp.status}`);
-  } catch {
-    out.textContent = CHAT_UNAVAILABLE;
-  } finally {
-    sendBtn.disabled = false;
+    var colors = ['#6BA34A', '#C08A3E', '#7C7A73', '#B25A45', '#4E9A2E', '#8A6BA3'];
+    body.innerHTML = '<table><thead><tr><th>Token</th><th>Safety</th><th>Opportunity</th><th class="hide-m">Presets</th><th>Scoring</th><th class="hide-m">Age</th><th class="hide-m">Volume 24h</th><th class="hide-m">Why</th><th></th></tr></thead><tbody>' +
+      tokens.map(function (t, i) {
+        var initials = (t.symbol || '?').slice(0, 2).toUpperCase();
+        var phase = t.phase === 'bonding-curve' ? 'Bonding curve' : t.phase === 'migrated' ? 'Migrated' : '';
+        var trend = t.trendingRank !== null ? ' · Trending #' + t.trendingRank : '';
+        var flag = flagReason[t.mint];
+        var why = flag ? esc(flag.reason || 'Flagged') : '—';
+        var vol = t.volumeH24Usd !== null ? t.volumeH24Usd : t.tradeVolumeUsd;
+        return '<tr><td><div class="tok"><i style="background:' + colors[i % colors.length] + '">' + esc(initials) + '</i><div><b>' + esc(t.symbol || t.mint.slice(0, 8)) + '</b><small>' + esc(phase) + esc(trend) + '</small></div></div></td>' +
+          '<td>' + scorePill(t.safety, t.safetyConfidence) + '</td>' +
+          '<td>' + scorePill(t.opportunity, t.opportunityConfidence) + '</td>' +
+          '<td class="hide-m">' + (presetBadges(t, state.config) || '<span class="muted">—</span>') + '</td>' +
+          '<td><span class="pill ' + (t.scoring === 'light' ? 'a' : 'g') + '">' + esc(t.scoring) + '</span></td>' +
+          '<td class="hide-m">' + esc(fmtAge(t.ageHours)) + '</td>' +
+          '<td class="hide-m">' + esc(fmtUsd(vol)) + '</td>' +
+          '<td class="why hide-m">' + why + '</td>' +
+          '<td><button class="act" type="button" data-ask="' + esc(t.symbol || t.mint) + '">Ask</button></td></tr>';
+      }).join('') + '</tbody></table>';
+    body.querySelectorAll('[data-ask]').forEach(function (b) {
+      b.addEventListener('click', function () { ask('Is ' + b.getAttribute('data-ask') + ' safe?'); });
+    });
   }
-}
 
-// G-2: no record was used for this answer, so the runId/status line
-// must not keep showing a stale record from an earlier answer.
-function clearChatRecordLine() {
-  const statusEl = document.getElementById('chat-status');
-  const runIdEl = document.getElementById('chat-runid');
-  const noteEl = document.getElementById('chat-note');
-  if (statusEl) statusEl.textContent = '—';
-  if (runIdEl) runIdEl.textContent = '';
-  if (noteEl) { noteEl.textContent = ''; noteEl.hidden = true; }
-}
-document.getElementById('chat-send').addEventListener('click', askChat);
-
-// G-7 (D-4 Workstream C): "Ask AI Chat about this result" — focus
-// ONLY. It never starts an analysis and sends no request of any
-// kind; the chat fallback context already points at the displayed
-// record (stored by runAnalysis). The button starts disabled and is
-// enabled by runAnalysis when a record is displayed, so it can
-// never link an empty context.
-const askChatBtn = document.getElementById('analyze-ask-chat');
-if (askChatBtn) askChatBtn.addEventListener('click', () => {
-  const chatSection = document.getElementById('section-chat');
-  if (chatSection && typeof chatSection.scrollIntoView === 'function') chatSection.scrollIntoView();
-  const chatQ = document.getElementById('chat-q');
-  if (chatQ) chatQ.focus();
-});
-
-// P0-1 wiring: mint input + Analyze button, and the per-row Analyze
-// buttons in the Radar table. The row handler is delegated on the
-// tbody: renderRadar replaces the rows on every sort/filter/search,
-// so per-button listeners would die on the next render.
-const analyzeRunBtn = document.getElementById('analyze-run');
-if (analyzeRunBtn) analyzeRunBtn.addEventListener('click', () => {
-  const input = document.getElementById('analyze-mint');
-  runAnalysis(input ? input.value : '');
-});
-const analyzeMintInput = document.getElementById('analyze-mint');
-if (analyzeMintInput) analyzeMintInput.addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter') {
-    ev.preventDefault();
-    runAnalysis(analyzeMintInput.value);
+  /* ---------- strategy ---------- */
+  function loadStrategy() {
+    Promise.all([getJSON('/api/config'), getJSON('/api/backtest'), getJSON('/api/decisions'), getJSON('/api/flags')])
+      .then(function (parts) {
+        state.config = parts[0];
+        state.backtest = parts[1];
+        state.decisions = parts[2].decisions || [];
+        state.flags = parts[3].flags || [];
+        renderPresets();
+        renderBacktest();
+        renderTrades();
+        renderReplay();
+      })
+      .catch(function () {
+        $('backtest-tables').innerHTML = errorBox('Could not load the backtest.', 'strategy');
+      });
   }
-});
-const radarTbody = document.getElementById('radar');
-if (radarTbody) radarTbody.addEventListener('click', (ev) => {
-  const btn = ev.target && ev.target.closest ? ev.target.closest('.analyze-btn') : null;
-  if (!btn) return;
-  runAnalysis(btn.getAttribute('data-mint') || '');
-});
-load();
+  function renderPresets() {
+    var cfg = state.config;
+    if (!cfg) { $('presets').innerHTML = emptyBox('No config yet.'); return; }
+    var desc = { safe: 'Only clean tokens with steady growth.', balanced: 'Young organic runners, scams filtered out.', degen: 'Earliest runners, higher risk, clear scams still blocked.' };
+    $('presets').innerHTML = ['safe', 'balanced', 'degen'].map(function (p) {
+      var pr = cfg.presets[p];
+      var lim = cfg.priceImpactLimitsPct[p];
+      return '<div class="preset"><h3>' + p.charAt(0).toUpperCase() + p.slice(1) + '</h3><p>' + desc[p] + '</p>' +
+        '<div class="rules"><span>Min safety <b>' + pr.safetyMin + '</b></span><span>Min opportunity <b>' + pr.opportunityMin + '</b></span>' +
+        '<span>Max per trade <b>' + pr.solPerTrade + ' SOL</b></span><span>Take profit <b>+' + pr.takeProfitPct + '%</b></span>' +
+        '<span>Stop loss <b>' + pr.stopLossPct + '%</b></span><span>Price-impact limit <b>' + lim + '%</b></span>' +
+        '<span>Timeout <b>' + pr.timeoutHours + 'h</b></span></div></div>';
+    }).join('');
+  }
+  function renderBacktest() {
+    var bt = state.backtest;
+    if (!bt) return;
+    var bal = bt.presets.balanced.full;
+    $('backtest-summary').innerHTML =
+      '<div class="stats" style="grid-template-columns:repeat(3,1fr);margin:0">' +
+      '<div class="stat"><small>Precision (N=' + bal.nFlags + ')</small><div style="font-size:20px">' + esc(precisionText(bal.precision, bal.nFlags)) + '</div></div>' +
+      '<div class="stat"><small>Median lead</small><div style="font-size:20px">' + (bal.medianLeadMin === null ? '—' : bal.medianLeadMin + ' min') + '</div></div>' +
+      '<div class="stat"><small>Rugs avoided</small><div style="font-size:20px">' + bal.rugsAvoided + '</div></div></div>' +
+      '<div class="note" style="margin-top:10px">Outcome checker ' + esc(bt.checkerVersions.map(function (c) { return c.version + ' ×' + c.n; }).join(', ')) +
+      ' · flag hash chain ' + (bt.chainOk ? 'PASS' : 'FAIL — UNVERIFIED') + ' · ' + bt.flagRows + ' flags, ' + bt.outcomeRows + ' outcome rows.</div>';
+    var html = '';
+    ['safe', 'balanced', 'degen'].forEach(function (p) {
+      var m = bt.presets[p].full;
+      var l = bt.presets[p].light;
+      html += '<h3 class="sec">' + p.charAt(0).toUpperCase() + p.slice(1) + ' — full scoring</h3>' +
+        '<table><thead><tr><th>N flags</th><th>N resolved</th><th>RUN</th><th>RUG</th><th>Precision</th><th>Median lead</th><th>Late</th><th>Rugs avoided</th><th>False blocks</th></tr></thead><tbody>' +
+        '<tr><td>' + m.nFlags + '</td><td>' + m.nResolved + '</td><td>' + bt.presets[p].runs + '</td><td>' + bt.presets[p].rugs + '</td><td>' + esc(precisionText(m.precision, m.nFlags)) + '</td><td>' + (m.medianLeadMin === null ? '—' : m.medianLeadMin + ' min') + '</td><td>' + (m.pctLate === null ? '—' : Math.round((m.pctLate / 100) * m.nFlags) + ' of ' + m.nFlags) + '</td><td>' + m.rugsAvoided + '</td><td>' + m.falseBlocks + '</td></tr></tbody></table>' +
+        '<div class="note">By confidence: ' + m.byConfidence.map(function (b) { return b.bucket + ' N=' + b.n + ' · ' + precisionText(b.precision, b.n); }).join(' · ') +
+        ' · Light scoring (separate, not in main metrics): N=' + l.nFlags + ' · ' + precisionText(l.precision, l.nFlags) + '.</div>';
+    });
+    html += '<div class="note" style="margin-top:14px">Recall: ' + esc(precisionText(bt.recall.recall, bt.recall.universeRuns)) +
+      ' (' + bt.recall.flaggedFirst + ' of ' + bt.recall.universeRuns + ' universe RUNs flagged first) · Random baseline ' +
+      esc(precisionText(bt.baselines.randomPrecision, bt.baselines.randomN)) + ' · CoinGecko trending baseline ' +
+      esc(precisionText(bt.baselines.trendingPrecision, bt.baselines.trendingN)) + '.</div>';
+    if (!bt.chainOk) html = '<div class="errbox">Backtest data is UNVERIFIED — the flag hash chain failed. Numbers below must not be quoted.</div>' + html;
+    $('backtest-tables').innerHTML = html;
+  }
+  function renderTrades() {
+    var body = $('trades-body');
+    var ds = state.decisions || [];
+    if (ds.length === 0) { body.innerHTML = emptyBox('No decisions yet — ask Guardian about a token in Chat.'); return; }
+    body.innerHTML = '<table><thead><tr><th>Time</th><th>Token</th><th>Preset</th><th>Verdict</th><th>Size</th><th>Price impact</th><th>Proof</th></tr></thead><tbody>' +
+      ds.slice(0, 20).map(function (d) {
+        var size = state.config ? state.config.presets[d.preset].solPerTrade + ' SOL' : '—';
+        var impact = d.quote && d.quote.priceImpactPct !== null ? num(d.quote.priceImpactPct, 2) + '% (limit ' + d.priceImpactLimitPct + '%)' : '—';
+        var proof = d.explorerUrl ? '<a href="' + esc(d.explorerUrl) + '" target="_blank" rel="noopener">' + esc(shortHash(d.memoTx)) + ' ↗</a>' : 'pending';
+        return '<tr><td>' + esc(fmtWib(d.decidedAt)) + '</td><td><b>' + esc(d.symbol || d.mint.slice(0, 8)) + '</b></td><td>' + esc(d.preset) + '</td>' +
+          '<td><span class="verdict ' + verdictClass(d.verdict) + '">' + esc(verdictLabel(d.verdict)) + '</span></td>' +
+          '<td>' + esc(size) + '</td><td>' + esc(impact) + '</td><td>' + proof + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  }
+  function renderReplay() {
+    var body = $('replay-body');
+    var flags = state.flags || [];
+    if (flags.length === 0) { body.innerHTML = emptyBox('No flags in the last 24h.'); return; }
+    body.innerHTML = '<table><thead><tr><th>Time</th><th>Token</th><th>Preset</th><th>Kind</th><th>Outcome</th><th>Lead / peak</th><th>Anchor</th></tr></thead><tbody>' +
+      flags.slice(0, 50).map(function (f) {
+        var o = f.outcome;
+        var outcome = o ? o.status + (o.late ? ' · late' : '') : 'PENDING';
+        var lead = o && o.leadTimeMin !== null ? o.leadTimeMin + ' min' : '—';
+        var peak = o && o.peakMultiple !== null ? num(o.peakMultiple, 1) + '×' : '—';
+        var anchor = f.anchor ? '<a href="' + esc(f.anchor.explorerUrl) + '" target="_blank" rel="noopener">' + esc(shortHash(f.anchor.memoTx)) + ' ↗</a>' : 'pending';
+        return '<tr><td>' + esc(fmtWib(f.ts)) + '</td><td><b>' + esc(f.symbol || f.mint.slice(0, 8)) + '</b></td><td>' + esc(f.preset) + '</td>' +
+          '<td>' + esc(f.kind) + '</td><td><span class="pill ' + (o && o.status === 'RUN' ? 'g' : o && o.status === 'RUG' ? 'r' : 'a') + '">' + esc(outcome) + '</span></td>' +
+          '<td>' + esc(lead) + ' · ' + esc(peak) + '</td><td>' + anchor + '</td></tr>';
+      }).join('') + '</tbody></table>' +
+      '<div class="note">Each flag links to the hourly devnet anchor covering it. “pending” means the next hourly anchor has not run yet.</div>';
+  }
 
+  /* ---------- settings ---------- */
+  function loadSettings() {
+    var box = $('settings-box');
+    loadStatus().then(function (s) {
+      if (!s) { box.innerHTML = errorBox('Could not load settings.', 'settings'); return; }
+      function yn(v) { return v ? '<span class="yesno yes">Yes</span>' : '<span class="yesno no">No</span>'; }
+      var w = s.devnetWallet || {};
+      box.innerHTML =
+        '<h4>Keys (yes/no only — values are never shown)</h4>' +
+        '<div class="kvrow"><span>CoinGecko API key</span>' + yn(s.keys.coingecko) + '</div>' +
+        '<div class="kvrow"><span>Gemini (chat) API key</span>' + yn(s.keys.gemini) + '</div>' +
+        '<div class="kvrow"><span>Jupiter API key</span>' + yn(s.keys.jupiter) + '</div>' +
+        '<div class="kvrow"><span>CoinGecko tier</span><b>' + esc(tierLabel(s.tier)) + '</b></div>' +
+        '<div class="kvrow"><span>Chat model</span><b>' + esc(s.chatModel || 'none — rules engine') + '</b></div>' +
+        '<div class="kvrow"><span>Chat engine</span><b>' + esc(s.chatEngine) + '</b></div>' +
+        '<div class="kvrow"><span>Demo mode</span><b>' + (s.demoMode ? 'on' : 'off') + '</b></div>' +
+        '<h4 style="margin-top:16px">Devnet memo wallet</h4>' +
+        '<div class="kvrow"><span>Public address</span><b>' + esc(w.address || 'not configured') + '</b></div>' +
+        '<div class="kvrow"><span>Balance</span><b>' + (w.balanceSol === null || w.balanceSol === undefined ? '—' : num(w.balanceSol, 4) + ' SOL') + '</b></div>' +
+        '<p class="note">Keys live in <code>.env</code> only and are sent only as headers to their own service. The devnet keypair is a file outside the repo; its secret is never displayed. No mainnet transactions, ever.</p>';
+    }).catch(function () {
+      box.innerHTML = errorBox('Could not load settings.', 'settings');
+    });
+  }
+
+  /* ---------- boot ---------- */
+  loadStatus();
+  loadCaughtEarly();
+})();

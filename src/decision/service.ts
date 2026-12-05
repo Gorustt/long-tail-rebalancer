@@ -77,7 +77,18 @@ export interface DecisionServiceInput {
   coinGeckoTier?: CoinGeckoTier;
 }
 
-/** The decision card the chat shows (matches GuardianDecisionCard in src/chat/engine.ts, structurally). */
+/**
+ * The decision card the chat shows (matches GuardianDecisionCard
+ * in src/chat/engine.ts, structurally).
+ *
+ * P6: the card carries the structured decision data the dashboard
+ * needs, so the UI never has to parse the `note` string: the
+ * Safety/Opportunity scores with their confidences (never a bare
+ * number), the "Not checked" list when scoring is light, the
+ * config version, and when the decision was made. All of it is
+ * already computed for the stored record — the card just surfaces
+ * it.
+ */
 export interface DecisionCard {
   verdict: 'allow' | 'block' | 'not_enough_data' | 'pending';
   devnetHash: string | null;
@@ -86,6 +97,26 @@ export interface DecisionCard {
   quote: DecisionQuote | null;
   explorerUrl: string | null;
   proofStatus: 'anchored' | 'pending';
+  /** The token the decision is about. */
+  mint: string;
+  symbol: string | null;
+  /** The preset the decision was computed under. */
+  preset: DecisionPreset;
+  /** Scores with their confidences — a score is never shown without its confidence. */
+  safetyScore: number | null;
+  safetyConfidence: number | null;
+  opportunityScore: number | null;
+  opportunityConfidence: number | null;
+  /** Parts that were NOT checked, in plain words (empty when scoring is full). */
+  notChecked: string[];
+  /** 'full' = the full signal set, 'light' = holder / early-buyer signals missing. */
+  scoring: 'full' | 'light';
+  /** Config versions the decision was computed under, e.g. 'p2-v2/d1-v2'. */
+  configVersion: string;
+  /** When the decision was computed (ISO). */
+  decidedAt: string;
+  /** The price-impact limit applied (percent), from the locked decision config (d1-v2). */
+  priceImpactLimitPct: number;
 }
 
 /** The Demo note: holder data is Analyst-only, so a Demo decision is always made on partial data. */
@@ -294,12 +325,24 @@ export class DecisionService {
       note = `Guardian blocks ${input.preset}: ${record.reasons.join('; ')}.${notCheckedLine}${demoLine}`;
     }
     const card: DecisionCard = {
+      configVersion,
+      decidedAt,
       devnetHash: memoTx,
       explorerUrl: memoTx === null ? null : devnetExplorerTxUrl(memoTx),
+      mint: input.mint,
+      notChecked: input.notChecked ?? [],
       note,
+      opportunityConfidence: input.opportunityConfidence,
+      opportunityScore: input.opportunityScore,
+      preset: input.preset,
+      priceImpactLimitPct,
       proofStatus: anchored ? 'anchored' : 'pending',
       quote: quoteForRecord,
       reason: record.verdict === 'allow' ? 'Passes the preset, no danger, price impact inside the locked limit.' : record.reasons.join('; '),
+      safetyConfidence: input.safetyConfidence,
+      safetyScore: input.safetyScore,
+      scoring: input.scoring ?? 'full',
+      symbol: input.symbol,
       verdict: record.verdict,
     };
     if (!anchored) {

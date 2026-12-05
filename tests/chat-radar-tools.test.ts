@@ -926,6 +926,18 @@ test('engine: tool loop answers a token question from get_token and ends with th
     quote: null,
     explorerUrl: null,
     proofStatus: 'pending',
+    mint: undefined,
+    symbol: null,
+    preset: 'balanced',
+    safetyScore: null,
+    safetyConfidence: null,
+    opportunityScore: null,
+    opportunityConfidence: null,
+    notChecked: [],
+    scoring: 'full',
+    configVersion: undefined,
+    decidedAt: undefined,
+    priceImpactLimitPct: undefined,
   });
   // The model was offered exactly the 4 radar tools.
   assert.equal(seen.tools?.length, 4);
@@ -1019,6 +1031,18 @@ test('engine: even the rules fallback carries the pending decision card', async 
     quote: null,
     explorerUrl: null,
     proofStatus: 'pending',
+    mint: undefined,
+    symbol: null,
+    preset: 'balanced',
+    safetyScore: null,
+    safetyConfidence: null,
+    opportunityScore: null,
+    opportunityConfidence: null,
+    notChecked: [],
+    scoring: 'full',
+    configVersion: undefined,
+    decidedAt: undefined,
+    priceImpactLimitPct: undefined,
   });
 });
 

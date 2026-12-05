@@ -174,6 +174,23 @@ export interface GuardianDecisionCard {
   explorerUrl?: string | null;
   /** 'anchored' once the memo tx is confirmed on devnet; 'pending' while the memo waits in the queue. */
   proofStatus?: 'anchored' | 'pending';
+  /** P6: structured decision data for the dashboard (mirrors DecisionCard in src/decision/service.ts). */
+  mint?: string;
+  symbol?: string | null;
+  preset?: 'safe' | 'balanced' | 'degen';
+  safetyScore?: number | null;
+  safetyConfidence?: number | null;
+  opportunityScore?: number | null;
+  opportunityConfidence?: number | null;
+  /** Parts that were NOT checked, in plain words (empty when scoring is full). */
+  notChecked?: string[];
+  scoring?: 'full' | 'light';
+  /** Config versions, e.g. 'p2-v2/d1-v2'. */
+  configVersion?: string;
+  /** When the decision was computed (ISO). */
+  decidedAt?: string;
+  /** The price-impact limit applied (percent). */
+  priceImpactLimitPct?: number;
 }
 
 export const PENDING_DECISION_CARD: GuardianDecisionCard = {
@@ -184,6 +201,18 @@ export const PENDING_DECISION_CARD: GuardianDecisionCard = {
   quote: null,
   explorerUrl: null,
   proofStatus: 'pending',
+  mint: undefined,
+  symbol: null,
+  preset: 'balanced',
+  safetyScore: null,
+  safetyConfidence: null,
+  opportunityScore: null,
+  opportunityConfidence: null,
+  notChecked: [],
+  scoring: 'full',
+  configVersion: undefined,
+  decidedAt: undefined,
+  priceImpactLimitPct: undefined,
 };
 
 export interface ChatAnswer {

@@ -1,191 +1,157 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
-<title>Long Tail Rebalancer — Dashboard</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Guardian AI — Solana meme token radar</title>
+<meta name="description" content="Guardian AI tells you why a token is dangerous before you buy. Simulation only — it never trades with real funds.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 54 12v18c0 15-9.5 26-22 30C19.5 56 10 45 10 30V12z' fill='%234E9A2E'/%3E%3Ccircle cx='32' cy='31' r='14' fill='none' stroke='%23F5F2EA' stroke-width='2.5' opacity='.55'/%3E%3Ccircle cx='32' cy='31' r='7' fill='none' stroke='%23F5F2EA' stroke-width='2.5' opacity='.55'/%3E%3Cpath d='M32 31 L44 22 A14 14 0 0 1 46 31 Z' fill='%238DC63F'/%3E%3Cline x1='32' y1='31' x2='44' y2='22' stroke='%23F5F2EA' stroke-width='2.5' stroke-linecap='round'/%3E%3Ccircle cx='39' cy='35' r='2.6' fill='%23F5F2EA'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="shell">
-  <aside class="sidebar" aria-label="Guardian navigation">
-    <div class="brand">
-      <svg class="brand-mark" width="44" height="44" viewBox="0 0 48 48" role="img" aria-label="Guardian placeholder logo">
-        <path d="M24 3 L41 9 V24 C41 35 34 43 24 47 C14 43 7 35 7 24 V9 Z" fill="#cbece3" stroke="#1a7a3a" stroke-width="2.5" stroke-linejoin="round"/>
-        <text x="24" y="32" text-anchor="middle" font-size="21" font-weight="700" fill="#14532d" font-family="system-ui, sans-serif">G</text>
-      </svg>
-      <span class="brand-wordmark"><strong>GUARDIAN</strong><span>TOKEN RADAR</span></span>
-    </div>
-    <nav class="nav" aria-label="Sections">
-      <a href="#section-chat"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 17l-3 4v-4"/></svg> AI Chat</a>
-      <a href="#section-radar" class="active" aria-current="page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z" stroke-linejoin="round"/></svg> Token Radar</a>
-      <span class="nav-disabled" title="Not available in this phase"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 7.5l3 8M16 7.5l-3 8M8.5 6h7"/></svg> Strategies <span class="soon">soon</span></span>
-      <span class="nav-disabled" title="Not available in this phase"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg> Trade <span class="soon">soon</span></span>
-      <a href="#section-holdings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 15h2"/></svg> Portfolio/Wallet</a>
-      <a href="#section-log"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 10h6M9 14h6"/></svg> Decision Log</a>
-    </nav>
-    <div class="nav-bottom">
-      <span class="nav-disabled" title="Not available in this phase"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="12" r="7.5" stroke-dasharray="3 2.4"/></svg> Settings <span class="soon">soon</span></span>
-      <span class="avatar" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.5-3.5 4-5 7-5s5.5 1.5 7 5"/></svg></span>
-    </div>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <!-- Guardian logo (icon A): green shield + radar sweep. -->
+    <symbol id="iconA" viewBox="0 0 64 64">
+      <path d="M32 4 54 12v18c0 15-9.5 26-22 30C19.5 56 10 45 10 30V12z" fill="#4E9A2E"/>
+      <circle cx="32" cy="31" r="14" fill="none" stroke="#F5F2EA" stroke-width="2.5" opacity=".55"/>
+      <circle cx="32" cy="31" r="7" fill="none" stroke="#F5F2EA" stroke-width="2.5" opacity=".55"/>
+      <path d="M32 31 L44 22 A14 14 0 0 1 46 31 Z" fill="#8DC63F"/>
+      <line x1="32" y1="31" x2="44" y2="22" stroke="#F5F2EA" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="39" cy="35" r="2.6" fill="#F5F2EA"/>
+    </symbol>
+  </defs>
+</svg>
+<div class="app">
+  <aside>
+    <div class="brand"><svg class="mark"><use href="#iconA"/></svg><b>Guardian</b></div>
+    <button class="newchat" id="new-chat" type="button"><span>+</span> New chat</button>
+    <div class="nav on" data-v="chat"><span class="dot"></span>Chat</div>
+    <div class="nav" data-v="radar"><span class="dot"></span>Radar</div>
+    <div class="nav" data-v="strategy"><span class="dot"></span>Strategy</div>
+    <div class="nav" data-v="docs"><span class="dot"></span>Docs</div>
+    <div class="label" id="recent-label" hidden>Recent</div>
+    <div id="recent-list"></div>
+    <div class="spacer"></div>
+    <div class="user"><div class="avatar">G</div><div>gorustt<br><small style="color:var(--ink3)">Simulation mode</small></div><div class="gear" id="settings-gear" title="Settings" role="button" tabindex="0">⚙</div></div>
   </aside>
-  <main class="main">
-    <div class="topbar">
-      <span class="pair-pill" title="Pair switching — not available in this phase">SOL/USD <span aria-hidden="true">⌄</span></span>
-      <span class="topbar-spacer" aria-hidden="true"></span>
-      <span class="pill-warn" id="radar-pill">ILLUSTRATIVE SNAPSHOT — NOT LIVE FEED</span>
-      <a class="pill-attrib" href="https://www.coingecko.com/">Data by CoinGecko API</a>
+  <main>
+    <div class="top">
+      <div class="tabs"><div class="tab on" data-v="chat">Chat</div><div class="tab" data-v="radar">Radar</div><div class="tab" data-v="strategy">Strategy</div><div class="tab" data-v="docs">Docs</div></div>
+      <div class="badge-cg" id="tier-badge"><i></i><span>CoinGecko: …</span></div>
     </div>
-    <section id="section-radar" class="radar-view" aria-labelledby="radar-h1">
-      <div class="filter-row" role="group" aria-label="Radar filters">
-        <div class="filter-group">
-          <span class="filter-label">Signal Tier</span>
-          <span class="tier-options">
-            <button type="button" class="tier-btn active" data-tier="all" aria-pressed="true">All</button>
-            <button type="button" class="tier-btn" data-tier="high-yield" disabled title="Not available in v0">High-Yield</button>
-            <button type="button" class="tier-btn" data-tier="guardian-protected" disabled title="Not available in v0">Guardian Protected</button>
-            <span class="chev" aria-hidden="true">⌄</span>
-          </span>
+
+    <section class="view chat on" id="chat">
+      <div class="thread">
+        <div class="early" id="caught-early">
+          <div class="eh"><h3>Caught early · last 24h</h3><small>Guardian flagged these before they ran</small></div>
+          <div id="caught-early-body"><p class="muted">Loading…</p></div>
+          <div class="replay"><span id="caught-early-note">Simulation with real Jupiter quotes · no real funds</span><button class="btn" id="replay-btn" type="button">▶ Replay 24h</button></div>
         </div>
-        <div class="filter-group">
-          <label class="filter-label" for="score-filter">Score Filter</label>
-          <select id="score-filter">
-            <option value="composite" selected>Composite</option>
-            <option value="M">M</option>
-            <option value="L">L</option>
-            <option value="H">H</option>
-          </select>
-        </div>
-        <div class="filter-group">
-          <span class="filter-label">Risk State</span>
-          <span class="risk-options">
-            <button type="button" class="risk-btn" data-risk="low" aria-pressed="false">Low</button>
-            <button type="button" class="risk-btn" data-risk="medium" aria-pressed="false">Medium</button>
-            <button type="button" class="risk-btn" data-risk="high" aria-pressed="false">High Risk</button>
-            <span class="chev" aria-hidden="true">⌄</span>
-          </span>
-        </div>
-        <div class="filter-group search-group">
-          <label class="visually-hidden" for="radar-search">Search by token, contract, or catalyst</label>
-          <span class="search-wrap">
-            <input type="search" id="radar-search" placeholder="Search by token, contract, or catalyst..." aria-label="Search by token, contract, or catalyst">
-            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-          </span>
+        <div id="thread"></div>
+        <div class="suggestions" id="suggestions">
+          <div class="sug-label">Try asking</div>
+          <button type="button" class="sug" data-q="What's trending on Solana right now?">What's trending on Solana right now?</button>
+          <button type="button" class="sug" data-q="Is BB84 safe?">Is BB84 safe?</button>
+          <button type="button" class="sug" data-q="Show Balanced picks">Show Balanced picks</button>
         </div>
       </div>
-      <div class="radar-head">
-        <div>
-          <h1 id="radar-h1">Token Radar</h1>
-          <p class="subtitle" id="radar-meta">Loading…</p>
+      <form class="composer" id="chat-form">
+        <input id="chat-input" type="text" autocomplete="off" placeholder="Ask Guardian about any Solana token…" maxlength="2000" aria-label="Ask Guardian">
+        <div class="row"><span id="composer-meta">Gemini · live CoinGecko data</span><button class="send" type="submit" aria-label="Send">↑</button></div>
+      </form>
+    </section>
+
+    <section class="view radar" id="radar">
+      <h2>Token Radar</h2>
+      <div class="sub" id="radar-sub">Young Solana meme tokens that are starting to run.</div>
+      <div class="stats" id="radar-stats"></div>
+      <div class="filters" id="radar-filters"></div>
+      <div id="radar-body"><p class="muted">Loading…</p></div>
+      <div class="note">Scores are Safety and Opportunity, each with its confidence. A Safety of 100 with low confidence is labelled “Low confidence · not enough data” — it is not a safe token.</div>
+    </section>
+
+    <section class="view strategy" id="strategy">
+      <h2>Strategy</h2>
+      <div class="sub">Pick how Guardian trades. <strong>Simulation only · no mainnet trades.</strong> Every trade here is simulated with real Jupiter quotes, no real funds move.</div>
+      <div class="presets" id="presets"><p class="muted">Loading…</p></div>
+      <div class="two">
+        <div class="box"><h4>Agent mode</h4>
+          <div class="toggle">Auto-trade with AI agent <span class="sw on" title="Simulation only"></span></div>
+          <div class="toggle">Exit when token starts fading <span class="sw on" title="Simulation only"></span></div>
+          <div class="toggle">Breaker: block swap if liquidity drops 30% <span class="sw on" title="Simulation only"></span></div>
         </div>
-        <div class="stat-cards" role="group" aria-label="Radar summary">
-          <div class="stat-card stat-green">
-            <span class="stat-line"><span class="stat-label">Active Assets</span> <span class="stat-value" id="stat-active">—</span></span>
-            <span class="stat-sub">—</span>
+        <div class="box"><h4>Backtest · Balanced</h4><div id="backtest-summary"><p class="muted">Loading…</p></div></div>
+      </div>
+      <div id="backtest-tables"><p class="muted">Loading…</p></div>
+      <h3 class="sec">Simulated trades</h3>
+      <div id="trades-body"><p class="muted">Loading…</p></div>
+      <h3 class="sec">24h Replay</h3>
+      <div id="replay-body"><p class="muted">Loading…</p></div>
+    </section>
+
+    <section class="view docs" id="docs">
+      <h2>Docs</h2>
+      <div class="sub">How Guardian works, how it was built, and what it can't do.</div>
+      <div class="docwrap">
+        <div class="toc"><a href="#docs-how" class="on">How it works</a><a href="#docs-built">How it was built</a><a href="#docs-measure">How we measure</a><a href="#docs-faq">FAQ</a><a href="#docs-risk">Risk disclaimer</a></div>
+        <div class="doc">
+          <h3 id="docs-how">How it works</h3>
+          <p>Guardian is an AI agent for Solana meme tokens. It runs one loop on live data, so it never goes stale.</p>
+          <div class="flow"><div><b>1 · Watch</b>Radar scans new pools and trending tokens.</div><div><b>2 · Score</b>Safety and Opportunity, two separate scores.</div><div><b>3 · Decide</b>Strategy rules plus the breaker.</div><div><b>4 · Prove</b>Decision hash written to Solana devnet.</div></div>
+          <p>The full flow: radar → flag log → chat → decision → devnet memo + hourly flag-log anchor. Every decision is engine-computed; the chat only explains it. The decision record (scores, quote, config version, time) is hashed and written as a memo transaction on Solana devnet, and the flag log is anchored hourly the same way — so any decision can be checked against the chain.</p>
+          <h3 id="docs-built">How it was built</h3>
+          <div class="stack">
+            <b>Market data</b><span>CoinGecko API: pools, trending, holders, trades</span>
+            <b>Onchain data</b><span>Solana RPC: mint and freeze authority, LP state</span>
+            <b>AI chat</b><span>Gemini with tool calls into the radar</span>
+            <b>Execution</b><span>Jupiter quotes only, simulated fills</span>
+            <b>Proof</b><span>Memo transaction on Solana devnet</span>
+            <b>Code</b><span>TypeScript, open source, tested</span>
           </div>
-          <div class="stat-card stat-pale">
-            <span class="stat-line"><span class="stat-label">Alerts</span> <span class="stat-value" id="stat-alerts">—</span></span>
-            <span class="stat-sub">—</span>
-          </div>
-          <div class="stat-card stat-yellow">
-            <span class="stat-line"><span class="stat-label">High-Risk flagged</span> <span class="stat-value" id="stat-flagged">—</span></span>
-            <span class="stat-sub">AI Confidence Avg <span id="stat-conf-avg">—</span></span>
-          </div>
+          <h3 id="docs-measure">How we measure</h3>
+          <p>The radar and the measurement rules are locked (<code>config/radar.json</code>, version <code>p2-v2</code> for the radar thresholds, <code>d1-v2</code> for the decision limits) and are not changed after seeing data.</p>
+          <table class="doctable">
+            <thead><tr><th>Preset</th><th>Opportunity ≥</th><th>Safety ≥</th><th>Simulated size</th><th>Take profit</th><th>Stop loss</th><th>Timeout</th></tr></thead>
+            <tbody>
+              <tr><td>Safe</td><td>70</td><td>85</td><td>0.25 SOL</td><td>+60%</td><td>−20%</td><td>24h</td></tr>
+              <tr><td>Balanced</td><td>60</td><td>70</td><td>0.5 SOL</td><td>+100%</td><td>−30%</td><td>24h</td></tr>
+              <tr><td>Degen</td><td>50</td><td>50</td><td>1 SOL</td><td>+200%</td><td>−50%</td><td>24h</td></tr>
+            </tbody>
+          </table>
+          <ul>
+            <li><b>RUN</b>: price reaches <b>2×</b> the flag price within <b>24h</b>, with pool liquidity staying ≥ <b>$10,000</b>.</li>
+            <li><b>LEAD TIME</b>: time from the flag to the first price ≥ <b>1.5×</b> the flag price. A flag only counts as “caught early” if it fired before the run.</li>
+            <li><b>late</b>: the token already rose ≥ <b>50%</b> in the <b>1 hour before</b> the flag — a late flag, not an early catch.</li>
+            <li><b>RUG</b>: within <b>6h</b> after a flag (or a block), price falls ≥ <b>80%</b> OR liquidity falls ≥ <b>70%</b>. A block that later rugs is a “rug avoided”; a block that later runs is a “false block”.</li>
+            <li><b>Outcome checks</b>: each flag is checked at <b>+1/+3/+6/+12/+24h</b> (not every 15 minutes — one 15-min OHLCV call already covers 25h). A confirmed RUG stops further checks; a RUN keeps being checked until +24h so the peak is final.</li>
+            <li><b>Baselines</b>: every metric is compared against a random baseline and a CoinGecko-trending baseline, so a score is never reported without knowing what “doing nothing” would have scored.</li>
+            <li><b>Confidence</b>: Safety and Opportunity are always shown with their confidence. Below 50% the token is labelled <b>“Low confidence · not enough data”</b>. Metrics are split per confidence group (&lt;50% vs ≥50%), and per scoring depth (full vs light).</li>
+            <li><b>Low-confidence guard (d1-v2)</b>: when Safety or Opportunity confidence is below 50%, the decision is <b>Not enough data</b> — never an allow — and the card lists what was not checked. A measured danger still blocks.</li>
+            <li><b>Outcome checker v2</b>: the checker only follows a pool migration when the destination pool is the deeper market, and it never compares prices across a pool switch without a continuity check. A liquidity RUG is stamped at the checkpoint that first confirms it, never backdated. A missing value is never counted as a −80% drop.</li>
+            <li><b>Demo key</b>: with a Demo key every decision shows Not enough data (holder data missing). The full allow/block flow needs an Analyst key.</li>
+            <li><b>Small samples</b>: when N &lt; 30 the UI shows <b>“Collecting data · N=…”</b> and no percentage. No number is typed by hand.</li>
+          </ul>
+          <p>Backtest results are on the Strategy page, computed live from the flag log, outcome log and universe log (<code>npm run backtest</code> reproduces them; the flag hash chain is verified first).</p>
+          <h3 id="docs-faq">FAQ</h3>
+          <details open><summary>Does Guardian trade with real money?</summary><p>No. Trades are simulated with real Jupiter quotes. Only the decision proof is written onchain, on devnet.</p></details>
+          <details><summary>Why two scores instead of one?</summary><p>A token can be safe but dead, or hot but risky. Two scores show both, so you can pick your own balance.</p></details>
+          <details><summary>Where does the data come from?</summary><p>Market data from CoinGecko API, onchain checks from Solana RPC.</p></details>
+          <details><summary>How accurate is the radar?</summary><p>See the backtest on the Strategy page, measured from Guardian's own snapshots.</p></details>
+          <details><summary>What does “Not enough data” mean?</summary><p>Safety or Opportunity confidence is below 50% — usually holder data the key cannot see (Demo key) — so Guardian refuses to judge the token instead of guessing. A measured danger still blocks.</p></details>
+          <h3 id="docs-risk">Risk disclaimer</h3>
+          <div class="warn">Not financial advice. Guardian does not trade. Meme tokens are extremely risky. Guardian's scores are signals, not financial advice, and can be wrong. Never trade money you can't afford to lose.</div>
         </div>
       </div>
-      <div class="radar-card">
-        <table id="radar-table">
-          <thead><tr><th>Asset</th><th>Composite Score</th><th>M/L/H Risk</th><th>Volume (24h)</th><th>Trend (7d)</th><th>Confidence</th><th>Catalyst / Evidence Rationale</th><th>Actions</th></tr></thead>
-          <tbody id="radar"></tbody>
-        </table>
-        <p class="attrib" id="radar-counts"></p>
-      </div>
     </section>
-    <section id="section-analysis">
-      <h2>Analysis</h2>
-      <p>Run an analysis for a token from the Radar or paste a mint address. Results come from the Guardian backend (POST /api/analyze); the status is shown exactly as stored — never recomputed here.</p>
-      <p>
-        <label class="visually-hidden" for="analyze-mint">Mint address to analyze</label>
-        <input id="analyze-mint" type="text" placeholder="Paste a Solana mint address…" aria-label="Mint address to analyze">
-        <button id="analyze-run" type="button">Analyze</button>
-        <button id="analyze-ask-chat" type="button" disabled>Ask AI Chat about this result</button>
-      </p>
-      <p id="analysis-note" hidden></p>
-      <p id="analysis-empty">No analysis run yet — pick a token in the Radar or paste a mint address above.</p>
-      <div id="analysis-body" hidden>
-        <p>Status: <span id="analysis-status">—</span> <span id="analysis-runid"></span></p>
-        <p>Mint: <span id="analysis-mint-out">—</span></p>
-        <p>Reasons:</p>
-        <ul id="analysis-reasons"></ul>
-        <p>Valid pools: <span id="analysis-pools">—</span></p>
-        <p>Provenance: <span id="analysis-provenance">—</span></p>
-        <p>Source: <span id="analysis-origin">—</span></p>
-      </div>
+
+    <section class="view settings" id="settings">
+      <h2>Settings</h2>
+      <div class="sub">What this Guardian is connected to. Keys live in <code>.env</code> only — there is no key entry in the browser.</div>
+      <div class="box" id="settings-box"><p class="muted">Loading…</p></div>
     </section>
-    <section id="section-holdings">
-      <h2>Holdings</h2>
-      <p id="meta">Loading…</p>
-      <p class="attrib">Prices: Data by <a href="https://www.coingecko.com/">CoinGecko</a> API</p>
-      <table id="holdings"><thead><tr><th>Asset</th><th>Amount</th><th>Price</th><th>Value</th><th>Now</th><th>Target</th><th>Drift</th></tr></thead><tbody></tbody></table>
-    </section>
-    <section id="section-breaker">
-      <h2>Circuit breaker</h2>
-      <p class="attrib">Signals: Data by <a href="https://www.coingecko.com/">CoinGecko</a> API</p>
-      <ul id="breaker"></ul>
-    </section>
-    <section id="section-log">
-      <h2>Decision log</h2>
-      <p class="attrib">Price inputs: Data by <a href="https://www.coingecko.com/">CoinGecko</a> API</p>
-      <p id="log-label" hidden>demo data (mock)</p>
-      <pre id="log">Loading…</pre>
-    </section>
-    <section id="section-chat">
-      <h2>AI Chat</h2>
-      <p>Answers come from the Guardian backend (AI Chat engine). It never trades or approves anything.</p>
-      <input id="chat-q" type="text" placeholder="Ask about your portfolio, last decision, radar, breaker, strategy, trade-engine status, or why an action was rejected…" aria-label="Ask the assistant">
-      <button id="chat-send" type="button">Ask</button>
-      <p>Analysis status: <span id="chat-status">—</span> <span id="chat-runid"></span></p>
-      <p>Engine: <span id="chat-engine">—</span></p>
-      <p id="chat-note" hidden></p>
-      <pre id="chat-out">Ask about your portfolio, last decision, radar top tokens, breaker status, strategy, trade-engine status, or why an action was rejected.</pre>
-    </section>
-    <section id="section-strategies">
-      <h2>Strategies</h2>
-      <p>Renders one stored analysis record verbatim. Status is never recomputed here — it is displayed exactly as stored by the Analysis Engine.</p>
-      <p id="strat-ro">LAYAK DIPANTAU unreachable: RO-01 threshold not set; RO-02 standard not decided</p>
-      <p id="strat-empty">No analysis record loaded yet — ask the AI Chat about a token.</p>
-      <div id="strat-body" hidden>
-        <p>Status: <span id="strat-status">—</span> <span id="strat-runid"></span></p>
-        <p>Mint: <span id="strat-mint">—</span></p>
-        <p>Reasons:</p>
-        <ul id="strat-reasons"></ul>
-        <p>Valid pools: <span id="strat-pools">—</span></p>
-        <p>Provenance: <span id="strat-provenance">—</span></p>
-        <p>Source: <span id="strat-origin">—</span></p>
-        <p>Quote: <span id="strat-quote">no quote taken</span></p>
-        <p id="strat-failure-row" hidden>Failure reason: <span id="strat-failure"></span></p>
-        <p>Versions: <span id="strat-versions">—</span></p>
-      </div>
-    </section>
-    <section id="section-faq">
-      <h2>FAQ</h2>
-      <dl>
-        <dt>What is this?</dt>
-        <dd>An autonomous Solana portfolio rebalancer + DCA agent (Long Tail hackathon, AI Agents track). It plans rebalances and a daily DCA, and a circuit breaker watches for sharp price drops.</dd>
-        <dt>Is it trading real money?</dt>
-        <dd>No — dry-run only, LIVE_MAINNET OFF. Trades are planned, never sent, and no real funds are used.</dd>
-        <dt>What happens when the circuit breaker trips?</dt>
-        <dd>It produces a recommendedExit; execution needs an explicit owner EXIT_APPROVED. The breaker never auto-sells.</dd>
-        <dt>Where does price data come from?</dt>
-        <dd>CoinGecko API — see the attribution notes on this page.</dd>
-        <dt>What is the P-5 risk score status?</dt>
-        <dd>Full P-5 is Stage 2 (not enforced yet). MVP trades are gated by basic size, slippage, and balance checks only.</dd>
-        <dt>What is Token Radar?</dt>
-        <dd>Read-only signals from the last radar snapshot; no new live radar runs are made from this page.</dd>
-      </dl>
-    </section>
-    <footer><p>Data by <a href="https://www.coingecko.com/">CoinGecko</a> API. Demo on Solana devnet — dry-run by default, no real funds.</p></footer>
+
+    <footer class="page-footer">Data by CoinGecko API · Simulation only · not financial advice</footer>
   </main>
 </div>
 <script src="app.js"></script>

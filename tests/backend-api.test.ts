@@ -445,7 +445,7 @@ test('static: GET / serves the dashboard HTML, /app.js serves JS, traversal 404'
   try {
     const root = await call(s.port, 'GET', '/');
     assert.equal(root.status, 200);
-    assert.ok(root.text.includes('<title>Long Tail Rebalancer'), 'dashboard HTML served');
+    assert.ok(root.text.includes('<title>Guardian AI'), 'dashboard HTML served');
     const js = await call(s.port, 'GET', '/app.js');
     assert.equal(js.status, 200);
     assert.ok(js.text.length > 0);

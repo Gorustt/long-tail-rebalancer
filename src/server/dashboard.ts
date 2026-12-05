@@ -1,0 +1,351 @@
+/**
+ * P6 — read-only dashboard data (Guardian UI).
+ *
+ * Thin reads over the state files the radar already writes
+ * (snapshots, flags, outcomes, universe, decision records,
+ * flag anchors, quota counter) plus the locked radar config.
+ * No writes, no API calls, no keys: nothing returned here ever
+ * contains a secret, a key, or an env value — only public
+ * addresses, scores, and counts.
+ *
+ * Day files are UTC-named (YYYY-MM-DD.jsonl). "Today" is the
+ * UTC day of the caller's nowMs (injectable for tests).
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import type { FlagRow } from '../intelligence/flags';
+import type { OutcomeRow } from '../intelligence/outcomes';
+import type { SnapshotRow } from '../intelligence/snapshots';
+import type { UniverseRow } from '../intelligence/universe';
+import type { StoredDecisionRecord } from '../decision/decision';
+import type { FlagAnchorRow } from '../decision/memo';
+import { DEFAULT_RADAR_CONFIG, loadRadarConfig } from '../intelligence/radar-scores';
+
+/** One token as the Radar screen shows it (latest snapshot row per mint). */
+export interface RadarToken {
+  mint: string;
+  symbol: string | null;
+  pool: string | null;
+  phase: 'bonding-curve' | 'migrated' | 'other';
+  graduationPct: number | null;
+  priceUsd: number | null;
+  volumeH24Usd: number | null;
+  liquidityUsd: number | null;
+  holders: number | null;
+  safety: number | null;
+  safetyConfidence: number | null;
+  opportunity: number | null;
+  opportunityConfidence: number | null;
+  scoring: 'full' | 'light';
+  trendingRank: number | null;
+  /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
+  ageHours: number | null;
+  ts: string;
+}
+
+export interface RadarData {
+  /** UTC day the tokens come from. */
+  day: string;
+  /** Latest snapshot timestamp (ISO), null when there are no rows. */
+  generatedAt: string | null;
+  tokens: RadarToken[];
+  counts: { tracked: number; runners: number; blocks: number };
+}
+
+/** One flag (or block) in the 24h Replay, with its outcome and its hourly devnet anchor. */
+export interface ReplayFlag {
+  flagId: string;
+  kind: 'flag' | 'block';
+  ts: string;
+  preset: string;
+  mint: string;
+  symbol: string | null;
+  pool: string | null;
+  phase: 'bonding-curve' | 'migrated' | 'other';
+  safety: number | null;
+  safetyConfidence: number | null;
+  opportunity: number | null;
+  opportunityConfidence: number | null;
+  scoring: 'full' | 'light';
+  /** Why the token was flagged/blocked (the threshold rule that fired). */
+  reason: string;
+  outcome: {
+    status: string;
+    leadTimeMin: number | null;
+    peakMultiple: number | null;
+    late: boolean;
+    runAtMin: number | null;
+    rugAtMin: number | null;
+  } | null;
+  /** The first hourly flag-log anchor after the flag (its tip covers this flag), or null while it waits. */
+  anchor: { memoTx: string; explorerUrl: string; anchoredAt: string } | null;
+}
+
+/** One decision record as the Strategy screen shows it. */
+export interface DecisionEntry {
+  mint: string;
+  symbol: string | null;
+  preset: string;
+  safetyScore: number | null;
+  safetyConfidence: number | null;
+  opportunityScore: number | null;
+  opportunityConfidence: number | null;
+  verdict: 'allow' | 'block' | 'not_enough_data';
+  reasons: string[];
+  quote: {
+    inAmountLamports: number;
+    outAmountRaw: string;
+    priceImpactPct: number | null;
+    router: string;
+    routeLabels: string[];
+    quotedAt: string;
+  } | null;
+  priceImpactLimitPct: number;
+  configVersion: string;
+  decidedAt: string;
+  memoTx: string | null;
+  proofStatus: 'anchored' | 'pending';
+  explorerUrl: string | null;
+  recordHash: string;
+}
+
+/** The locked preset + decision limits the Strategy screen reads from config/radar.json. */
+export interface RadarConfigData {
+  version: string;
+  decisionVersion: string;
+  presets: Record<
+    string,
+    {
+      opportunityMin: number;
+      safetyMin: number;
+      solPerTrade: number;
+      takeProfitPct: number;
+      stopLossPct: number;
+      timeoutHours: number;
+    }
+  >;
+  priceImpactLimitsPct: Record<string, number>;
+}
+
+export function devnetExplorerTxUrl(signature: string): string {
+  return `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
+}
+
+function readJsonl<T>(file: string): T[] {
+  if (!fs.existsSync(file)) return [];
+  const rows: T[] = [];
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (line.trim() === '') continue;
+    try {
+      rows.push(JSON.parse(line) as T);
+    } catch {
+      // A corrupt line never breaks the whole read.
+    }
+  }
+  return rows;
+}
+
+function utcDay(d: Date): string {
+  return d.toISOString().slice(0, 10);
+}
+
+function dayFile(dir: string, day: string): string {
+  return path.join(dir, `${day}.jsonl`);
+}
+
+function prevDay(day: string): string {
+  return utcDay(new Date(new Date(`${day}T00:00:00.000Z`).getTime() - 86_400_000));
+}
+
+/**
+ * Today's radar tokens: the latest snapshot row per mint, from
+ * today's snapshot file (yesterday's when today is empty), plus
+ * today's counts (tracked mints in the universe log, flags and
+ * blocks in the flag log). Empty when the radar has not written
+ * yet — the UI shows "No data yet", never a placeholder.
+ */
+export function readRadar(stateDir: string, nowMs: number = Date.now()): RadarData {
+  const today = utcDay(new Date(nowMs));
+  let day = today;
+  let rows = readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), day));
+  if (rows.length === 0) {
+    day = prevDay(today);
+    rows = readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), day));
+  }
+  const byMint = new Map<string, SnapshotRow>();
+  for (const row of rows) {
+    const prev = byMint.get(row.mint);
+    if (prev === undefined || row.ts >= prev.ts) byMint.set(row.mint, row);
+  }
+  // Pool age comes from the universe log (the snapshot has no
+  // createdAt): latest universe row per mint.
+  const universe = readJsonl<UniverseRow>(dayFile(path.join(stateDir, 'universe'), today));
+  const universeByMint = new Map<string, UniverseRow>();
+  for (const u of universe) {
+    const prev = universeByMint.get(u.mint);
+    if (prev === undefined || u.ts >= prev.ts) universeByMint.set(u.mint, u);
+  }
+  const tokens: RadarToken[] = [...byMint.values()]
+    .map((r) => ({
+      mint: r.mint,
+      symbol: r.symbol,
+      pool: r.pool,
+      phase: r.phase,
+      graduationPct: r.graduationPct,
+      priceUsd: r.priceUsd,
+      volumeH24Usd: r.volumeH24Usd,
+      liquidityUsd: r.liquidityUsd,
+      holders: r.holders,
+      safety: r.safety,
+      safetyConfidence: r.safetyConfidence,
+      opportunity: r.opportunity,
+      opportunityConfidence: r.opportunityConfidence,
+      scoring: (r as { scoring?: 'full' | 'light' }).scoring ?? 'full',
+      trendingRank: r.trendingRank ?? null,
+      ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
+      ts: r.ts,
+    }))
+    .sort((a, b) => (b.opportunity ?? -1) - (a.opportunity ?? -1));
+  const generatedAt = rows.length > 0 ? rows.reduce((m, r) => (r.ts > m ? r.ts : m), rows[0].ts) : null;
+
+  const tracked = new Set(universe.map((u) => u.mint)).size;
+  const flagsToday = readJsonl<FlagRow>(dayFile(path.join(stateDir, 'flags'), today));
+  const runners = flagsToday.filter((f) => f.kind === 'flag').length;
+  const blocks = flagsToday.filter((f) => f.kind === 'block').length;
+  return { day, generatedAt, tokens, counts: { tracked, runners, blocks } };
+}
+
+/**
+ * The 24h Replay: flags and blocks from the last 24 hours (today
+ * + yesterday), newest first, each with its latest outcome and
+ * its hourly devnet anchor. A flag whose anchor has not run yet
+ * carries anchor: null ("anchor pending").
+ */
+export function readReplayFlags(stateDir: string, nowMs: number = Date.now()): ReplayFlag[] {
+  const today = utcDay(new Date(nowMs));
+  const yesterday = prevDay(today);
+  const flags = [
+    ...readJsonl<FlagRow>(dayFile(path.join(stateDir, 'flags'), today)),
+    ...readJsonl<FlagRow>(dayFile(path.join(stateDir, 'flags'), yesterday)),
+  ].filter((f) => Date.parse(f.ts) >= nowMs - 24 * 3_600_000);
+  const outcomes = [
+    ...readJsonl<OutcomeRow>(dayFile(path.join(stateDir, 'outcomes'), today)),
+    ...readJsonl<OutcomeRow>(dayFile(path.join(stateDir, 'outcomes'), yesterday)),
+  ].sort((a, b) => a.ts.localeCompare(b.ts));
+  const latestByFlag = new Map<string, OutcomeRow>();
+  for (const o of outcomes) latestByFlag.set(o.flagId, o);
+  const anchors = [
+    ...readJsonl<FlagAnchorRow>(dayFile(path.join(stateDir, 'flag-anchors'), today)),
+    ...readJsonl<FlagAnchorRow>(dayFile(path.join(stateDir, 'flag-anchors'), yesterday)),
+  ]
+    .filter((a) => a.proofStatus === 'anchored' && a.memoTx !== null)
+    .sort((a, b) => a.anchoredAt.localeCompare(b.anchoredAt));
+  const anchorFor = (flagTs: string): ReplayFlag['anchor'] => {
+    const a = anchors.find((x) => x.anchoredAt >= flagTs);
+    if (a === undefined || a.memoTx === null) return null;
+    return { memoTx: a.memoTx, explorerUrl: devnetExplorerTxUrl(a.memoTx), anchoredAt: a.anchoredAt };
+  };
+  return flags
+    .sort((a, b) => b.ts.localeCompare(a.ts))
+    .slice(0, 200)
+    .map((f) => {
+      const o = latestByFlag.get(f.flagId) ?? null;
+      return {
+        flagId: f.flagId,
+        kind: f.kind,
+        ts: f.ts,
+        preset: f.preset,
+        mint: f.mint,
+        symbol: f.symbol,
+        pool: f.pool,
+        phase: f.phase,
+        safety: f.safety,
+        safetyConfidence: f.safetyConfidence,
+        opportunity: f.opportunity,
+        opportunityConfidence: f.opportunityConfidence,
+        scoring: (f.scoring ?? 'full') as 'full' | 'light',
+        reason: f.reason,
+        outcome:
+          o === null
+            ? null
+            : {
+                status: o.status,
+                leadTimeMin: o.leadTimeMin,
+                peakMultiple: o.peakMultiple,
+                late: o.late,
+                runAtMin: o.runAtMin,
+                rugAtMin: o.rugAtMin,
+              },
+        anchor: anchorFor(f.ts),
+      };
+    });
+}
+
+/** The most recent decision records (today + yesterday), newest first. */
+export function readDecisions(stateDir: string, nowMs: number = Date.now()): DecisionEntry[] {
+  const today = utcDay(new Date(nowMs));
+  const yesterday = prevDay(today);
+  const rows = [
+    ...readJsonl<StoredDecisionRecord>(dayFile(path.join(stateDir, 'decision-records'), today)),
+    ...readJsonl<StoredDecisionRecord>(dayFile(path.join(stateDir, 'decision-records'), yesterday)),
+  ];
+  return rows
+    .sort((a, b) => b.decidedAt.localeCompare(a.decidedAt))
+    .slice(0, 50)
+    .map((r) => ({
+      mint: r.mint,
+      symbol: r.symbol,
+      preset: r.preset,
+      safetyScore: r.safetyScore,
+      safetyConfidence: r.safetyConfidence,
+      opportunityScore: r.opportunityScore,
+      opportunityConfidence: r.opportunityConfidence,
+      verdict: r.verdict,
+      reasons: r.reasons,
+      quote:
+        r.quote === null
+          ? null
+          : {
+              inAmountLamports: r.quote.inAmountLamports,
+              outAmountRaw: r.quote.outAmountRaw,
+              priceImpactPct: r.quote.priceImpactPct,
+              router: r.quote.router,
+              routeLabels: r.quote.routeLabels,
+              quotedAt: r.quote.quotedAt,
+            },
+      priceImpactLimitPct: r.priceImpactLimitPct,
+      configVersion: r.configVersion,
+      decidedAt: r.decidedAt,
+      memoTx: r.memoTx,
+      proofStatus: r.proofStatus,
+      explorerUrl: r.memoTx === null ? null : devnetExplorerTxUrl(r.memoTx),
+      recordHash: r.recordHash,
+    }));
+}
+
+/**
+ * The locked preset + decision limits, read from
+ * config/radar.json (falling back to the compiled defaults when
+ * the file is unreadable). Only the display fields are returned
+ * — no comments, no credit internals.
+ */
+export function readRadarConfig(configPath: string): RadarConfigData {
+  let cfg = DEFAULT_RADAR_CONFIG;
+  if (fs.existsSync(configPath)) {
+    try {
+      cfg = loadRadarConfig(configPath);
+    } catch {
+      cfg = DEFAULT_RADAR_CONFIG;
+    }
+  }
+  return {
+    version: cfg.version,
+    decisionVersion: cfg.decision.version,
+    presets: {
+      safe: { ...cfg.presets.safe },
+      balanced: { ...cfg.presets.balanced },
+      degen: { ...cfg.presets.degen },
+    },
+    priceImpactLimitsPct: { ...cfg.decision.priceImpactLimitsPct },
+  };
+}

@@ -391,11 +391,25 @@ buying any token.
 
 ## Screenshots
 
-*Placeholders — filled after the P6 UI build (11–12 Dec 2026).*
+Taken 5 Dec 2026 from the live dashboard (real data, no placeholders). Desktop 1280×800, phone 375×800.
 
-- Dashboard (Radar + scores + confidence) — *to be added*
-- Chat (decision card with Explorer link) — *to be added*
-- Flag history (RUN / RUG outcomes) — *to be added*
+### Chat — decision card
+
+![Chat with a Guardian decision card (desktop)](docs/screenshots/chat-desktop.png)
+
+![Chat with a Guardian decision card (phone)](docs/screenshots/chat-phone.png)
+
+### Radar — trending + new pools
+
+![Token Radar (desktop)](docs/screenshots/radar-desktop.png)
+
+![Token Radar (phone)](docs/screenshots/radar-phone.png)
+
+### Strategy — presets + backtest + 24h replay
+
+![Strategy (desktop)](docs/screenshots/strategy-desktop.png)
+
+![Strategy (phone)](docs/screenshots/strategy-phone.png)
 
 ---
 

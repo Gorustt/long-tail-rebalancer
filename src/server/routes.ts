@@ -21,6 +21,9 @@ import { callRadarTool, radarToolDefinitions, type RadarToolContext } from '../c
 import { ChatLimits } from '../chat/limits';
 import { analyzeToken } from '../analysis/analyze';
 import { buildClient, resolveClient } from '../intelligence/cli';
+import { computeBacktest } from '../intelligence/backtest';
+import { readDecisions, readRadar, readRadarConfig, readReplayFlags } from './dashboard';
+import { envString } from '../util/env';
 import type { CoinGeckoClient } from '../intelligence/coingecko';
 import type { AccountInfoReader } from '../analysis/validate';
 import { Cache } from '../analysis/cache';
@@ -205,6 +208,28 @@ function isValidRunId(value: unknown): value is string {
   );
 }
 
+/**
+ * Resolve the CoinGecko client once per server (tier auto-detect)
+ * and reuse it — a per-request resolve would spend 1-2 /ping calls
+ * on every question. `liveClientResolved` is set only on success;
+ * a failed resolve (no credentials, /ping failed on both bases,
+ * network down) leaves it unset, so the next request retries
+ * instead of permanently disabling the live fallback. Tests
+ * constructing deps directly leave both unset, so the first chat
+ * request resolves like production.
+ */
+async function resolveLiveClient(deps: ServerDeps): Promise<CoinGeckoClient | null> {
+  if (!deps.liveClientResolved) {
+    try {
+      deps.liveClient = await resolveClient(buildClient());
+      deps.liveClientResolved = true;
+    } catch {
+      deps.liveClient = null;
+    }
+  }
+  return deps.liveClient ?? null;
+}
+
 async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, deps: ServerDeps): Promise<void> {
   let body: unknown;
   try {
@@ -267,16 +292,7 @@ async function handleChat(req: http.IncomingMessage, res: http.ServerResponse, d
   // credentials it is null and the tool reports UNAVAILABLE. The
   // client is resolved once per server (tier auto-detect) and
   // reused; a failed resolve retries on the next request.
-  let liveClient: CoinGeckoClient | null = null;
-  if (!deps.liveClientResolved) {
-    try {
-      deps.liveClient = await resolveClient(buildClient());
-      deps.liveClientResolved = true;
-    } catch {
-      deps.liveClient = null;
-    }
-  }
-  liveClient = deps.liveClient ?? null;
+  const liveClient = await resolveLiveClient(deps);
   const radarCtx: RadarToolContext = {
     liveClient,
     radarConfigPath: path.join(process.cwd(), 'config', 'radar.json'),
@@ -472,6 +488,75 @@ function handleStatic(res: http.ServerResponse, deps: ServerDeps, fileName: stri
 }
 
 /**
+ * P6 — dashboard read endpoints. Each one is a thin read over
+ * state files the radar already writes (or the locked config);
+ * none writes, none calls an API, none returns a secret. The
+ * UI calls these for Radar, Strategy, Docs and Settings.
+ */
+function handleRadar(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, readRadar(deps.stateDir));
+}
+
+function handleReplayFlags(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, { flags: readReplayFlags(deps.stateDir) });
+}
+
+function handleBacktest(res: http.ServerResponse, deps: ServerDeps): void {
+  // Same computation `npm run backtest` prints (computeBacktest),
+  // as JSON. The UI shows the chain status and never quotes a
+  // number when chainOk is false.
+  sendJson(res, 200, computeBacktest(deps.stateDir));
+}
+
+function handleDecisions(res: http.ServerResponse, deps: ServerDeps): void {
+  sendJson(res, 200, { decisions: readDecisions(deps.stateDir) });
+}
+
+function handleConfig(res: http.ServerResponse): void {
+  sendJson(res, 200, readRadarConfig(path.join(process.cwd(), 'config', 'radar.json')));
+}
+
+/**
+ * Settings data: which keys are set (yes/no only, never values),
+ * the CoinGecko tier, the chat model, and the devnet memo wallet
+ * (public address + SOL balance). No key entry happens in the
+ * browser — keys live in .env only.
+ */
+async function handleStatus(res: http.ServerResponse, deps: ServerDeps): Promise<void> {
+  const liveClient = await resolveLiveClient(deps);
+  const service = decisionServiceFromEnv(deps.stateDir, process.cwd());
+  let walletAddress: string | null = null;
+  let walletBalanceSol: number | null = null;
+  if (service !== null) {
+    try {
+      walletAddress = service.publicKey();
+    } catch {
+      walletAddress = null;
+    }
+    if (walletAddress !== null) {
+      try {
+        const lamports = await service.balanceLamports();
+        walletBalanceSol = lamports === null ? null : lamports / 1_000_000_000;
+      } catch {
+        walletBalanceSol = null;
+      }
+    }
+  }
+  sendJson(res, 200, {
+    tier: liveClient?.tier ?? null,
+    keys: {
+      coingecko: envString('COINGECKO_API_KEY') !== undefined,
+      gemini: envString('CHAT_API_KEY') !== undefined,
+      jupiter: envString('JUPITER_API_KEY') !== undefined,
+    },
+    chatModel: deps.provider?.model ?? null,
+    chatEngine: deps.provider !== null ? 'llm' : 'rules',
+    demoMode: deps.demoMode,
+    devnetWallet: { address: walletAddress, balanceSol: walletBalanceSol },
+  });
+}
+
+/**
  * Route one request. Unknown methods and routes get 404; bodies
  * over the cap get 413; malformed JSON gets 400. No response body
  * ever contains an API key or env value.
@@ -502,8 +587,34 @@ export async function handleRequest(
       handleAnalysisByRunId(res, deps, runId);
       return;
     }
+    if (method === 'GET' && pathname === '/api/radar') {
+      handleRadar(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/flags') {
+      handleReplayFlags(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/backtest') {
+      handleBacktest(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/decisions') {
+      handleDecisions(res, deps);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/config') {
+      handleConfig(res);
+      return;
+    }
+    if (method === 'GET' && pathname === '/api/status') {
+      await handleStatus(res, deps);
+      return;
+    }
     if (method === 'GET' && pathname === '/chat') {
-      handleStatic(res, deps, 'chat.html', 'text/html; charset=utf-8');
+      // P6: the standalone chat page is gone — the SPA at / opens
+      // on Chat. /chat still serves the same page for old links.
+      handleStatic(res, deps, 'index.html', 'text/html; charset=utf-8');
       return;
     }
     if (method === 'GET' && pathname === '/') {
