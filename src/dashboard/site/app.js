@@ -155,7 +155,7 @@
         (stale ? '. The collector has not updated it since then.' : '.') +
         ' Chat answers from this snapshot; the live AI chat runs on the local server (see the README).';
       $('banner-wrap').hidden = false;
-      $('composer-note').textContent = 'Snapshot mode · answers come from the exported radar data';
+      $('composer-note').textContent = 'Demo mode · answers use Guardian\'s saved data, updated every 15 min';
     } else {
       el.className = 'mode off';
       label = 'Offline';

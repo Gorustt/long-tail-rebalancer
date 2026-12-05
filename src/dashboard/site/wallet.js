@@ -68,7 +68,7 @@
 
   function rate(r) {
     if (!r || !r.n) return '0 of 0';
-    return r.k + ' of ' + r.n + ' (' + r.pct + '%; with this few, the true rate is likely ' + r.lo + '–' + r.hi + '%)';
+    return r.k + ' of ' + r.n + ' (' + r.pct + '%, real rate likely ' + Math.round(r.lo) + '–' + Math.round(r.hi) + '%)';
   }
 
   var LEVEL = {
@@ -188,10 +188,10 @@
       meta.push('selling ' + usd(t.exitQuote.amountUsd) + ' now gets about ' + usd(t.exitQuote.receiveUsd) + ' (test quote, nothing traded)');
     }
     meta.push('checked ' + when(t.lastCheckAt));
-    var not = (t.notChecked || []).length ? '<div class="gw-meta">Couldn\'t check: ' + esc(t.notChecked.join(', ')) + '</div>' : '';
+    var not = (t.notChecked || []).length ? '<div class="gw-meta">Couldn\'t check: ' + esc(t.notChecked.map(plainCheck).join(', ')) + '</div>' : '';
     var st = bagState(t);
     return '<div class="gw-row">' + badge(st.level) + '<div class="gw-main">' +
-      '<div class="gw-sym">' + esc(t.symbol || short(t.mint, 4)) + ' <span class="gw-tag">' + esc(t.flag && t.flag.preset ? t.flag.preset : 'radar') + '</span></div>' +
+      '<div class="gw-sym">' + esc(t.symbol || short(t.mint, 4)) + ' <span class="gw-tag">' + esc(t.flag && t.flag.preset ? t.flag.preset.charAt(0).toUpperCase() + t.flag.preset.slice(1) : 'Radar') + '</span></div>' +
       '<div class="gw-meta">' + esc(meta.join(' · ')) + '</div>' + not +
       (st.note ? '<div class="gw-meta">' + esc(st.note) + '</div>' : '') +
       (sig ? '<ul class="gw-sig">' + sig + '</ul>' : '') + '</div></div>';
@@ -380,7 +380,7 @@
       '<p class="gw-t-why">' + esc(t.why) + (t.more ? ' <span class="gw-t-lab">' + esc(t.more) + '</span>' : '') + '</p>' +
       '<div class="gw-t-lab">' + esc(t.label) + '</div>' +
       '<div class="gw-t-q" data-t="q" hidden>' + esc(t.quote || '') + '</div>' +
-      '<div class="gw-t-act">' + (t.quote ? '<button type="button" class="gw-t-main" data-t="quote">Exit quote</button>' : '') +
+      '<div class="gw-t-act">' + (t.quote ? '<button type="button" class="gw-t-main" data-t="quote">Sell price</button>' : '') +
       '<button type="button" data-t="open"' + (t.quote ? '' : ' class="gw-t-main"') + '>Open Wallet</button></div>';
   }
 
@@ -664,7 +664,7 @@
     return toasts;
   }
 
-  var CHECK_WORDS = { '5-min crash': 'a 5-minute crash', developer: 'developer selling', 'top holders': 'big holders selling', 'sell pressure': 'more selling than buying', 'safety flip': 'new honeypot or freeze risk', holders: 'holders leaving', liquidity: 'money in the pool' };
+  var CHECK_WORDS = { dev: 'developer', '5-min crash': 'a 5-minute crash', developer: 'developer selling', 'top holders': 'big holders selling', 'sell pressure': 'more selling than buying', 'safety flip': 'new honeypot or freeze risk', holders: 'holders leaving', liquidity: 'money in the pool' };
   function plainCheck(x) { return CHECK_WORDS[x] || x; }
 
   function mineHtml(w, rules) {
