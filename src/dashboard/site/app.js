@@ -364,9 +364,14 @@
     var why = '<p class="vreason">' + runParts(run, v.reason) + '</p>', danger = vword(v.word) === 'Avoid';
     return (danger ? why : '') + '<div class="rsum"><div>' + avatar({ mint: t.mint, symbol: t.symbol, imageUrl: t.imageUrl }) + '<div><b>' + esc(t.name && t.name !== t.symbol ? t.name : (t.symbol || shortMint(t.mint))) + '</b><small>' + esc(t.symbol ? '$' + t.symbol : '') + ' · checked ' + esc(ago(run.recordedAt)) + '</small></div></div>' +
       '<div class="vside"><span class="vpill big ' + cls + '">' + esc(vword(v.word) || '\u2014') + '</span><small>Simulation only, not advice</small></div></div>' +
-      (danger ? '' : why) + (t.mint ? entrySlot(t.mint) + aiSlot(t.mint) : '') +
+      (danger ? '' : why) +
       '<div class="mboxes">' + metricBox(run, 'pool.chg24h', '24h %') + metricBox(run, 'pool.reserve', 'Liquidity') + metricBox(run, 'pool.fdv', 'MC') + metricBox(run, 'pool.age', 'Age') + '</div>' +
       bsBar(runRaw(run, 'trades.buys'), runRaw(run, 'trades.sells'), 'last ' + (runRaw(run, 'trades.n') || '') + ' trades');
+  }
+  /** Long parts (entry timing, exit check, AI note, investigator report) fold away so the card stays short; shown once one has content. */
+  function runMore(run) {
+    var m = run.token && run.token.mint;
+    return m ? '<details class="rmore" hidden><summary>Show details</summary>' + entrySlot(m) + aiSlot(m) + '</details>' : '';
   }
   /* ---------- P1-20: answer animation (transform/opacity only, 3 s max, Skip, reduced motion) ---------- */
   function reduceMotion() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
@@ -467,7 +472,7 @@
     var danger = vword((run.verdict || {}).word) === 'Avoid';
     el.hidden = false;
     el.innerHTML = '<div class="ans' + (danger ? ' danger' : '') + '" id="run-ans">' + chkHtml(runChecklist(run), 'Replaying Guardian\'s saved check') +
-      '<div class="acard">' + runSummary(run) + runPills(run) + '</div>' + receiptHtml(run.memo && run.memo.tx) + '</div>' +
+      '<div class="acard">' + runSummary(run) + runPills(run) + runMore(run) + '</div>' + receiptHtml(run.memo && run.memo.tx) + '</div>' +
       '<details class="rhow" id="run-how"><summary>How Guardian checked (' + (run.calls || []).filter(function (c) { return c.source === 'coingecko'; }).length + ' CoinGecko calls)</summary>' +
       '<div class="rbar"><button type="button" class="btn" id="run-replay">Replay</button></div>' +
       '<div class="rbody msg-ai">' + AI_HEAD + '<div id="run-steps">' + steps.map(function (s, n) { return stepHtml(run, s, n); }).join('') + verdictHtml(run) + '</div></div></details>' +
@@ -799,6 +804,8 @@
       (sizes ? '<p class="small">' + esc(sizes) + '</p>' : '') +
       '<p class="srcline">Sell quotes into SOL read ' + esc(ago(r.at)) + ': Jupiter quote only, nothing signed or sent. Test mode: shown beside the verdict, not part of it yet.</p></div>';
   }
+  /** A filled slot inside a folded "Show details" box makes the box show. */
+  function showMore(el) { var d = el && el.closest ? el.closest('details.rmore') : null; if (d && el.innerHTML) d.hidden = false; }
   function fillExit(root) {
     var slots = root ? root.querySelectorAll('[data-exit]') : [];
     if (!slots.length) return;
@@ -807,6 +814,7 @@
         var r = d && d.tokens ? d.tokens[el.getAttribute('data-exit')] : null;
         if (!r || r.status === 'NOT_CHECKED') { el.innerHTML = ''; return; }
         el.innerHTML = exitHtml(r);
+        showMore(el);
         var box = el.closest('.brief') || el.parentNode;
         var nc = box && box.querySelector('.nc');
         if (nc) {
@@ -833,6 +841,7 @@
       slots.forEach(function (el) {
         var e = entryFor(st, el.getAttribute('data-entry'));
         el.innerHTML = e ? '<p class="small entry-line">' + esc(entryText(e)) + '</p>' : '';
+        showMore(el);
       });
     }, function () {});
   }
@@ -844,6 +853,7 @@
       slots.forEach(function (el) {
         var e = d && d.tokens ? d.tokens[el.getAttribute('data-ai')] : null;
         el.innerHTML = e && e.text ? '<div class="aiex"><p>' + esc(e.text) + '</p><p class="srcline">Written by ' + esc(e.model || 'AI') + ' ' + esc(ago(e.at)) + ' from the facts on this page. The verdict comes from Guardian\'s rules, not the AI.</p></div>' : '';
+        showMore(el);
       });
     }, function () {});
   }
@@ -865,6 +875,7 @@
       slots.forEach(function (el) {
         var r = d && d.reports ? d.reports[el.getAttribute('data-inv')] : null;
         el.innerHTML = r && r.report ? invHtml(r, model) : '';
+        showMore(el);
       });
     }, function () {});
   }
