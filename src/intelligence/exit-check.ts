@@ -85,12 +85,12 @@ export function classifyExit(sizes: SizeQuote[], rules: ExitCheckConfig['rules']
       text: `Selling ${money(rules.thinExitAtUsd)} gets back about ${money(mid.receiveUsd ?? 0)} (−${Math.round(mid.lossPct)}%): a thin exit.`,
     };
   }
-  if (!small || small.route === null) return { status: 'NOT_CHECKED', text: 'The sell test could not run this time.' };
+  if (!small || small.route === null) return { status: 'NOT_CHECKED', text: 'The honeypot check could not run this time.' };
   const best = [...sizes].reverse().find((s) => s.route && typeof s.lossPct === 'number' && s.lossPct <= rules.thinExitLossPct);
   if (best) {
-    return { status: 'OK', text: `Sell test passed: ${money(best.usd)} sells back for about ${money(best.receiveUsd ?? 0)} in SOL.` };
+    return { status: 'OK', text: `Honeypot check passed: ${money(best.usd)} sells back for about ${money(best.receiveUsd ?? 0)} in SOL.` };
   }
-  return { status: 'OK', text: `Sell test passed for ${money(rules.noRouteAtUsd)}.` };
+  return { status: 'OK', text: `Honeypot check passed for ${money(rules.noRouteAtUsd)}.` };
 }
 
 /** Raw token units for `usd` at `priceUsd`, as an integer string (null when not computable). */

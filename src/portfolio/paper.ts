@@ -195,7 +195,7 @@ export function exitReason(p: Position, q: Quote | undefined, inp: RunInputs, cf
   const heldH = (inp.nowMs - Date.parse(p.entryAt)) / 3_600_000;
   const alerts = (inp.watchExits[p.mint] ?? []).filter((t) => Date.parse(t) > Date.parse(p.entryAt));
   if (alerts.length) return { reason: 'Guardian Watch said get out' };
-  if (inp.exitStatus[p.mint] === 'NO_ROUTE') return { reason: 'Sell test found no route' };
+  if (inp.exitStatus[p.mint] === 'NO_ROUTE') return { reason: 'Honeypot check found no sell route' };
   if (!q || q.priceUsd === null) {
     const last = inp.lastPriceAt[p.mint] ?? p.entryAt;
     if ((inp.nowMs - Date.parse(last)) / 3_600_000 >= x.maxStaleHours || heldH >= x.maxHoldHours) return { reason: 'No price read for too long', stale: true };

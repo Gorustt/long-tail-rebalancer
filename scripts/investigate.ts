@@ -89,16 +89,16 @@ async function runTool(tool: ToolName, t: Target, ctx: ToolContext): Promise<Too
     const x = ctx.exitByMint[t.mint];
     return x?.text
       ? { tool, ok: true, summary: x.text, source: 'Jupiter sell quotes (quote only) from this run' }
-      : { tool, ok: false, summary: 'No sell test for this token in this run', source: 'Jupiter sell quotes (quote only)' };
+      : { tool, ok: false, summary: 'No honeypot check for this token in this run', source: 'Jupiter sell quotes (quote only)' };
   }
   if (tool === 'real_volume') {
     const r = ctx.realVolume.get(t.mint)?.result;
-    if (!r || !r.tradeCount) return { tool, ok: false, summary: 'Real volume not measured for this token yet', source: 'GET /onchain/networks/solana/pools/{pool}/trades, CoinGecko API' };
+    if (!r || !r.tradeCount) return { tool, ok: false, summary: 'Wash trading not measured for this token yet', source: 'GET /onchain/networks/solana/pools/{pool}/trades, CoinGecko API' };
     const real = r.washSharePct === null ? null : Math.round(100 - r.washSharePct);
     return {
       tool,
       ok: true,
-      summary: `${real === null ? 'No volume to judge' : `About ${real}% of ${usd(r.totalVolumeUsd)} traded looks real`} across ${r.tradeCount} trades from ${r.wallets} wallets`,
+      summary: `${real === null ? 'No volume to judge' : `About ${real}% of ${usd(r.totalVolumeUsd)} traded looks real (not wash trading)`} across ${r.tradeCount} trades from ${r.wallets} wallets`,
       source: 'GET /onchain/networks/solana/pools/{pool}/trades, CoinGecko API',
     };
   }
@@ -106,9 +106,9 @@ async function runTool(tool: ToolName, t: Target, ctx: ToolContext): Promise<Too
     const tok = ctx.radarBy.get(t.mint);
     const hold = tok?.info?.devHoldingPct;
     const seen = tok?.devLaunchesSeen;
-    if (typeof hold !== 'number' && typeof seen !== 'number') return { tool, ok: false, summary: "The creator's wallet is not known for this token", source: 'GET /onchain/networks/solana/tokens/{mint}/info, CoinGecko API' };
+    if (typeof hold !== 'number' && typeof seen !== 'number') return { tool, ok: false, summary: "The dev wallet is not known for this token", source: 'GET /onchain/networks/solana/tokens/{mint}/info, CoinGecko API' };
     const parts: string[] = [];
-    if (typeof hold === 'number') parts.push(`The creator holds ${hold.toFixed(1)}%`);
+    if (typeof hold === 'number') parts.push(`Dev holds ${hold.toFixed(1)}%`);
     if (typeof seen === 'number') parts.push(seen > 1 ? `the same wallet launched ${seen} tokens Guardian read in 48h` : 'Guardian saw no other launch from that wallet in 48h');
     return { tool, ok: true, summary: parts.join('; '), source: 'Token info (developer) from CoinGecko API and the Guardian launch log' };
   }
