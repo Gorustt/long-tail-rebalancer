@@ -972,6 +972,22 @@ test('T1: fetchNewPools parses JSON:API (data + included, solana_ mint, pool_cre
   assert.equal(r2.data[0].symbol, 'T1M003');
 });
 
+test('T1b: discovery carries the token logo (sanitized); placeholder and foreign hosts become null', async () => {
+  const routes = new Map<string, unknown>();
+  const body = discoveryBody([
+    fixtureToken('T1L001', 'PoolT1L001', '2026-12-02T10:20:00Z'),
+    fixtureToken('T1L002', 'PoolT1L002', '2026-12-02T10:15:00Z'),
+    fixtureToken('T1L003', 'PoolT1L003', '2026-12-02T10:10:00Z'),
+  ]);
+  const inc = body.included as { attributes: Record<string, unknown> }[];
+  inc[0].attributes.image_url = 'https://assets.geckoterminal.com/t1l001.png';
+  inc[1].attributes.image_url = 'missing.png';
+  inc[2].attributes.image_url = 'https://evil.example/x.png';
+  routes.set(routeKey('/onchain/networks/solana/new_pools', { include: 'base_token', page: '1' }), body);
+  const r = await fetchNewPools(new CoinGeckoClient(new StubTransport(routes)));
+  assert.deepEqual(r.data.map((c) => c.imageUrl), ['https://assets.geckoterminal.com/t1l001.png', null, null]);
+});
+
 test('T2: fetchNewPools unknown shape → items skipped; empty data → []; null body → []', async () => {
   const routes = new Map<string, unknown>();
   const good = fixtureToken('T2M002', 'PoolT2B001', '2026-12-02T10:20:00Z');

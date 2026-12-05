@@ -106,6 +106,8 @@ export interface ScoredToken {
   graduationPct?: number | null;
   /** 1-based trending_pools rank (owner 2026-12-05); null when not trending. Recorded on the snapshot row. */
   trendingRank?: number | null;
+  /** Token logo (CoinGecko/GeckoTerminal https URL), display only; never a scoring input. */
+  imageUrl?: string | null;
   /**
    * How the token was scored (owner 2026-12-05, trending coverage):
    * 'light' = the trending-light path (trending_pools response + RPC

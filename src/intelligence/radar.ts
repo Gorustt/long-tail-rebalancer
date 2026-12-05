@@ -134,6 +134,7 @@ interface PoolWithReceipt {
   name: string | null;
   /** 1-based trending rank when the pool came from trending_pools; null otherwise. */
   trendingRank?: number | null;
+  imageUrl?: string | null;
 }
 
 /**
@@ -145,6 +146,12 @@ interface PoolWithReceipt {
  * pool the provenance cites and the pool whose poolCreatedAt orders
  * the NEW partition.
  */
+/** First logo URL among a mint's pools (display only). */
+function firstImage(entries: PoolWithReceipt[]): string | null {
+  for (const e of entries) if (e.imageUrl) return e.imageUrl;
+  return null;
+}
+
 function oldestPoolEntry(entries: PoolWithReceipt[]): PoolWithReceipt {
   const sorted = [...entries].sort((a, b) => {
     const ca = a.pool.createdAt;
@@ -350,7 +357,7 @@ export async function discoverCandidates(
   for (const page of newPages) {
     for (const c of page.data) {
       const list = newByMint.get(c.mint) ?? [];
-      list.push({ pool: c.discoveryPool, fetchedAt: page.fetchedAt, symbol: c.symbol, name: c.name, trendingRank: null });
+      list.push({ pool: c.discoveryPool, fetchedAt: page.fetchedAt, symbol: c.symbol, name: c.name, trendingRank: null, imageUrl: c.imageUrl ?? null });
       newByMint.set(c.mint, list);
     }
   }
@@ -358,7 +365,7 @@ export async function discoverCandidates(
   if (trending !== null) {
     for (const c of trending.data) {
       const list = trendingByMint.get(c.mint) ?? [];
-      list.push({ pool: c.discoveryPool, fetchedAt: trending.fetchedAt, symbol: c.symbol, name: c.name, trendingRank: c.trendingRank ?? null });
+      list.push({ pool: c.discoveryPool, fetchedAt: trending.fetchedAt, symbol: c.symbol, name: c.name, trendingRank: c.trendingRank ?? null, imageUrl: c.imageUrl ?? null });
       trendingByMint.set(c.mint, list);
     }
   }
@@ -379,6 +386,7 @@ export async function discoverCandidates(
       // A cross-source mint keeps its trending rank (the token IS
       // trending even though the retained pool came from new_pools).
       trendingRank: trendingByMint.get(mint)?.[0]?.trendingRank ?? null,
+      imageUrl: firstImage(pools) ?? firstImage(trendingByMint.get(mint) ?? []),
       // Placeholder until step 5 overwrites it from the checkpoint
       // (retained firstSeenAt, or the poll receipt for a new mint).
       firstSeenAt: retained.fetchedAt,
@@ -397,6 +405,7 @@ export async function discoverCandidates(
       discoveryPoolAddress: retained.pool.address,
       alsoInOtherSource: false,
       trendingRank: retained.trendingRank ?? null,
+      imageUrl: firstImage(pools),
       // Placeholder until step 5 overwrites it from the checkpoint
       // (retained firstSeenAt, or the poll receipt for a new mint).
       firstSeenAt: retained.fetchedAt,
@@ -1021,6 +1030,7 @@ function scoreOneToken(ds: TokenDatasets, nowMs: number, radarConfig: RadarConfi
     // so the P6 Radar filter and the trending baseline can use it.
     trendingRank: candidate.trendingRank ?? null,
   };
+  if (candidate.imageUrl) scored.imageUrl = candidate.imageUrl;
   // P2 two-score layer: only when the data was gathered, so v0-only
   // runs keep the exact old snapshot shape.
   if (launchpad !== null) {

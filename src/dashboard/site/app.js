@@ -20,7 +20,7 @@
   var TZ = 'UTC';
   try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { TZ = 'UTC'; }
 
-  var S = { mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'all', showLow: false, view: 'chat', replayT: 1000, timer: null };
+  var S = { mode: null, base: null, meta: null, status: null, cache: {}, preset: store('preset') || 'balanced', filter: 'trending', more: false, view: 'chat', replayT: 1000, timer: null };
   if (PRESETS.indexOf(S.preset) < 0) S.preset = 'balanced';
 
   /* ---------- helpers ---------- */
@@ -88,9 +88,18 @@
   function shortMint(m) { return m && m.length > 10 ? m.slice(0, 4) + '…' + m.slice(-4) : (m || ''); }
   function tokName(t) { return t.name || t.symbol || shortMint(t.mint); }
   function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h % 360; }
+  // Token logos come from CoinGecko / GeckoTerminal only (the server
+  // drops any other host). A missing or broken image falls back to
+  // the initials avatar; a logo never touches a score.
+  function logoUrl(t) {
+    var u = t && t.imageUrl;
+    return typeof u === 'string' && /^https:\/\/([a-z0-9-]+\.)*(coingecko|geckoterminal)\.com\//i.test(u) ? u : null;
+  }
   function avatar(t) {
     var n = tokName(t).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
-    return '<i style="background:hsl(' + hue(t.mint) + ',32%,46%)">' + esc(n) + '</i>';
+    var u = logoUrl(t);
+    return '<i style="background:hsl(' + hue(t.mint) + ',32%,46%)">' + esc(n) +
+      (u ? '<img src="' + esc(u) + '" alt="' + esc(tokName(t)) + ' logo" width="28" height="28" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">' : '') + '</i>';
   }
   function wilson(k, n) {
     if (n <= 0) return null;
@@ -419,20 +428,30 @@
     }, function () { $('radar-body').innerHTML = errBox('Could not load the radar. Try again in a moment.'); });
   }
   function stat(label, v, note) { return '<div class="stat"><small>' + esc(label) + '</small><b>' + esc(v) + '</b><em>' + esc(note) + '</em></div>'; }
-  function change(mint) {
+  function change(mint, hours) {
     var s = S.prices && S.prices[mint];
     if (!s || s.length < 2) return null;
-    var a = s[0], b = s[s.length - 1];
+    var b = s[s.length - 1], a = null;
+    if (hours) {
+      var cut = b[0] - hours * 3600000;
+      for (var i = 0; i < s.length - 1; i++) { if (s[i][0] <= cut) a = s[i]; else break; }
+      // The series must reach back at least most of the window.
+      if (!a && s[0][0] <= cut + hours * 3600000 * 0.2) a = s[0];
+      if (!a) return null;
+    } else a = s[0];
     if (!(a[1] > 0)) return null;
     return { pct: (b[1] / a[1] - 1) * 100, hours: (b[0] - a[0]) / 3600000 };
   }
-  function chgHtml(c) {
+  function chgHtml(c, full) {
     if (!c) return '<span class="muted">—</span>';
     var cls = c.pct >= 0 ? 'up' : 'down';
-    return '<span class="' + cls + '">' + (c.pct >= 0 ? '+' : '') + n1(c.pct) + '%</span>' + (c.hours < 20 ? '<small class="muted"> ' + Math.max(1, Math.round(c.hours)) + 'h</small>' : '');
+    return '<span class="' + cls + '">' + (c.pct >= 0 ? '+' : '') + n1(c.pct) + '%</span>' + (full && c.hours < full * 0.8 ? '<small class="muted"> ' + Math.max(1, Math.round(c.hours)) + 'h</small>' : '');
   }
   function scoreHtml(s, c, danger) {
     if (!isNum(s)) return '<span class="muted">n/a</span>';
+    // Below 50 confidence the number is not shown: a 100 built on
+    // three of seven checks reads as "safe" when it is only "unknown".
+    if (isNum(c) && c < 50) return '<span class="score"><b class="muted">—</b><small>conf ' + Math.round(c) + '</small></span>';
     var cls = danger ? 'down' : '';
     return '<span class="score"><b class="' + cls + '">' + Math.round(s) + '</b><small>conf ' + (isNum(c) ? Math.round(c) : '?') + '</small></span>';
   }
@@ -445,45 +464,92 @@
       return '<span class="dot ' + cls + '" title="' + esc(NAMES[p] + ': ' + (v.verdict === 'pass' ? 'passes' : v.verdict === 'fail' ? 'fails · ' + v.reason : 'not enough data')) + '">' + NAMES[p].charAt(0) + '</span>';
     }).join('') + '</span>';
   }
-  function renderRadar() {
-    var rd = S.radar;
-    var f = S.filter;
-    var chips = [['all', 'All'], ['trending', 'Trending'], ['pass', 'Passes ' + NAMES[S.preset]], ['danger', 'Danger'], ['bonding', 'Bonding curve']];
-    $('radar-chips').innerHTML = chips.map(function (c) { return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-f="' + c[0] + '">' + esc(c[1]) + '</button>'; }).join('');
-    var all = rd.tokens.slice();
-    if (f === 'trending') all = all.filter(function (t) { return isNum(t.trendingRank); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
-    if (f === 'pass') all = all.filter(function (t) { return t.presets && t.presets[S.preset] && t.presets[S.preset].verdict === 'pass'; });
-    if (f === 'danger') all = all.filter(function (t) { return t.dangers && t.dangers.length > 0; });
-    if (f === 'bonding') all = all.filter(function (t) { return t.phase === 'bonding-curve'; });
-    var low = all.filter(function (t) { return t.lowConfidence; });
-    var shown = all.filter(function (t) { return S.showLow || !t.lowConfidence; });
-    if (!S.showLow) shown = shown.concat([]);
-    var body = $('radar-body');
-    if (rd.tokens.length === 0) { body.innerHTML = errBox('No radar data yet. The next cycle writes the first snapshot.'); return; }
-    var rows = shown.map(function (t) {
+  // A row belongs to the latest cycle when it was scored within 10
+  // minutes of the newest row (one cycle writes all rows together).
+  var CYCLE_MS = 10 * 60000;
+  var NEW_RECENT_H = 3;
+  function isFresh(t, gen) { return gen - Date.parse(t.ts) <= CYCLE_MS; }
+  function ageNow(t) { return isNum(t.ageHours) ? t.ageHours + Math.max(0, (Date.now() - Date.parse(t.ts)) / 3600000) : null; }
+  function liqHtml(t) {
+    if (isNum(t.liquidityUsd)) return usd(t.liquidityUsd);
+    if (t.phase === 'bonding-curve' && isNum(t.graduationPct)) return '<span class="muted" title="Still on the launchpad bonding curve; no pool liquidity yet">Curve ' + Math.round(t.graduationPct) + '%</span>';
+    return '<span class="muted">—</span>';
+  }
+  function radarRows(list, twins, opts) {
+    return list.map(function (t) {
       var danger = t.dangers && t.dangers.length > 0;
       var sub = [];
-      if (isNum(t.trendingRank)) sub.push('Trending #' + t.trendingRank);
+      if (opts.rank && isNum(t.trendingRank)) sub.push('#' + t.trendingRank);
+      sub.push(shortMint(t.mint));
       if (t.phase === 'bonding-curve') sub.push('Bonding curve');
+      if (t.scoring === 'light') sub.push('Light scoring');
+      var a = ageNow(t);
+      if (isNum(a) && a > 24 * 30) sub.push('Older than 30d');
       if (t.nameUnverified) sub.push('Unverified ticker');
+      var tw = twins[tokName(t).toLowerCase()];
+      if (tw > 1) sub.push((tw - 1) + ' other token' + (tw > 2 ? 's' : '') + ' use this name');
       return '<tr class="row' + (t.lowConfidence ? ' low' : '') + '" data-mint="' + esc(t.mint) + '">' +
-        '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b><small>' + esc(sub.join(' · ') || shortMint(t.mint)) + '</small>' +
+        '<td class="sticky"><div class="tok">' + avatar(t) + '<div><b>' + esc(tokName(t)) + '</b><small>' + esc(sub.join(' · ')) + '</small>' +
         (danger ? '<span class="danger-line">Danger: ' + esc(t.dangers.join(', ')) + '</span>' : '') + '</div></div></td>' +
         '<td>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</td>' +
         '<td>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</td>' +
         '<td>' + dots(t) + '</td>' +
         '<td class="num">' + usd(t.priceUsd) + '</td>' +
-        '<td class="num">' + chgHtml(change(t.mint)) + '</td>' +
-        '<td class="num hide-m">' + usd(t.liquidityUsd) + '</td>' +
+        '<td class="num">' + chgHtml(change(t.mint, 1), 1) + '</td>' +
+        '<td class="num hide-m">' + chgHtml(change(t.mint, 24), 24) + '</td>' +
+        '<td class="num hide-m">' + liqHtml(t) + '</td>' +
         '<td class="num hide-m">' + usd(t.volumeH24Usd) + '</td>' +
-        '<td class="num hide-m">' + fmtAge(t.ageHours) + '</td></tr>';
+        '<td class="num hide-m">' + fmtAge(a) + (opts.seen ? '<small class="muted"> · seen ' + esc(ago(t.ts)) + '</small>' : '') + '</td></tr>';
     }).join('');
-    body.innerHTML = (shown.length === 0 ? errBox('No token matches this filter.') :
-      '<div class="tbl-wrap"><table><thead><tr><th class="sticky">Token</th><th>Safety</th><th>Opportunity</th><th>Presets</th><th class="num">Price</th><th class="num">Chg</th><th class="num hide-m">Liquidity</th><th class="num hide-m">Vol 24h</th><th class="num hide-m">Age</th></tr></thead><tbody>' + rows + '</tbody></table></div>') +
-      (low.length > 0 ? '<button type="button" class="btn toggle-low" id="toggle-low">' + (S.showLow ? 'Hide' : 'Show') + ' ' + low.length + ' low-confidence token' + (low.length === 1 ? '' : 's') + ' (Not enough data)</button>' : '');
-    var tl = $('toggle-low');
-    if (tl) tl.addEventListener('click', function () { S.showLow = !S.showLow; renderRadar(); });
-    document.querySelectorAll('#radar-chips .chip').forEach(function (c) { c.addEventListener('click', function () { S.filter = c.getAttribute('data-f'); renderRadar(); }); });
+  }
+  function radarTable(rows) {
+    return '<div class="tbl-wrap"><table><thead><tr><th class="sticky">Token</th><th>Safety</th><th>Opportunity</th><th>Presets</th><th class="num">Price</th><th class="num">1h</th><th class="num hide-m">24h</th><th class="num hide-m">Liquidity</th><th class="num hide-m">Vol 24h</th><th class="num hide-m">Age</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+  function moreBtn(id, open, n, label) {
+    return n > 0 ? '<button type="button" class="btn toggle-low" id="' + id + '">' + (open ? 'Hide ' : 'Show ') + label + ' (' + n + ')</button>' : '';
+  }
+  function renderRadar() {
+    var rd = S.radar;
+    var f = S.filter;
+    var body = $('radar-body');
+    var gen = rd.generatedAt ? Date.parse(rd.generatedAt) : Date.now();
+    var trendAll = rd.tokens.filter(function (t) { return isNum(t.trendingRank); });
+    var trendNow = trendAll.filter(function (t) { return isFresh(t, gen); }).sort(function (a, b) { return a.trendingRank - b.trendingRank; });
+    var trendOld = trendAll.filter(function (t) { return !isFresh(t, gen); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
+    var pairs = rd.tokens.filter(function (t) { return !isNum(t.trendingRank); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts) || (ageNow(a) || 0) - (ageNow(b) || 0); });
+    var chips = [['trending', 'Trending now', trendNow.length], ['new', 'New pairs', pairs.length], ['pass', 'Passes ' + NAMES[S.preset], null], ['danger', 'Danger', null]];
+    $('radar-chips').innerHTML = chips.map(function (c) { return '<button type="button" class="chip' + (f === c[0] ? ' on' : '') + '" data-f="' + c[0] + '">' + esc(c[1]) + (c[2] !== null ? ' <small>' + c[2] + '</small>' : '') + '</button>'; }).join('');
+    document.querySelectorAll('#radar-chips .chip').forEach(function (c) { c.addEventListener('click', function () { S.filter = c.getAttribute('data-f'); S.more = false; renderRadar(); }); });
+    if (rd.tokens.length === 0) { body.innerHTML = errBox('No radar data yet. The next cycle writes the first snapshot.'); return; }
+    var twins = {};
+    rd.tokens.forEach(function (t) { var k = tokName(t).toLowerCase(); twins[k] = (twins[k] || 0) + 1; });
+    var html = '';
+    if (f === 'new') {
+      var recent = pairs.filter(function (t) { return gen - Date.parse(t.ts) <= NEW_RECENT_H * 3600000; });
+      var older = pairs.length - recent.length;
+      var list = S.more ? pairs : recent;
+      html = '<p class="radar-note">Pools minutes old, newest first. Holder data is not in yet, so their scores are low-confidence and Guardian answers <b>Not enough data</b> until it is. Watch them here; decide on Trending.</p>' +
+        (list.length ? radarTable(radarRows(list, twins, { seen: true })) : errBox('No new pairs in the last ' + NEW_RECENT_H + ' hours.')) +
+        moreBtn('radar-more', S.more, older, 'earlier today');
+    } else if (f === 'pass' || f === 'danger') {
+      var base = rd.tokens.filter(f === 'pass'
+        ? function (t) { return t.presets && t.presets[S.preset] && t.presets[S.preset].verdict === 'pass'; }
+        : function (t) { return t.dangers && t.dangers.length > 0; })
+        .sort(function (a, b) { return (b.opportunity || -1) - (a.opportunity || -1); });
+      var low = base.filter(function (t) { return t.lowConfidence; });
+      var shown = base.filter(function (t) { return S.more || !t.lowConfidence; });
+      html = (shown.length ? radarTable(radarRows(shown, twins, { rank: true })) : errBox(f === 'pass' ? 'No token passes ' + NAMES[S.preset] + ' right now.' : 'No measured danger in today\'s radar.')) +
+        moreBtn('radar-more', S.more, low.length, 'low-confidence tokens');
+    } else {
+      html = (trendNow.length
+        ? '<p class="radar-note">CoinGecko\'s trending Solana pools from the latest cycle, ' + esc(fmtTime(rd.generatedAt, { timeOnly: true })) + ', in trending order.</p>' + radarTable(radarRows(trendNow, twins, { rank: true }))
+        : errBox('Nothing trending in the latest cycle.')) +
+        (S.more && trendOld.length ? '<p class="radar-note">Trended earlier today, no longer in the list. Rank and numbers are from when it was last seen.</p>' + radarTable(radarRows(trendOld, twins, { rank: true, seen: true })) : '') +
+        moreBtn('radar-more', S.more, trendOld.length, 'trended earlier today');
+    }
+    body.innerHTML = html;
+    var mb = $('radar-more');
+    if (mb) mb.addEventListener('click', function () { S.more = !S.more; renderRadar(); });
   }
 
   /* ---------- token drawer ---------- */
@@ -504,8 +570,8 @@
     var c = change(mint);
     var danger = t.dangers && t.dangers.length > 0;
     var html = '<div class="scrim" id="scrim"></div><div class="drawer" role="dialog" aria-modal="true" aria-label="Token details"><button class="close" type="button" id="close" aria-label="Close">✕</button>' +
-      '<h2>' + esc(tokName(t)) + '</h2>' +
-      '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Bonding curve' : t.phase === 'migrated' ? 'Migrated pool' : null, t.nameUnverified ? 'Unverified ticker' : null].filter(Boolean).join(' · ')) + '</div>' +
+      '<h2 class="tok" style="gap:10px">' + avatar(t) + '<span>' + esc(tokName(t)) + '</span></h2>' +
+      '<div class="small muted">' + esc([isNum(t.trendingRank) ? 'Trending #' + t.trendingRank : null, t.phase === 'bonding-curve' ? 'Bonding curve' : t.phase === 'migrated' ? 'Migrated pool' : null, t.nameUnverified ? 'Unverified ticker' : null, 'Scored ' + ago(t.ts)].filter(Boolean).join(' · ')) + '</div>' +
       '<div class="ca"><span title="' + esc(t.mint) + '">' + esc(shortMint(t.mint)) + '</span><button type="button" id="copy-ca">Copy CA</button></div>' +
       (t.lowConfidence ? '<div class="banner">Not enough data: a confidence is below 50, so Guardian will not judge this token.</div>' : '') +
       sparkline(series) +

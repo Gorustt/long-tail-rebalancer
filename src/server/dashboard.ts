@@ -11,6 +11,7 @@
  * Day files are UTC-named (YYYY-MM-DD.jsonl). "Today" is the
  * UTC day of the caller's nowMs (injectable for tests).
  */
+import { safeImageUrl } from '../intelligence/token-image';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { FlagRow } from '../intelligence/flags';
@@ -40,6 +41,8 @@ export interface RadarToken {
   opportunityConfidence: number | null;
   scoring: 'full' | 'light';
   trendingRank: number | null;
+  /** Token logo (https, CoinGecko/GeckoTerminal hosts only); null when none. */
+  imageUrl: string | null;
   /** Score flags (e.g. PRICE_SOURCE_MISMATCH) — shown in Radar's Why column. */
   flags?: string[];
   /** Pool age in hours at snapshot time (from the universe log), null when unknown. */
@@ -212,9 +215,14 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
     rows = readJsonl<SnapshotRow>(dayFile(path.join(stateDir, 'snapshots'), day));
   }
   const byMint = new Map<string, SnapshotRow>();
+  // Logo: the newest row that carried one (a rescoring path may not).
+  const imgByMint = new Map<string, { ts: string; url: string }>();
   for (const row of rows) {
     const prev = byMint.get(row.mint);
     if (prev === undefined || row.ts >= prev.ts) byMint.set(row.mint, row);
+    const url = safeImageUrl((row as { imageUrl?: unknown }).imageUrl);
+    const seen = imgByMint.get(row.mint);
+    if (url !== null && (seen === undefined || row.ts >= seen.ts)) imgByMint.set(row.mint, { ts: row.ts, url });
   }
   // Pool age comes from the universe log (the snapshot has no
   // createdAt): latest universe row per mint.
@@ -242,6 +250,7 @@ export function readRadar(stateDir: string, nowMs: number = Date.now(), configPa
       opportunityConfidence: r.opportunityConfidence,
       scoring: (r as { scoring?: 'full' | 'light' }).scoring ?? 'full',
       trendingRank: r.trendingRank ?? null,
+      imageUrl: imgByMint.get(r.mint)?.url ?? null,
       flags: (r as { flags?: string[] }).flags ?? undefined,
       ageHours: universeByMint.get(r.mint)?.ageHours ?? null,
       dangers: detail.get(r.mint)?.dangers ?? [],

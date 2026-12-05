@@ -1,0 +1,31 @@
+# CoinGecko capability probe: about 20 calls, by hand or when the probe
+# script changes. Prints HTTP status and field names per endpoint
+# (never the key) so the data plan rests on what the key really returns.
+name: CoinGecko API probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - scripts/api-probe.ts
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Probe
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: node dist/scripts/api-probe.js

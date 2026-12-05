@@ -21,6 +21,7 @@
  * Transport failures (4xx/5xx after retries) throw CoinGeckoError and
  * are handled per-token by the pipeline.
  */
+import { safeImageUrl } from './token-image';
 import { CoinGeckoClient } from './coingecko';
 
 export interface PoolData {
@@ -91,6 +92,8 @@ export interface TrendingCandidate {
    * and when unknown. Set by the fetcher, carried through the merge.
    */
   trendingRank?: number | null;
+  /** Token logo from the included token object (sanitized), display only. */
+  imageUrl?: string | null;
   /**
    * Phase 1: the discovery receipt time of this poll (per-poll value).
    * Cross-poll retention is Phase 2 (checkpoint) — until then this is
@@ -274,6 +277,7 @@ export async function fetchTrendingPools(
       discoveryPoolAddress: pool.address,
       alsoInOtherSource: false, // set at merge
       trendingRank: i + 1, // 1-based position in the trending response
+      imageUrl: safeImageUrl(incAttrs.image_url),
       firstSeenAt: null, // set at merge
     });
   }
@@ -338,6 +342,7 @@ export async function fetchNewPools(
       discoveryPoolAddress: pool.address,
       alsoInOtherSource: false, // set at merge
       trendingRank: null, // new pools are not trending-ranked
+      imageUrl: safeImageUrl(incAttrs.image_url),
       firstSeenAt: null, // set at merge
     });
   }

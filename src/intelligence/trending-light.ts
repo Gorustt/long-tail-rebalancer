@@ -377,6 +377,7 @@ export async function scoreTrendingLight(args: {
     // otherwise 'light' — the token's flags stay out of the main
     // metrics until it is fully scored.
     scoring: promotionOk ? 'full' : 'light',
+    ...(candidate.imageUrl ? { imageUrl: candidate.imageUrl } : {}),
   };
 
   // Safety (P2-3): RPC + the promoted holder data. The early-buyer

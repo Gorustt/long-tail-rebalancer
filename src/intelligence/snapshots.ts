@@ -70,6 +70,8 @@ export interface SnapshotRow {
    * in Radar's Why column. Omitted when empty so old rows stay valid.
    */
   flags?: string[];
+  /** Token logo URL (CoinGecko/GeckoTerminal), display only. Omitted when none. */
+  imageUrl?: string;
 }
 
 export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] {
@@ -97,6 +99,7 @@ export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] 
     tradeCount: t.tradeCount ?? null,
     trendingRank: t.trendingRank ?? null,
     scoring: t.scoring ?? 'full',
+    imageUrl: t.imageUrl ?? undefined,
   }));
 }
 
