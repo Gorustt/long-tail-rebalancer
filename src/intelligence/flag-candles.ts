@@ -27,8 +27,10 @@ export const FLAG_CANDLES = {
   aggregateMin: 5,
   preFlagSec: 3600,
   postFlagSec: 24 * 3600,
-  /** Refresh an open window at most this often. */
+  /** Refresh an open window at most this often; more often while the last flag is young (the Strategy chart reads these). */
   refreshSec: 3 * 3600,
+  youngRefreshSec: 3600,
+  youngSec: 6 * 3600,
   /** Wait this long after the window closes before the final fetch (the last candle settles). */
   finalGraceSec: 15 * 60,
   /** CoinGecko calls per collector run (each call returns up to 1000 candles = 83 h at 5 min). */
@@ -126,7 +128,8 @@ export function dueKind(p: PoolFlags, file: FlagCandleFile | null, nowSec: numbe
   if (file.final && covers) return null;
   if (closed) return 'final';
   const fetchedSec = Math.floor(Date.parse(file.fetchedAt) / 1000);
-  if (!Number.isFinite(fetchedSec) || nowSec - fetchedSec >= FLAG_CANDLES.refreshSec) return 'refresh';
+  const every = nowSec - p.lastFlagSec < FLAG_CANDLES.youngSec ? FLAG_CANDLES.youngRefreshSec : FLAG_CANDLES.refreshSec;
+  if (!Number.isFinite(fetchedSec) || nowSec - fetchedSec >= every) return 'refresh';
   return null;
 }
 

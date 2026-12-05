@@ -45,13 +45,15 @@ test('groupFlagsByPool: one entry per pool with first/last flag time; rows with 
   assert.equal(w.toSec, t('2026-12-06T12:00:00Z'));
 });
 
-test('dueKind: first fetch, refresh every 3 h, final after the window closes, then nothing until a new flag', () => {
+test('dueKind: first fetch, refresh hourly while young then every 3 h, final after the window closes, then nothing until a new flag', () => {
   const p = groupFlagsByPool([{ kind: 'flag', ts: '2026-12-05T10:00:00Z', pool: POOL_A, mint: 'a', symbol: 'A' }]).pools[0];
   const w = wantedWindow(p);
   const at = (iso: string) => t(iso);
   assert.equal(dueKind(p, null, at('2026-12-05T10:15:00Z')), 'first');
   const fresh = file(POOL_A, { fromSec: w.fromSec, toSec: w.toSec, fetchedAt: '2026-12-05T10:15:00Z' });
-  assert.equal(dueKind(p, fresh, at('2026-12-05T12:00:00Z')), null);
+  assert.equal(dueKind(p, fresh, at('2026-12-05T11:00:00Z')), null);
+  assert.equal(dueKind(p, fresh, at('2026-12-05T11:20:00Z')), 'refresh', 'young windows refresh hourly');
+  assert.equal(dueKind(p, { ...fresh, fetchedAt: '2026-12-05T17:00:00Z' }, at('2026-12-05T19:00:00Z')), null, 'older windows every 3 h');
   assert.equal(dueKind(p, fresh, at('2026-12-05T13:15:00Z')), 'refresh');
   assert.equal(dueKind(p, fresh, w.toSec + FLAG_CANDLES.finalGraceSec), 'final');
   const fin = { ...fresh, final: true };

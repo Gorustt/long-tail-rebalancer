@@ -356,3 +356,39 @@ ol.plain li.tok small { overflow-wrap: anywhere; }
 /* A recorded decision older than an hour reads as history, not as today's answer. */
 .decision-old .decision { opacity: .62; }
 .decision-old .decision .verdict { filter: grayscale(1); }
+
+/* Strategy s1-v2: Buy now, wait, or skip */
+.tiny { font-size: 11.5px; line-height: 1.45; }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--green); text-decoration: underline; font-size: 13.5px; }
+#st-list .linkbtn { margin: 4px 0 12px; }
+.st-rows { display: grid; gap: 6px; margin: 0 0 8px; }
+.st-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); padding: 8px 12px; }
+.st-row.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink) inset; }
+.st-row i, .st-head i { position: relative; width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center; color: #fff; font: 600 11px var(--sans); font-style: normal; overflow: hidden; }
+.st-row i img, .st-head i img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.st-name { flex: 1; min-width: 0; }
+.st-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-name small { color: var(--ink3); font-size: 12px; }
+.st-card { margin: 4px 0 6px; }
+.st-head { display: flex; align-items: center; gap: 10px; }
+.st-head small { display: block; font-size: 12px; }
+.st-word { font: 700 30px/1.15 var(--serif); margin: 12px 0 4px; color: var(--ink2); }
+.st-word.a { color: var(--amber); }
+.st-word.g { color: var(--green); }
+.st-word.r { color: var(--red); }
+.st-line { font: 16px/1.45 var(--serif); margin: 6px 0 8px; }
+.st-checks { list-style: none; padding: 0; margin: 0 0 8px; font-size: 14px; }
+.st-checks li { padding: 3px 0; }
+.st-checks li.ok span { color: var(--green); font-weight: 700; }
+.st-checks li.bad span { color: var(--red); font-weight: 700; }
+.st-checks li.na span { color: var(--ink3); font-weight: 700; }
+.st-chart svg { width: 100%; height: auto; display: block; }
+.st-chart .ct { font: 10px var(--mono); fill: var(--ink3); }
+.st-box { margin: 0 0 10px; }
+.st-box .stats { margin: 0; }
+details.st-more { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 12px; }
+details.st-more > summary { cursor: pointer; font: 600 15px var(--sans); color: var(--ink2); margin-bottom: 10px; }
+@media (max-width: 720px) {
+  .st-box .stats { grid-template-columns: 1fr 1fr; }
+  .st-word { font-size: 26px; }
+}

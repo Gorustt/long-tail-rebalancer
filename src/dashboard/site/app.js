@@ -13,7 +13,7 @@
   'use strict';
 
   var RAW = 'https://raw.githubusercontent.com/gorustt/long-tail-rebalancer/guardian-data/snapshot/';
-  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run' };
+  var LIVE = { radar: '/api/radar', flags: '/api/flags', backtest: '/api/backtest', decisions: '/api/decisions', config: '/api/config', prices: '/api/prices', pages: '/api/pages', watch: '/api/watch', 'real-volume': '/api/real-volume', scoreboard: '/api/scoreboard', discovery: '/api/discovery', run: '/api/run', strategy: RAW + 'strategy.json' };
   var PRESETS = ['safe', 'balanced', 'degen'];
   var NAMES = { safe: 'Safe', balanced: 'Balanced', degen: 'Degen' };
   var MIN_N = 30;
@@ -1266,6 +1266,191 @@
 
   /* ---------- strategy ---------- */
   function loadStrategy() {
+    get('strategy').then(renderStrategy, function () {
+      $('st-list').innerHTML = errBox('Could not load the Strategy data. The collector writes it every 15 minutes.');
+      $('st-detail').innerHTML = ''; $('st-test').innerHTML = '';
+    });
+    loadPresetBlock();
+  }
+
+  /* Strategy s1-v2: Buy now, wait, or skip (scripts/strategy.ts). */
+  var ST_CLASS = { 'WAIT': 'a', 'BUY NOW': 'g', 'SKIP': 'r', 'NOT ENOUGH DATA': '', 'CHECKING': '', 'MISSED': '' };
+  var ST_WORD = { 'WAIT': 'Wait', 'BUY NOW': 'Buy now', 'SKIP': 'Skip', 'NOT ENOUGH DATA': 'Not enough data', 'CHECKING': 'Checking', 'MISSED': 'Not re-checked' };
+  function devnetTx(tx, label) { return tx ? '<a href="https://explorer.solana.com/tx/' + encodeURIComponent(tx) + '?cluster=devnet" target="_blank" rel="noopener">' + esc(label || 'devnet memo ↗') + '</a>' : ''; }
+  function b58(x) { return typeof x === 'string' && /^[1-9A-HJ-NP-Za-km-z]{32,48}$/.test(x); }
+  function minsLeft(iso) { return Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 60000)); }
+  function usd(x) {
+    if (!isNum(x)) return '—';
+    if (x >= 1e6) return '$' + n1(x / 1e6) + 'M';
+    if (x >= 1e3) return '$' + n1(x / 1e3) + 'k';
+    return '$' + Math.round(x);
+  }
+  function px(x) {
+    if (!isNum(x) || x <= 0) return '—';
+    if (x >= 1) return '$' + x.toFixed(2);
+    var d = Math.max(2, -Math.floor(Math.log10(x)) + 2);
+    return '$' + x.toFixed(Math.min(d, 12));
+  }
+  function renderStrategy(st) {
+    S.st = st;
+    if (!st || !st.locked) {
+      $('st-list').innerHTML = '<div class="card">Guardian is locking the Strategy rules ' + esc(st && st.rules ? st.rules.version : '') + ' on Solana devnet first. Verdicts start after that, so no rule can be tuned to the results.</div>';
+      $('st-detail').innerHTML = ''; $('st-test').innerHTML = '<div class="card muted small">Nothing computed before the lock.</div>';
+      return;
+    }
+    var toks = st.tokens || [];
+    if (!toks.length) {
+      $('st-list').innerHTML = '<div class="card">No token flagged since the rules were locked ' + esc(fmtTime(st.rules.lockedAt)) + '. The next flag shows here with a 30-minute wait.</div>';
+      $('st-detail').innerHTML = '';
+    } else {
+      var pick = toks.filter(function (t) { return t.episode === S.stSel; })[0] || toks.filter(function (t) { return t.state === 'WAIT'; })[0] || toks.filter(function (t) { return t.state === 'BUY NOW'; })[0] || toks[0];
+      S.stSel = pick.episode;
+      var shown = S.stAll ? toks : toks.slice(0, 6);
+      $('st-list').innerHTML = '<div class="st-rows">' + shown.map(function (t) {
+        var when = t.state === 'WAIT' ? '<span data-until="' + esc(t.waitEndsAt) + '">re-check in ' + minsLeft(t.waitEndsAt) + ' min</span>' : 'flagged ' + esc(ago(t.flagAt));
+        return '<button type="button" class="st-row' + (t.episode === pick.episode ? ' on' : '') + '" data-ep="' + esc(t.episode) + '">' + avatar(t) +
+          '<span class="st-name"><b>' + esc(tokName(t)) + '</b><small>' + when + '</small></span><span class="pill ' + (ST_CLASS[t.state] || '') + '">' + esc(ST_WORD[t.state] || t.state) + '</span></button>';
+      }).join('') + '</div>' +
+        (toks.length > 6 ? '<button type="button" class="linkbtn" id="st-all">' + (S.stAll ? 'Show fewer' : 'Show all ' + toks.length + ' from the last 24 h') + '</button>' : '');
+      document.querySelectorAll('#st-list .st-row').forEach(function (b) {
+        b.addEventListener('click', function () { S.stSel = b.getAttribute('data-ep'); renderStrategy(S.st); $('st-detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+      });
+      if ($('st-all')) $('st-all').addEventListener('click', function () { S.stAll = !S.stAll; renderStrategy(S.st); });
+      renderStDetail(pick, st);
+    }
+    renderStTest(st);
+    if (!S.stTimer) S.stTimer = setInterval(function () {
+      document.querySelectorAll('[data-until]').forEach(function (el) {
+        var m = minsLeft(el.getAttribute('data-until'));
+        el.textContent = m > 0 ? 're-check in ' + m + ' min' : 're-check at the next cycle';
+      });
+    }, 30000);
+  }
+  function stChecksHtml(t) {
+    if (!t.checks || !t.checks.length) return '';
+    return '<ul class="st-checks">' + t.checks.map(function (c) {
+      var icon = c.ok === true ? '✓' : c.ok === false ? '✗' : '?';
+      return '<li class="' + (c.ok === true ? 'ok' : c.ok === false ? 'bad' : 'na') + '"><span aria-hidden="true">' + icon + '</span> ' + esc(c.text) + '</li>';
+    }).join('') + '</ul>';
+  }
+  function renderStDetail(t, st) {
+    var name = esc(tokName(t));
+    var cls = ST_CLASS[t.state] || '';
+    var line;
+    if (t.state === 'WAIT') {
+      line = 'Guardian flagged ' + name + ' at ' + esc(fmtTime(t.flagAt, { timeOnly: true })) + '. Don\'t buy yet: it checks again at the first cycle after ' + esc(fmtTime(t.waitEndsAt, { timeOnly: true })) +
+        ' (<span data-until="' + esc(t.waitEndsAt) + '">re-check in ' + minsLeft(t.waitEndsAt) + ' min</span>). It will look for: price at or above the flag price, liquidity not down more than 10%, and at least as many buys as sells in the last 30 minutes.';
+    } else if (t.state === 'BUY NOW') {
+      var stale = t.buyValidUntil && Date.parse(t.buyValidUntil) < Date.now();
+      line = 'All three checks passed at ' + esc(fmtTime(t.checkAt, { timeOnly: true })) + '. ' + (stale ? 'That was over 2 hours ago, so treat it as old: prices move fast.' : 'Good until ' + esc(fmtTime(t.buyValidUntil, { timeOnly: true })) + '.') + ' Still size small: rugs can come later.';
+    } else if (t.state === 'SKIP') {
+      line = 'Guardian re-checked ' + name + ' at ' + esc(fmtTime(t.checkAt, { timeOnly: true })) + ' and it failed. Skip it.';
+    } else if (t.lowConfidence) {
+      line = 'Guardian flagged ' + name + ' on thin data (confidence under 50%), so it won\'t call it: no wait, no re-check, not counted in the test.';
+    } else if (t.state === 'NOT ENOUGH DATA') {
+      line = 'Guardian re-checked ' + name + ' but a number it needs was missing, so it won\'t call it. Missing data is never a pass.';
+    } else if (t.state === 'MISSED') {
+      line = 'No collector cycle ran in time to re-check ' + name + ', so there is no verdict. It is left out of the test.';
+    } else {
+      line = 'The 30 minutes are up. Guardian checks ' + name + ' at the next cycle (every 15 minutes).';
+    }
+    var r = t.read;
+    var facts = r ? '<div class="small muted">Read ' + esc(fmtTime(r.at, { timeOnly: true })) + ': price ' + esc(px(r.priceUsd)) + ' (flag ' + esc(px(t.flagPrice)) + '), liquidity ' + esc(usd(r.liquidityUsd)) + ' (flag ' + esc(usd(t.flagLiquidity)) + '), ' +
+      (isNum(r.buys) ? esc(r.buys) + ' buys / ' + esc(r.sells) + ' sells in 30 min' : 'buys/sells n/a') + '. Source: GET /onchain/networks/solana/pools/{pool}, CoinGecko API.</div>' : '';
+    var links = (b58(t.pool) ? '<a href="https://www.geckoterminal.com/solana/pools/' + encodeURIComponent(t.pool) + '" target="_blank" rel="noopener">Pool on GeckoTerminal ↗</a>' : '') +
+      (S.radar && S.radar.tokens.some(function (x) { return x.mint === t.mint; }) ? ' · <button type="button" class="linkbtn" id="st-open">Token page</button>' : '');
+    var receipt = t.verdictN ? 'Verdict #' + esc(t.verdictN) + ' in Guardian\'s hash-chained verdict log' + (st.chain && st.chain.anchor ? '; log anchored on devnet ' + esc(fmtTime(st.chain.anchor.at, { timeOnly: true })) + ' (' + esc(st.chain.anchor.n) + ' verdicts) · ' + devnetTx(st.chain.anchor.tx) : '; anchored on devnet within the hour') + '.' : '';
+    $('st-detail').innerHTML = '<div class="card st-card">' +
+      '<div class="st-head">' + avatar(t) + '<div><b>' + name + '</b><small class="muted">' + esc((t.presets || []).map(function (p) { return NAMES[p] || p; }).join(', ')) + ' flagged ' + esc(fmtTime(t.flagAt)) + '</small></div></div>' +
+      '<div class="st-word ' + cls + '">' + esc(ST_WORD[t.state] || t.state) + '</div>' +
+      '<p class="st-line">' + line + '</p>' + stChecksHtml(t) + facts +
+      '<p class="tiny muted">Guardian\'s decision (rules ' + esc(st.rules.version) + ') on CoinGecko data, not a CoinGecko field. Simulation only, not advice.' + (receipt ? ' ' + receipt : '') + '</p>' +
+      (links ? '<div class="small">' + links + '</div>' : '') +
+      '</div>' +
+      '<h3>Price since the flag</h3>' + stChart(t) +
+      '<h3>Who bought cheaper than you <span class="pill">context, not tested</span></h3>' + stTraders(t);
+    if ($('st-open')) $('st-open').addEventListener('click', function () { openDrawer(t.mint); });
+  }
+  function stChart(t) {
+    var c = (t.candles || []).filter(function (k) { return k[2] > 0 && k[3] > 0; });
+    if (c.length < 2) return '<div class="card muted small">The 5-minute candles for this pool arrive within the hour: the collector stores them for every flag.</div>';
+    var W = 600, H = 220, padL = 6, padR = 58, padT = 10, padB = 22;
+    var t0 = c[0][0], t1 = Math.max(c[c.length - 1][0] + 300, Date.parse(t.waitEndsAt) / 1000 + 300);
+    var lo = Infinity, hi = 0;
+    c.forEach(function (k) { lo = Math.min(lo, k[3]); hi = Math.max(hi, k[2]); });
+    if (isNum(t.flagPrice) && t.flagPrice > 0) { lo = Math.min(lo, t.flagPrice); hi = Math.max(hi, t.flagPrice); }
+    if (hi <= lo) hi = lo * 1.01;
+    var L = Math.log, ll = L(lo), lh = L(hi);
+    var x = function (sec) { return padL + (sec - t0) / (t1 - t0) * (W - padL - padR); };
+    var y = function (p) { return padT + (lh - L(p)) / (lh - ll) * (H - padT - padB); };
+    var bw = Math.max(1.5, Math.min(8, (W - padL - padR) / ((t1 - t0) / 300) * 0.7));
+    var g = c.map(function (k) {
+      var up = k[4] >= k[1], col = up ? 'var(--green)' : 'var(--red)', cx = x(k[0] + 150);
+      var yo = y(k[1]), yc = y(k[4]);
+      return '<line x1="' + cx.toFixed(1) + '" x2="' + cx.toFixed(1) + '" y1="' + y(k[2]).toFixed(1) + '" y2="' + y(k[3]).toFixed(1) + '" stroke="' + col + '" stroke-width="1"/>' +
+        '<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + Math.min(yo, yc).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, Math.abs(yc - yo)).toFixed(1) + '" fill="' + col + '"/>';
+    }).join('');
+    var fx = x(Date.parse(t.flagAt) / 1000), wx = x(Date.parse(t.waitEndsAt) / 1000);
+    var marks = '<line x1="' + fx.toFixed(1) + '" x2="' + fx.toFixed(1) + '" y1="' + padT + '" y2="' + (H - padB) + '" stroke="var(--ink)" stroke-dasharray="3 3"/><text x="' + (fx + 3).toFixed(1) + '" y="' + (H - 8) + '" class="ct">Flagged</text>' +
+      (wx < W - padR ? '<line x1="' + wx.toFixed(1) + '" x2="' + wx.toFixed(1) + '" y1="' + padT + '" y2="' + (H - padB) + '" stroke="var(--amber)" stroke-dasharray="3 3"/><text x="' + (wx + 3).toFixed(1) + '" y="' + (padT + 10) + '" class="ct">Re-check</text>' : '');
+    if (isNum(t.flagPrice) && t.flagPrice > 0) {
+      var fy = y(t.flagPrice);
+      marks += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + fy.toFixed(1) + '" y2="' + fy.toFixed(1) + '" stroke="var(--ink3)" stroke-dasharray="2 4"/><text x="' + (W - padR + 4) + '" y="' + (fy + 4).toFixed(1) + '" class="ct">flag price</text>';
+    }
+    var tt = t.topTraders;
+    if (tt && tt.traders) {
+      tt.traders.filter(function (w) { return w.balance > 0 && isNum(w.avgBuyUsd) && w.avgBuyUsd > 0; }).forEach(function (w) {
+        var yy = y(Math.min(hi, Math.max(lo, w.avgBuyUsd)));
+        marks += '<circle cx="' + (W - padR + 8) + '" cy="' + yy.toFixed(1) + '" r="3" fill="var(--ink2)" opacity=".7"><title>A top trader\'s average buy ' + esc(px(w.avgBuyUsd)) + '</title></circle>';
+      });
+    }
+    var axis = '<text x="' + (W - padR + 4) + '" y="' + (padT + 8) + '" class="ct">' + esc(px(hi)) + '</text><text x="' + (W - padR + 4) + '" y="' + (H - padB) + '" class="ct">' + esc(px(lo)) + '</text>';
+    return '<div class="card st-chart"><svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="5-minute price candles since one hour before the flag, log scale">' + g + marks + axis + '</svg>' +
+      '<p class="tiny muted">5-minute candles, log scale; dots on the right are where top traders who still hold bought on average. Source: GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5, CoinGecko API' + (t.candlesFetchedAt ? ', read ' + esc(fmtTime(t.candlesFetchedAt, { timeOnly: true })) : '') + '.</p></div>';
+  }
+  function stTraders(t) {
+    var s = t.topTraders;
+    if (!s) return '<div class="card muted small">' + (t.state === 'SKIP' || t.state === 'MISSED' || t.lowConfidence ? 'Not read for tokens Guardian skipped or could not call.' : 'Guardian reads the top traders within the next cycle.') + '</div>';
+    if (!s.counted) return '<div class="card muted small">CoinGecko returned no top traders for this token yet.</div>';
+    var head = s.holdingBelowNow > 0
+      ? s.holdingBelowNow + ' of the top ' + s.counted + ' wallets still hold tokens they bought cheaper than now' + (isNum(s.medianMultiple) ? ', a median ' + n1(s.medianMultiple) + '× lower' : '') + '. Together they hold about ' + usd(s.heldAtProfitUsd) + ' at today\'s price that they could sell into you.'
+      : s.stillHolding + ' of the top ' + s.counted + ' wallets still hold, and none bought cheaper than now.';
+    var rows = s.traders.slice(0, 5).map(function (w) {
+      var addr = shortMint(w.address);
+      var a = w.explorerUrl ? '<a href="' + esc(w.explorerUrl) + '" target="_blank" rel="noopener">' + esc(addr) + '</a>' : esc(addr);
+      return '<div class="kvrow"><span>' + a + '</span><b>' + esc(w.balance > 0 ? 'holds, avg buy ' + px(w.avgBuyUsd) : 'sold out') + '</b></div>';
+    }).join('');
+    return '<div class="card"><p class="st-line" style="margin-top:0">' + esc(head) + '</p>' + rows +
+      '<p class="tiny muted">Top traders by PnL from GET /onchain/networks/solana/tokens/{mint}/top_traders, CoinGecko API, read ' + esc(fmtTime(s.at, { timeOnly: true })) + (s.botsLeftOut ? '; ' + s.botsLeftOut + ' bot wallet' + (s.botsLeftOut === 1 ? '' : 's') + ' (over 1,500 trades) left out' : '') + '. No wallet is labelled smart money. This is context, not part of the verdict.</p></div>';
+  }
+  function stBox(b, title, note) {
+    if (!b) return '';
+    var early = b.tooEarly;
+    var rug = b.rugsE0 ? b.rugsDodged + ' of ' + b.rugsE0 : '—';
+    var run = b.runsE0 ? b.runsMissed + ' of ' + b.runsE0 : '—';
+    var med = isNum(b.medianDiff) ? (b.medianDiff > 0 ? '+' : '') + n1(b.medianDiff) + ' pts' : '—';
+    var ci = b.diffCi ? '95% CI ' + n1(b.diffCi[0]) + ' to ' + n1(b.diffCi[1]) : 'no interval yet';
+    var status = early
+      ? '<div class="banner" style="margin:0 0 10px"><b>' + esc(b.resolved) + ' of ' + MIN_N + ' resolved, too early to call.</b> ' + esc(b.open) + ' still inside their 24 hours' + (b.unscored ? ', ' + esc(b.unscored) + ' without usable candles' : '') + '.</div>'
+      : '';
+    return '<div class="card st-box"><b>' + esc(title) + '</b><p class="tiny muted" style="margin:2px 0 10px">' + esc(note) + '</p>' + status +
+      '<div class="stats">' +
+      stat('Resolved tokens', b.resolved, b.open + ' still open') +
+      stat('Rugs dodged', rug, 'rugs after buying at the flag that waiting skipped' + (b.dodgeCi && b.rugsE0 ? ' · 95% CI ' + Math.round(b.dodgeCi[0]) + '–' + Math.round(b.dodgeCi[1]) + '%' : '')) +
+      stat('Runs missed', run, '2× runs after the flag that waiting skipped') +
+      stat('Waiting vs buying at once', med, 'median per token, after costs · ' + ci) +
+      '</div></div>';
+  }
+  function renderStTest(st) {
+    var bt = st.backtest;
+    if (!bt) { $('st-test').innerHTML = ''; return; }
+    var rules = 'Rules ' + esc(st.rules.version) + ' locked on Solana devnet ' + esc(fmtTime(st.rules.lockedAt)) + ' before any result was computed · ' + devnetTx(st.rules.lockTx, 'memo ↗');
+    $('st-test').innerHTML = '<p class="muted small" style="margin-top:-4px">Each token is tested twice on the same 5-minute candles: buy $' + esc(bt.positionUsd) + ' at the flag, or follow Guardian\'s verdict (a skip keeps the cash at 0%). Both sell at the rug line (−80% within 6 h) or after 24 h, with ' + esc(bt.costPct) + '% round-trip costs.</p>' +
+      stBox(bt.live, 'Live verdicts', 'Tokens flagged after the lock, re-checked live at 30 minutes.') +
+      stBox(bt.replay, 'Replay of earlier flags (labelled)', bt.replay && bt.replay.label ? bt.replay.label + '.' : '') +
+      '<p class="tiny muted">' + rules + '. Under ' + MIN_N + ' resolved tokens the numbers are shown as counts only. Candles: GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=5, CoinGecko API.</p>';
+  }
+  function loadPresetBlock() {
     $('preset-seg').innerHTML = PRESETS.map(function (p) { return '<button type="button" data-p="' + p + '"' + (p === S.preset ? ' class="on"' : '') + '>' + NAMES[p] + '</button>'; }).join('');
     document.querySelectorAll('#preset-seg button').forEach(function (b) {
       b.addEventListener('click', function () { S.preset = b.getAttribute('data-p'); store('preset', S.preset); loadStrategy(); if (S.radar) { renderRadar(); renderTry(S.radar); } });
