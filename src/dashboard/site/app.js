@@ -1407,6 +1407,17 @@
     get('pages').then(function (pp) { var pg = pp && pp.pages && pp.pages[mint]; if (pg && $('drawer-root').firstChild) renderDrawer(t, pg); }, function () {});
   }
   /** The token page's key numbers, each said as what it means for a buyer. Facts only; nothing is re-scored. */
+  /* Token-2022 trap scan t22-v1 (scripts/token2022.ts): traps are a danger, a fee is flagged. */
+  function t22Html(t) {
+    var x = t.token2022;
+    if (!x) return '';
+    var li = [];
+    (x.traps || []).forEach(function (tr) { li.push('<li class="down">' + esc(tr) + '</li>'); });
+    if (x.fee) li.push('<li class="' + (x.fee.bps > 0 ? 'down' : '') + '">' + esc('Transfer fee ' + (x.fee.bps / 100) + '% on every transfer, including sells; ' + (x.fee.authority ? x.fee.authority.slice(0, 4) + '…' + x.fee.authority.slice(-4) + ' can change it' : 'nobody can change it')) + '</li>');
+    (x.notes || []).forEach(function (n) { li.push('<li>' + esc(n) + '</li>'); });
+    if (!x.unchecked && !(x.traps || []).length) li.unshift('<li>No trap extension found' + (x.extensions && x.extensions.length ? ' (has: ' + esc(x.extensions.slice(0, 4).join(', ')) + ')' : '') + '.</li>');
+    return '<h3>Token-2022 check</h3><ul class="plain">' + li.join('') + '</ul><p class="srcline">Read from the token mint with Solana RPC.</p>';
+  }
   function plainFacts(t, pool, age) {
     var out = [];
     var liq = pool ? pool.reserveUsd : t.liquidityUsd;
@@ -1452,7 +1463,7 @@
       '<div><small>Safety</small>' + scoreHtml(t.safety, t.safetyConfidence, danger) + '</div><div><small>Upside</small>' + scoreHtml(t.opportunity, t.opportunityConfidence, false) + '</div></div>' + plainFacts(t, pool, age) +
       (pool ? '' : '<p class="srcline">Price, liquidity and age from the radar snapshot at ' + esc(fmtTime(t.ts)) + ' (GeckoTerminal via CoinGecko API).</p>') +
       (pool ? windowsHtml(pool) : '') +
-      securityHtml(t) + holdersHtml(t, pg) + rvSlot(t.mint) + gtHtml(t.info) +
+      securityHtml(t) + t22Html(t) + holdersHtml(t, pg) + rvSlot(t.mint) + gtHtml(t.info) +
       '<h3>Guardian presets</h3>' +
       PRESETS.map(function (p) {
         var pv = (t.presets || {})[p] || {};
