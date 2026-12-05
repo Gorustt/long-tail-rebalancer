@@ -46,3 +46,31 @@ collector starts after this workflow is on `main`.
 
 The radar's own quota guard applies unchanged: it slows the cycle
 above 70% of the monthly CoinGecko credit and hard-stops at 80%.
+
+## Demo key
+
+With a free Demo key, set the variable `COINGECKO_API_TIER` to `demo`.
+The collector then runs once every 6 hours (00, 06, 12 and 18 UTC)
+instead of every 15 minutes, because a Demo key has 10,000 calls a
+month and one cycle uses about 80. Demo data also has no holder data,
+so most decisions read "Not enough data". The free hackathon Analyst
+key (set `pro`) gives full data at the normal 15-minute pace.
+
+## Running the radar on your own machine instead
+
+If the CoinGecko key lives on your own machine and not in the repo
+secrets, run the radar there and publish each cycle to the same
+branch:
+
+```bash
+bash scripts/seed-data-branch.sh state   # once, creates guardian-data
+npm run radar                            # one radar cycle (your usual loop)
+bash scripts/sync-data-branch.sh state   # after each cycle
+```
+
+`sync-data-branch.sh` verifies the local flag hash chain, refuses
+unless every row already on `guardian-data` is still there unchanged
+(append-only), copies only the radar logs, scans for secrets, exports
+the Snapshot and pushes without force. Use one writer at a time:
+while `COINGECKO_API_KEY` is not set as a repo secret, the Actions
+collector skips every run, so the two never write at once.
