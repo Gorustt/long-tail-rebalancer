@@ -132,23 +132,15 @@
       '#watch-root a{color:var(--green,#4E9A2E)}',
       '#watch-root .gw-foot{color:var(--gw-muted);font-size:12px;text-align:center;margin:8px 0 20px}',
       '@media (max-width:560px){#watch-root .gw-grid{grid-template-columns:1fr 1fr}}',
-      '#gw-toasts{position:fixed;right:16px;bottom:16px;z-index:9999;display:flex;flex-direction:column;gap:8px;width:min(360px,calc(100vw - 32px));pointer-events:none;font-family:var(--sans,system-ui,sans-serif)}',
-      '#gw-toasts .gw-toast{pointer-events:auto;background:var(--panel,#FBF9F4);color:var(--ink,#2A2925);border:1px solid var(--line,#E2DDD0);border-left:4px solid var(--amber,#A8741A);border-radius:12px;box-shadow:0 8px 24px rgba(42,41,37,.14);padding:12px 12px 10px;animation:gw-in .22s ease-out}',
+      '#gw-toasts{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:9999;width:min(420px,calc(100vw - 32px));pointer-events:none;font-family:var(--sans,system-ui,sans-serif)}',
+      '#gw-toasts .gw-toast{pointer-events:auto;display:flex;align-items:center;gap:8px;background:var(--panel,#FBF9F4);color:var(--ink,#2A2925);border:1px solid var(--line,#E2DDD0);border-left:4px solid var(--amber,#A8741A);border-radius:10px;box-shadow:0 4px 14px rgba(42,41,37,.12);padding:6px 10px;font-size:13px;line-height:1.3;cursor:pointer;animation:gw-in .2s ease-out}',
       '#gw-toasts .gw-toast.gw-t-exit{border-left-color:var(--red,#B4452F)}',
-      '#gw-toasts .gw-t-top{display:flex;align-items:center;gap:8px}',
-      '#gw-toasts .gw-t-sym{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
-      '#gw-toasts .gw-t-x{border:0;background:none;color:var(--muted,var(--ink3,#8A877D));font-size:18px;line-height:1;cursor:pointer;padding:0 2px}',
-      '#gw-toasts .gw-t-why{font-size:13px;margin:6px 0 0;line-height:1.4;overflow-wrap:anywhere}',
-      '#gw-toasts .gw-t-lab{font-size:11px;color:var(--muted,var(--ink3,#8A877D));margin-top:4px}',
-      '#gw-toasts .gw-t-q{font-size:13px;margin:6px 0 0;padding:8px;border-radius:8px;background:var(--bg,#F5F2EA)}',
-      '#gw-toasts .gw-t-act{display:flex;gap:8px;margin-top:8px}',
-      '#gw-toasts .gw-t-act button{font:inherit;font-size:13px;font-weight:600;border-radius:8px;padding:6px 10px;cursor:pointer;border:1px solid var(--line,#E2DDD0);background:var(--panel,#FBF9F4);color:var(--ink,#2A2925)}',
-      '#gw-toasts .gw-t-act button.gw-t-main{background:var(--green,#4E9A2E);border-color:var(--green,#4E9A2E);color:#fff}',
-      '#gw-toasts .gw-badge{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:2px 8px}',
+      '#gw-toasts .gw-t-sym{font-weight:600;white-space:nowrap}',
+      '#gw-toasts .gw-t-why{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted,var(--ink3,#6F6C63))}',
+      '#gw-toasts .gw-badge{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:1px 7px;white-space:nowrap}',
       '#gw-toasts .gw-exit{background:var(--red-bg,#F6E2DC);color:var(--red,#B4452F)}',
       '#gw-toasts .gw-warn{background:var(--amber-bg,#F5EBD6);color:var(--amber,#A8741A)}',
-      '@keyframes gw-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}',
-      '@media (max-width:760px){#gw-toasts{left:16px;right:16px;width:auto;bottom:calc(76px + env(safe-area-inset-bottom,0px))}}',
+      '@keyframes gw-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}',
       '@media (prefers-reduced-motion:reduce){#gw-toasts .gw-toast{animation:none}}'
     ].join('\n');
     document.head.appendChild(s);
@@ -372,19 +364,23 @@
     }).length;
   }
 
+  /** One small line: verdict word, token, short reason. Tap opens the Wallet. */
   function toastHtml(t) {
     var lvl = LEVEL[t.level] || LEVEL.WARN;
-    return '<div class="gw-t-top"><span class="gw-badge ' + lvl.cls + '">' + lvl.label + '</span>' +
+    return '<span class="gw-badge ' + lvl.cls + '">' + lvl.label + '</span>' +
       '<span class="gw-t-sym">' + esc(t.symbol) + '</span>' +
-      '<button class="gw-t-x" type="button" aria-label="Dismiss" data-t="x">×</button></div>' +
-      '<p class="gw-t-why">' + esc(t.why) + (t.more ? ' <span class="gw-t-lab">' + esc(t.more) + '</span>' : '') + '</p>' +
-      '<div class="gw-t-lab">' + esc(t.label) + '</div>' +
-      '<div class="gw-t-q" data-t="q" hidden>' + esc(t.quote || '') + '</div>' +
-      '<div class="gw-t-act">' + (t.quote ? '<button type="button" class="gw-t-main" data-t="quote">Sell price</button>' : '') +
-      '<button type="button" data-t="open"' + (t.quote ? '' : ' class="gw-t-main"') + '>Open Wallet</button></div>';
+      '<span class="gw-t-why">' + esc(t.why) + '</span>';
   }
 
   var shownKeys = {};
+  /** The one pop-up to show from a list: a Get out before a Careful. */
+  function worst(list) {
+    list = list || [];
+    for (var i = 0; i < list.length; i++) if (list[i].level === 'EXIT') return list[i];
+    return list[0] || null;
+  }
+  var TOAST_MS = 4000;
+  /** Small, brief, one at a time, at the top edge; never covers the chat box or the bottom menu. */
   function showToast(t) {
     if (typeof document === 'undefined' || !t || shownKeys[t.key]) return;
     shownKeys[t.key] = true;
@@ -397,27 +393,17 @@
       box.setAttribute('aria-live', 'polite');
       document.body.appendChild(box);
     }
+    while (box.firstChild) box.removeChild(box.firstChild);
     var el = document.createElement('div');
     el.className = 'gw-toast' + (t.level === 'EXIT' ? ' gw-t-exit' : '');
     el.innerHTML = toastHtml(t);
-    var timer = null;
-    function close() { if (timer) clearTimeout(timer); if (el.parentNode) el.parentNode.removeChild(el); }
-    el.addEventListener('click', function (ev) {
-      var b = ev.target && ev.target.closest ? ev.target.closest('[data-t]') : null;
-      if (!b) return;
-      var k = b.getAttribute('data-t');
-      if (k === 'x') close();
-      if (k === 'quote') {
-        var q = el.querySelector('[data-t="q"]');
-        if (q) q.hidden = !q.hidden;
-        if (timer) { clearTimeout(timer); timer = null; }
-      }
-      if (k === 'open') { root.location.hash = '#wallet'; close(); }
-    });
-    box.insertBefore(el, box.firstChild);
-    while (box.children.length > 3) box.removeChild(box.lastChild);
-    if (t.level !== 'EXIT') timer = setTimeout(close, 12000);
+    el.title = t.label || '';
+    var timer = setTimeout(close, TOAST_MS);
+    function close() { clearTimeout(timer); if (el.parentNode) el.parentNode.removeChild(el); }
+    el.addEventListener('click', function () { root.location.hash = '#wallet'; close(); });
+    box.appendChild(el);
   }
+
 
   var poller = { get: null, timer: null, started: false, last: null };
   /* ---------- Your list: tokens added from Radar's Watch button ---------- */
@@ -711,15 +697,20 @@
       poller.last = w;
       var lastSeen = store('local', LAST_KEY);
       var demoShown = !!store('session', DEMO_KEY);
-      var plan = planToasts(w, lastSeen, demoShown, Date.now());
-      plan.forEach(showToast);
-      if (plan.length) store('session', DEMO_KEY, '1');
+      // Alerts on the Practice list (Guardian's own watch) only raise
+      // the Wallet badge; a pop-up is for tokens the visitor watches,
+      // and never on the first load of a visit.
+      var first = !poller.seenOnce;
+      poller.seenOnce = true;
+      void demoShown;
       markWalletTab(recentAlertCount(w, Date.now()));
       var newest = (w.alerts || [])[0];
       if (newest && newest.ts && (!lastSeen || String(newest.ts) > String(lastSeen))) store('local', LAST_KEY, String(newest.ts));
       if (!mineLoad().tokens.length) return;
       return loadMineData(g).then(function (d) {
-        if (d.radar || d.pages) updateMine(d.radar, w.rules, d.pages).forEach(showToast);
+        if (!d.radar && !d.pages) return;
+        var mine = updateMine(d.radar, w.rules, d.pages);
+        if (!first) showToast(worst(mine));
       });
     }, function () { /* offline: try again on the next tick */ });
   }
@@ -798,7 +789,7 @@
     return load.then(function (w) {
       if (!w || !mineLoad().tokens.length) return w;
       return loadMineData(g).then(function (d) {
-        if (d.radar || d.pages) updateMine(d.radar, w.rules, d.pages).forEach(showToast);
+        if (d.radar || d.pages) showToast(worst(updateMine(d.radar, w.rules, d.pages)));
         return w;
       }, function () { return w; });
     }).then(function (w) {
