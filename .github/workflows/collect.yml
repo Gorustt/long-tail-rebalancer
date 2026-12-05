@@ -25,6 +25,8 @@
 #   SOLANA_MAINNET_RPC_URL optional. A read-only mainnet RPC URL for
 #                          the Safety reads; default is the public one.
 # Variable (optional): COINGECKO_API_TIER = pro | demo (unset = auto).
+#   Set it to demo for a free Demo key: the collector then runs every
+#   6 hours instead of every 15 minutes, to stay inside 10,000 calls a month.
 #
 # The data branch must exist before scheduled runs collect anything
 # (so a fresh chain never starts by accident on top of older data).
@@ -61,13 +63,29 @@ jobs:
         id: gate
         env:
           CG_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          CG_TIER: ${{ vars.COINGECKO_API_TIER }}
+          EVENT: ${{ github.event_name }}
         run: |
           if [ -z "$CG_KEY" ]; then
             echo "::notice::COINGECKO_API_KEY secret is not set — nothing collected this run."
             echo "ok=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "ok=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          # A free Demo key has 10,000 calls a month; one cycle uses
+          # about 80. Every 15 minutes would use it up in two days, so
+          # on Demo the collector runs once every 6 hours (4 cycles a
+          # day, about 9,600 calls a month, still behind the 70% quota
+          # guard). A manual run always goes ahead.
+          tier=$(printf '%s' "$CG_TIER" | tr '[:upper:]' '[:lower:]')
+          if [ "$tier" = 'demo' ] && [ "$EVENT" = 'schedule' ]; then
+            h=$(date -u +%H); m=$(date -u +%M)
+            if [ $((10#$h % 6)) -ne 0 ] || [ $((10#$m)) -ge 15 ]; then
+              echo "::notice::Demo key: this slot is skipped (runs at 00, 06, 12 and 18 UTC)."
+              echo "ok=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout code
         if: steps.gate.outputs.ok == 'true'
