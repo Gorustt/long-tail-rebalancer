@@ -90,9 +90,13 @@ export interface RadarConfig {
   /**
    * Decision limits (P4). LOCKED 2026-12-05 by owner approval:
    * Safe 1% / Balanced 2% / Degen 5%. Versioned separately
-   * (d1-v1) from the radar thresholds (p2-v2) so locking them
+   * (d1-v2) from the radar thresholds (p2-v2) so locking them
    * never re-opens the radar config — the radar version stays
-   * p2-v2, and a decision record carries both (p2-v2/d1-v1).
+   * p2-v2, and a decision record carries both (p2-v2/d1-v2).
+   * d1-v2 adds the low-confidence guard (owner approval
+   * 2026-12-05): Safety or Opportunity confidence below 50
+   * means the verdict is 'Not enough data', never an allow,
+   * unless a real danger is measured (which still blocks).
    */
   decision: {
     version: string;
@@ -225,7 +229,7 @@ export const DEFAULT_RADAR_CONFIG: RadarConfig = {
   },
   flags: { cooldownHours: 24 },
   decision: {
-    version: 'd1-v1',
+    version: 'd1-v2',
     priceImpactLimitsPct: { safe: 1, balanced: 2, degen: 5 },
   },
 };

@@ -87,6 +87,9 @@ set -a; source .env; set +a
 npm run radar
 ```
 
+First radar cycle takes ~8-10 min on a Demo key (the Demo transport
+paces at 1 call per 6s) and ~4 min on an Analyst key.
+
 You should see a table of scored tokens, then:
 
 ```
@@ -262,7 +265,7 @@ cycle, and is also Analyst-only. The legacy rebalancer agent
 ## How we measure
 
 The radar and the measurement rules are locked (`config/radar.json`,
-version `p2-v2` for the radar thresholds, `d1-v1` for the decision
+version `p2-v2` for the radar thresholds, `d1-v2` for the decision
 limits) and are not changed after seeing data.
 
 | Preset | Opportunity ≥ | Safety ≥ | Simulated size | Take profit | Stop loss | Timeout |
@@ -292,13 +295,48 @@ limits) and are not changed after seeing data.
   confidence. Below 50% the token is labelled **"Low confidence ·
   not enough data"**. Metrics are split per confidence group
   (<50% vs ≥50%), and per scoring depth (full vs light).
+- **Low-confidence guard (d1-v2)**: when Safety or Opportunity
+  confidence is below 50%, the decision is **Not enough data** —
+  never an allow — and the card lists what was not checked. A
+  measured danger still blocks.
 - **Small samples**: when N < 30 the UI shows **"Collecting data ·
   N=…"** and no percentage. No number is typed by hand.
 
 ### Backtest results
 
-TODO — filled after P5 (backtest + simulation P&L, 10–11 Dec 2026).
-No backtest numbers are claimed here until they are measured.
+Measured 2026-12-05 10:25 WIB with `npm run backtest` (reproducible:
+it reads `state/flags`, `state/outcomes`, `state/universe` and
+verifies the flag hash chain first — chain PASS, 73 flag rows).
+Window 01:25–10:25 WIB, 4,579 universe rows, 165 outcome rows.
+Latest outcomes: RUN 5 · RUG 12 · PENDING 52 · EXPIRED 0.
+N < 30 shows "Collecting data" and no percentage, per the locked
+rule. Light scoring: 0 flags in the live log (Analyst = full).
+
+| Preset | N flags | N resolved | Precision (RUN rate) | Median lead | Late | RUGs avoided | False blocks |
+|---|---|---|---|---|---|---|---|
+| Safe | 7 | 2 | Collecting data · N=7 | 95 min (1 RUN) | 0 | 0 | 0 |
+| Balanced | 19 | 5 | Collecting data · N=19 | 50 min (2 RUNs) | 0 | 0 | 0 |
+| Degen | 46 | 10 | 20.0% | 50 min (2 RUNs) | 0 | 0 | 0 |
+
+Recall: 22 universe RUNs (2x in 24h), 1 flagged before the
+crossing — Collecting data · N=22. Random baseline 4.1% (n=73,
+seeded); CoinGecko trending baseline Collecting data · N=29.
+
+Low-confidence Degen flags that later RUGged: 8 — every one RUGged
+within 5–6 minutes of the flag (Jesus, wind, FLOBSTR, QEPE,
+Organic, GTAVI, P=NIS ×2). All 8 had Safety or Opportunity
+confidence below 50: under d1-v2 the chat refuses these as
+"Not enough data" instead of allowing them.
+
+BB84: flagged 01:25 WIB (Balanced + Degen; Safe blocked), Safety
+80 (conf 50), Opportunity 70.8 (conf 75), outcome PENDING, peak
+1.1x, late=false. "Caught early" not established — the +24h
+window closes ~01:25 WIB 6 Dec.
+
+Quota: 3,720 / 500,000 credits used this month (0.7%). Projected
+monthly 48.0% at the measured flag rate (194.7/day, first hours
+include the initial backlog) and 45.4% at the 160/day design
+figure — both under the 70% cap.
 
 ## Safety & keys
 

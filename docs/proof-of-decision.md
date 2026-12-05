@@ -22,9 +22,12 @@ model, for one token + one preset:
 **Price-impact limits are LOCKED** (owner approval 2026-12-05):
 Safe 1%, Balanced 2%, Degen 5% of the preset's SOL size (Safe
 0.25, Balanced 0.5, Degen 1 SOL). They live in `config/radar.json`
-under `decision` (version `d1-v1`), versioned separately from the
+under `decision` (version `d1-v2`), versioned separately from the
 radar thresholds (`p2-v2`) — locking them never re-opens the radar
-config. A decision record carries both versions as `p2-v2/d1-v1`.
+config. A decision record carries both versions as `p2-v2/d1-v2`.
+`d1-v2` adds the low-confidence guard: Safety or Opportunity
+confidence below 50 means the verdict is "Not enough data", never
+an allow, unless a real danger is measured (which still blocks).
 Live reference: a 0.5 SOL SOL→QI quote on 2026-12-05 showed
 |impact| ≈ 0.011% — real trending tokens sit far inside even the
 Safe limit, so the limits only bind on genuinely thin pools.

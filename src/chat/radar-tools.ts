@@ -87,8 +87,62 @@ export type PresetVerdictValue = 'pass' | 'fail' | 'unknown';
 export interface PresetVerdict {
   verdict: PresetVerdictValue;
   reason: string;
+  /**
+   * Which side failed the preset ('safety' when the Safety score
+   * is below the preset minimum, 'opportunity' when only the
+   * Opportunity score is). Absent on a pass or an unknown. The
+   * decision engine uses it for the d1-v2 low-confidence guard:
+   * a Safety failure is a measured danger and still blocks on
+   * thin data; an Opportunity-only failure does not outrank
+   * "Not enough data".
+   */
+  failedOn?: 'safety' | 'opportunity';
 }
 export type PresetVerdicts = Record<FlagPreset, PresetVerdict>;
+
+/**
+ * The scorer's "unavailable" labels (safety signals + opportunity
+ * components) in plain words, for the "Not checked:" line on the
+ * decision card and in chat. Unknown labels pass through as-is —
+ * a missing part is never silently dropped. Duplicates collapse
+ * (top-holder share and top-10 share are both "holder
+ * concentration"). Order is preserved: safety labels first, then
+ * opportunity components.
+ */
+const NOT_CHECKED_PLAIN_WORDS: Record<string, string> = {
+  // Safety signals (scoreSafety check labels).
+  'mint authority': 'mint authority',
+  'freeze authority': 'freeze authority',
+  'liquidity reserve': 'liquidity',
+  'top holder share': 'holder concentration',
+  'top-10 holder share': 'holder concentration',
+  'LP lock/burn state': 'LP lock status',
+  'early buyer concentration': 'early-buyer concentration',
+  // Opportunity components (scoreOpportunity component keys).
+  age: 'pool age',
+  holderGrowth: 'holder growth',
+  uniqueBuyers: 'buyer wallets',
+  volumeTrend: 'volume trend',
+  txTrend: 'transaction trend',
+  buySellRatio: 'buy/sell ratio',
+  liquidityTrend: 'liquidity trend',
+  trending: 'trending status',
+  // Flag-log fallback (tokenOutputFromFlag): the flag row stores
+  // only the summary reason, not the per-signal breakdown — the
+  // display says the breakdown was not available, without
+  // inventing which parts were missing.
+  'per-signal breakdown — the flag row stores only the summary reason': 'signal breakdown',
+  'component breakdown — the flag row stores only the summary reason': 'component breakdown',
+};
+
+export function notCheckedPlainWords(safetyUnavailable: string[], opportunityUnavailable: string[]): string[] {
+  const out: string[] = [];
+  for (const label of [...safetyUnavailable, ...opportunityUnavailable]) {
+    const plain = NOT_CHECKED_PLAIN_WORDS[label] ?? label;
+    if (!out.includes(plain)) out.push(plain);
+  }
+  return out;
+}
 
 /**
  * The engine-computed preset verdicts for one token (P3 cleanup
@@ -99,17 +153,22 @@ export type PresetVerdicts = Record<FlagPreset, PresetVerdict>;
  * it from both lists, but the verdict for the token in question
  * must still say why. Confidence never gates a preset; it is
  * shown separately as the confidence label.
+ *
+ * d1-v2: a Safety/Opportunity number is never shown bare — its
+ * confidence always stands next to it in the reason.
  */
 export function presetVerdicts(
-  safety: { score: number | null; dangers: string[] } | null,
-  opportunity: { score: number | null } | null,
+  safety: { score: number | null; confidence: number | null; dangers: string[] } | null,
+  opportunity: { score: number | null; confidence: number | null } | null,
   cfg: RadarConfig,
 ): PresetVerdicts {
   const out = {} as PresetVerdicts;
   for (const preset of FLAG_PRESETS) {
     const p = cfg.presets[preset];
     const saf = safety?.score ?? null;
+    const safConf = safety?.confidence ?? null;
     const opp = opportunity?.score ?? null;
+    const oppConf = opportunity?.confidence ?? null;
     const dangers = safety?.dangers ?? [];
     if (saf === null) {
       out[preset] = { verdict: 'unknown', reason: 'Safety unavailable' };
@@ -118,13 +177,13 @@ export function presetVerdicts(
     } else if (dangers.length > 0) {
       out[preset] = { verdict: 'fail', reason: `Danger: ${dangers.join(', ')}` };
     } else if (saf < p.safetyMin) {
-      out[preset] = { verdict: 'fail', reason: `Safety ${saf} < ${p.safetyMin}` };
+      out[preset] = { verdict: 'fail', reason: `Safety ${saf} (confidence ${safConf ?? '?'}) < ${p.safetyMin}`, failedOn: 'safety' };
     } else if (opp < p.opportunityMin) {
-      out[preset] = { verdict: 'fail', reason: `Opportunity ${opp} < ${p.opportunityMin}` };
+      out[preset] = { verdict: 'fail', reason: `Opportunity ${opp} (confidence ${oppConf ?? '?'}) < ${p.opportunityMin}`, failedOn: 'opportunity' };
     } else {
       out[preset] = {
         verdict: 'pass',
-        reason: `Safety ${saf} >= ${p.safetyMin}, Opportunity ${opp} >= ${p.opportunityMin}`,
+        reason: `Safety ${saf} (confidence ${safConf ?? '?'}) >= ${p.safetyMin}, Opportunity ${opp} (confidence ${oppConf ?? '?'}) >= ${p.opportunityMin}`,
       };
     }
   }
@@ -398,6 +457,8 @@ export interface GetTokenOutput {
   confidenceLabel: string;
   /** Engine-computed preset verdicts (thresholds from the locked p2-v2 config). The model states these, never compares numbers itself. */
   presets: PresetVerdicts;
+  /** 'full' = the full signal set, 'light' = holder / early-buyer signals missing. Absent for live-fallback tokens (no scores at all). */
+  scoring?: 'full' | 'light';
   fetchedAt: string;
   source: 'snapshot' | 'flag-log' | 'live';
   note?: string;
@@ -443,6 +504,7 @@ function tokenOutputFromScored(token: ScoredToken): TokenOutputBase {
           },
     trendingRank: token.trendingRank ?? null,
     lowConfidence: safety === null || safety.confidence < LOW_CONFIDENCE_MAX,
+    scoring: token.scoring ?? 'full',
     fetchedAt: token.fetchedAt,
     source: 'snapshot',
   };
@@ -495,6 +557,7 @@ function tokenOutputFromFlag(flag: FlagRow): TokenOutputBase {
           },
     trendingRank: null,
     lowConfidence: flag.safetyConfidence === null || flag.safetyConfidence < LOW_CONFIDENCE_MAX,
+    scoring: flag.scoring ?? 'full',
     fetchedAt: flag.ts,
     source: 'flag-log',
     note: `Last scored at ${flag.ts} — not in the latest snapshot, so these are the last computed scores from the flag log, not fresh data.`,
@@ -590,6 +653,8 @@ export interface TrendingTokenOutput {
   lowConfidence: boolean;
   /** 'full' = the full signal set, 'light' = holder / early-buyer signals missing (owner 2026-12-05). */
   scoring: 'full' | 'light';
+  /** The parts that were NOT checked, in plain words (empty when everything was checked). */
+  notChecked: string[];
 }
 
 async function getTrendingCall(input: Record<string, unknown>, ctx: RadarToolContext): Promise<unknown> {
@@ -633,6 +698,10 @@ async function getTrendingCall(input: Record<string, unknown>, ctx: RadarToolCon
       opportunityConfidence: scored?.opportunity?.confidence ?? null,
       lowConfidence: safConf === null || safConf < LOW_CONFIDENCE_MAX,
       scoring: scored?.scoring ?? 'full',
+      notChecked:
+        scored === undefined
+          ? []
+          : notCheckedPlainWords(scored.safety?.unavailable ?? [], scored.opportunity?.unavailable ?? []),
     };
   });
   return { asOf: latestTs, tokens };
@@ -649,6 +718,8 @@ export interface RadarListEntry {
   reason?: string;
   /** 'full' = the full signal set, 'light' = holder / early-buyer signals missing (owner 2026-12-05). */
   scoring: 'full' | 'light';
+  /** The parts that were NOT checked, in plain words (empty when everything was checked). */
+  notChecked: string[];
 }
 
 async function getRadarCall(input: Record<string, unknown>, ctx: RadarToolContext): Promise<unknown> {
@@ -672,6 +743,7 @@ async function getRadarCall(input: Record<string, unknown>, ctx: RadarToolContex
       opportunityConfidence: token.opportunity?.confidence ?? null,
       lowConfidence: saf === null || safConf === null || safConf < LOW_CONFIDENCE_MAX,
       scoring: token.scoring ?? 'full',
+      notChecked: notCheckedPlainWords(token.safety?.unavailable ?? [], token.opportunity?.unavailable ?? []),
     };
     const dangers = token.safety?.dangers ?? [];
     if (saf !== null && saf >= p.safetyMin && dangers.length === 0) {

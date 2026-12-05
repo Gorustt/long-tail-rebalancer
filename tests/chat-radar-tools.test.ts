@@ -18,7 +18,7 @@ import { ChatProviderError, type ChatMessage, type ChatProvider, type ChatToolCa
 import { CoinGeckoClient, CoinGeckoError, type CoinGeckoTransport } from '../src/intelligence/coingecko';
 import { loadRadarConfig } from '../src/intelligence/radar-scores';
 import { readOutcomesForFlagIds } from '../src/intelligence/outcomes';
-import { callRadarTool, confidenceLabelFor, findTokenInQuestion, presetVerdicts, radarToolDefinitions, type RadarToolContext } from '../src/chat/radar-tools';
+import { callRadarTool, confidenceLabelFor, findTokenInQuestion, notCheckedPlainWords, presetVerdicts, radarToolDefinitions, type RadarToolContext } from '../src/chat/radar-tools';
 import { saveAgentState } from '../src/agent/state';
 import { DecisionLog } from '../src/agent/decision-log';
 import { DecisionService } from '../src/decision/service';
@@ -497,21 +497,42 @@ test('get_token falls back to the flag log (no live call) when the token left th
 
 // --- engine-computed verdict (P3 cleanup) ---
 
+test('notCheckedPlainWords maps scorer labels to plain words, dedupes, and never drops an unknown label', () => {
+  // Demo-shaped light row: top_holders + holders_chart + trades/range missing.
+  assert.deepEqual(
+    notCheckedPlainWords(
+      ['top holder share', 'top-10 holder share', 'early buyer concentration'],
+      ['holderGrowth', 'uniqueBuyers'],
+    ),
+    ['holder concentration', 'early-buyer concentration', 'holder growth', 'buyer wallets'],
+  );
+  assert.deepEqual(notCheckedPlainWords([], []), []);
+  assert.deepEqual(notCheckedPlainWords(['mint authority', 'LP lock/burn state'], ['age']), [
+    'mint authority',
+    'LP lock status',
+    'pool age',
+  ]);
+  // An unknown label passes through as-is — a missing part is never silently dropped.
+  assert.deepEqual(notCheckedPlainWords(['some future signal'], []), ['some future signal']);
+});
+
 test('presetVerdicts: BB84 fails Safe on Safety, passes Balanced and Degen', () => {
   const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
-  const v = presetVerdicts({ score: 80, dangers: [] }, { score: 70.8 }, cfg);
-  assert.deepEqual(v.safe, { verdict: 'fail', reason: 'Safety 80 < 85' });
-  assert.deepEqual(v.balanced, { verdict: 'pass', reason: 'Safety 80 >= 70, Opportunity 70.8 >= 60' });
-  assert.deepEqual(v.degen, { verdict: 'pass', reason: 'Safety 80 >= 50, Opportunity 70.8 >= 50' });
+  // Confidences match the real BB84 flag row (Safety 50, Opportunity 75).
+  const v = presetVerdicts({ score: 80, confidence: 50, dangers: [] }, { score: 70.8, confidence: 75 }, cfg);
+  assert.deepEqual(v.safe, { verdict: 'fail', reason: 'Safety 80 (confidence 50) < 85', failedOn: 'safety' });
+  assert.deepEqual(v.balanced, { verdict: 'pass', reason: 'Safety 80 (confidence 50) >= 70, Opportunity 70.8 (confidence 75) >= 60' });
+  assert.deepEqual(v.degen, { verdict: 'pass', reason: 'Safety 80 (confidence 50) >= 50, Opportunity 70.8 (confidence 75) >= 50' });
 });
 
 test('presetVerdicts: Jesus fails Safe and Balanced on Opportunity, passes Degen; danger beats the numbers', () => {
   const cfg = loadRadarConfig(path.join(process.cwd(), 'config', 'radar.json'));
-  const jesus = presetVerdicts({ score: 100, dangers: [] }, { score: 57.8 }, cfg);
-  assert.deepEqual(jesus.safe, { verdict: 'fail', reason: 'Opportunity 57.8 < 70' });
-  assert.deepEqual(jesus.balanced, { verdict: 'fail', reason: 'Opportunity 57.8 < 60' });
-  assert.deepEqual(jesus.degen, { verdict: 'pass', reason: 'Safety 100 >= 50, Opportunity 57.8 >= 50' });
-  const danger = presetVerdicts({ score: 20, dangers: ['mintAuthorityActive'] }, { score: 70 }, cfg);
+  // Confidences match the fixture Jesus (28.6 / 28.6).
+  const jesus = presetVerdicts({ score: 100, confidence: 28.6, dangers: [] }, { score: 57.8, confidence: 28.6 }, cfg);
+  assert.deepEqual(jesus.safe, { verdict: 'fail', reason: 'Opportunity 57.8 (confidence 28.6) < 70', failedOn: 'opportunity' });
+  assert.deepEqual(jesus.balanced, { verdict: 'fail', reason: 'Opportunity 57.8 (confidence 28.6) < 60', failedOn: 'opportunity' });
+  assert.deepEqual(jesus.degen, { verdict: 'pass', reason: 'Safety 100 (confidence 28.6) >= 50, Opportunity 57.8 (confidence 28.6) >= 50' });
+  const danger = presetVerdicts({ score: 20, confidence: 66.7, dangers: ['mintAuthorityActive'] }, { score: 70, confidence: 66.7 }, cfg);
   assert.equal(danger.safe.verdict, 'fail');
   assert.equal(danger.safe.reason, 'Danger: mintAuthorityActive');
   assert.equal(danger.degen.reason, 'Danger: mintAuthorityActive');
@@ -527,9 +548,10 @@ test('get_token carries the engine verdict: BB84 (snapshot), Jesus (flag log), l
   const bb84 = (await callRadarTool('get_token', { query: 'BB84' }, fx.ctx)) as Record<string, unknown>;
   assert.equal(bb84.confidenceLabel, '');
   const bb84Presets = bb84.presets as Record<string, Record<string, string>>;
-  assert.deepEqual(bb84Presets.safe, { verdict: 'fail', reason: 'Safety 80 < 85' });
-  assert.deepEqual(bb84Presets.balanced, { verdict: 'pass', reason: 'Safety 80 >= 70, Opportunity 70.8 >= 60' });
-  assert.deepEqual(bb84Presets.degen, { verdict: 'pass', reason: 'Safety 80 >= 50, Opportunity 70.8 >= 50' });
+  // Fixture BB84: Safety 80 (confidence 50), Opportunity 70.8 (confidence 66.7).
+  assert.deepEqual(bb84Presets.safe, { verdict: 'fail', reason: 'Safety 80 (confidence 50) < 85', failedOn: 'safety' });
+  assert.deepEqual(bb84Presets.balanced, { verdict: 'pass', reason: 'Safety 80 (confidence 50) >= 70, Opportunity 70.8 (confidence 66.7) >= 60' });
+  assert.deepEqual(bb84Presets.degen, { verdict: 'pass', reason: 'Safety 80 (confidence 50) >= 50, Opportunity 70.8 (confidence 66.7) >= 50' });
   // Jesus via the flag log (removed from the snapshot).
   const snap = JSON.parse(fs.readFileSync(path.join(fx.stateDir, 'intelligence.json'), 'utf-8')) as RadarSnapshot;
   snap.tokens = snap.tokens.filter((t) => t.mint !== MINT_JESUS);
@@ -537,9 +559,10 @@ test('get_token carries the engine verdict: BB84 (snapshot), Jesus (flag log), l
   const jesus = (await callRadarTool('get_token', { query: 'Jesus' }, fx.ctx)) as Record<string, unknown>;
   assert.equal(jesus.confidenceLabel, 'Low confidence · not enough data');
   const jesusPresets = jesus.presets as Record<string, Record<string, string>>;
-  assert.deepEqual(jesusPresets.safe, { verdict: 'fail', reason: 'Opportunity 57.8 < 70' });
-  assert.deepEqual(jesusPresets.balanced, { verdict: 'fail', reason: 'Opportunity 57.8 < 60' });
-  assert.deepEqual(jesusPresets.degen, { verdict: 'pass', reason: 'Safety 100 >= 50, Opportunity 57.8 >= 50' });
+  // Flag-log Jesus: Safety 100 (confidence 28.6), Opportunity 57.8 (confidence 50) — flagRow defaults.
+  assert.deepEqual(jesusPresets.safe, { verdict: 'fail', reason: 'Opportunity 57.8 (confidence 50) < 70', failedOn: 'opportunity' });
+  assert.deepEqual(jesusPresets.balanced, { verdict: 'fail', reason: 'Opportunity 57.8 (confidence 50) < 60', failedOn: 'opportunity' });
+  assert.deepEqual(jesusPresets.degen, { verdict: 'pass', reason: 'Safety 100 (confidence 28.6) >= 50, Opportunity 57.8 (confidence 50) >= 50' });
   // Live fallback: no scores at all — verdicts are unknown, label applies.
   const { client } = fakeLiveClient(liveAttrs());
   const ctx = { ...fx.ctx, liveClient: client };
@@ -773,9 +796,12 @@ test('engine: grounding pre-fetch hands the token data to the provider even when
   assert.match(userMessage.content, /safety 80 < 85/);
   // The engine-computed verdict rides with the grounding: the
   // model states these lines instead of comparing numbers itself.
+  // d1-v2: every Safety/Opportunity number carries its confidence,
+  // and the block lists what was not checked.
   assert.match(userMessage.content, /Verdict \(computed by the engine/);
-  assert.match(userMessage.content, /Safe: fail, Safety 80 < 85/);
-  assert.match(userMessage.content, /Balanced: pass, Safety 80 >= 70, Opportunity 70\.8 >= 60/);
+  assert.match(userMessage.content, /Safe: fail, Safety 80 \(confidence 50\) < 85/);
+  assert.match(userMessage.content, /Balanced: pass, Safety 80 \(confidence 50\) >= 70, Opportunity 70\.8 \(confidence 66\.7\) >= 60/);
+  assert.match(userMessage.content, /Not checked: LP lock status/);
   assert.match(userMessage.content, /confidenceLabel: \(none — confidence is 50 or above\)/);
   const verdictBlock = userMessage.content.slice(
     userMessage.content.indexOf('Verdict (computed by the engine'),
@@ -792,9 +818,9 @@ test('engine: pre-fetch verdict for Jesus carries the Low-confidence label and t
   const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
   assert.ok(userMessage !== undefined);
   assert.match(userMessage.content, /confidenceLabel: Low confidence · not enough data/);
-  assert.match(userMessage.content, /Safe: fail, Opportunity 57\.8 < 70/);
-  assert.match(userMessage.content, /Balanced: fail, Opportunity 57\.8 < 60/);
-  assert.match(userMessage.content, /Degen: pass, Safety 100 >= 50, Opportunity 57\.8 >= 50/);
+  assert.match(userMessage.content, /Safe: fail, Opportunity 57\.8 \(confidence 28\.6\) < 70/);
+  assert.match(userMessage.content, /Balanced: fail, Opportunity 57\.8 \(confidence 28\.6\) < 60/);
+  assert.match(userMessage.content, /Degen: pass, Safety 100 \(confidence 28\.6\) >= 50, Opportunity 57\.8 \(confidence 28\.6\) >= 50/);
   const verdictBlock = userMessage.content.slice(
     userMessage.content.indexOf('Verdict (computed by the engine'),
     userMessage.content.indexOf('get_token result:'),
@@ -1094,10 +1120,11 @@ test('engine: the flag-history grounding carries WIB times and the current snaps
   const userMessage = (seen.messages ?? []).find((m) => m.role === 'user');
   assert.ok(userMessage !== undefined);
   // The rendered flag history (WIB times, current snapshot line,
-  // and the cite-both rule) rides with the grounding.
+  // and the cite-both rule) rides with the grounding. d1-v2: every
+  // Safety/Opportunity number carries its confidence.
   assert.match(userMessage.content, /Flag history for BB84 \(times are WIB/);
-  assert.match(userMessage.content, /Balanced flagged: Safety 80, Opportunity 70\.8\./);
-  assert.match(userMessage.content, /Current snapshot: Safety 80, Opportunity 70\.8\./);
+  assert.match(userMessage.content, /Balanced flagged: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 50\)\./);
+  assert.match(userMessage.content, /Current snapshot: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 66\.7\)\./);
   assert.match(userMessage.content, /When you cite a flag-history figure, always give its time in WIB/);
   assert.match(userMessage.content, /Opportunity 70\.8 at 01:25 WIB, now 61\.6/);
 });
@@ -1200,7 +1227,7 @@ test('engine: a token answer carries the P4 decision card — allow for BB84 Bal
   assert.equal(records.length, 1);
 });
 
-test('engine: a token answer carries a block card when the preset fails — Jesus Balanced', async () => {
+test('engine: a token answer carries a Not-enough-data card when the preset fails on thin data — Jesus Balanced (d1-v2)', async () => {
   const fx = fixture();
   const seen: Seen = { calls: 0, messages: null, tools: null };
   const provider = scriptedProvider([{ text: 'Jesus fails the Balanced preset.' }], seen);
@@ -1211,8 +1238,14 @@ test('engine: a token answer carries a block card when the preset fails — Jesu
     demoMode: true,
     decisionService: decisionServiceFor(fx, jupiterCalls),
   });
-  assert.equal(result.decisionCard?.verdict, 'block');
-  assert.match(result.decisionCard?.reason ?? '', /Opportunity 57\.8 < 60/);
+  // d1-v2: Jesus fails Balanced on Opportunity (57.8 < 60) AND its
+  // confidence is 28.6 — thin data, so the card refuses to judge
+  // instead of calling it a block. The quote is still fetched (the
+  // decision still records it); a real danger would still block.
+  assert.equal(result.decisionCard?.verdict, 'not_enough_data');
+  assert.match(result.decisionCard?.reason ?? '', /Not enough data to decide/);
+  assert.match(result.decisionCard?.reason ?? '', /Opportunity confidence 28\.6 < 50/);
+  assert.match(result.decisionCard?.note ?? '', /Not checked: mint authority, LP lock status/);
   assert.equal(result.decisionCard?.proofStatus, 'pending');
   assert.equal(jupiterCalls.length, 1);
 });
@@ -1229,7 +1262,7 @@ test('engine: the preset named in the question selects the decision preset — B
     decisionService: decisionServiceFor(fx, jupiterCalls),
   });
   assert.equal(result.decisionCard?.verdict, 'block');
-  assert.match(result.decisionCard?.reason ?? '', /Safety 80 < 85/);
+  assert.match(result.decisionCard?.reason ?? '', /Safety 80 \(confidence 50\) < 85/);
   assert.equal(jupiterCalls.length, 1);
   assert.match(jupiterCalls[0].url, /amount=250000000/, 'Safe size is 0.25 SOL');
 });

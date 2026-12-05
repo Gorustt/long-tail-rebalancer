@@ -185,9 +185,10 @@ test('no provider configured + token question -> message + engine verdict + pend
   const result = await answerQuestion('Is BB84 safe for the Balanced preset?', dir, { provider: null, demoMode: true, tools });
   assert.equal(result.engine, 'rules');
   // The message comes first, then the engine-rendered verdict.
+  // d1-v2: every Safety/Opportunity number carries its confidence.
   assert.ok(result.answer.startsWith('Chat needs a Gemini API key (free at Google AI Studio).'));
-  assert.match(result.answer, /Safe: fail, Safety 80 < 85/);
-  assert.match(result.answer, /Balanced: pass, Safety 80 >= 70, Opportunity 74\.2 >= 60/);
+  assert.match(result.answer, /Safe: fail, Safety 80 \(confidence 83\.3\) < 85/);
+  assert.match(result.answer, /Balanced: pass, Safety 80 \(confidence 83\.3\) >= 70, Opportunity 74\.2 \(confidence 65\) >= 60/);
   // No decision service was injected, so the card stays pending —
   // the verdict is shown, but no decision is claimed.
   assert.equal(result.decisionCard?.verdict, 'pending');
@@ -321,17 +322,17 @@ test('renderFlagHistory cites the flag time in WIB and the current snapshot', ()
     {
       symbol: 'BB84',
       flags: [
-        { ts: '2026-12-04T18:25:13.000Z', kind: 'flag', preset: 'balanced', safety: 80, safetyConfidence: 50, opportunity: 70.8, reason: 'opportunity 70.8 >= 60, safety 80 >= 70' },
-        { ts: '2026-12-04T18:25:13.000Z', kind: 'block', preset: 'safe', safety: 80, safetyConfidence: 50, opportunity: 70.8, reason: 'safety 80 < 85' },
+        { ts: '2026-12-04T18:25:13.000Z', kind: 'flag', preset: 'balanced', safety: 80, safetyConfidence: 50, opportunity: 70.8, opportunityConfidence: 75, reason: 'opportunity 70.8 >= 60, safety 80 >= 70' },
+        { ts: '2026-12-04T18:25:13.000Z', kind: 'block', preset: 'safe', safety: 80, safetyConfidence: 50, opportunity: 70.8, opportunityConfidence: 75, reason: 'safety 80 < 85' },
       ],
     },
-    { safety: { score: 80 }, opportunity: { score: 61.6 } },
+    { safety: { score: 80, confidence: 83.3 }, opportunity: { score: 61.6, confidence: 100 } },
   );
   assert.ok(text !== null);
   assert.match(text, /Flag history for BB84 \(times are WIB/);
-  assert.match(text, /- 2026-12-05 01:25 WIB — Balanced flagged: Safety 80, Opportunity 70\.8\./);
-  assert.match(text, /- 2026-12-05 01:25 WIB — Safe BLOCKED: Safety 80, Opportunity 70\.8\./);
-  assert.match(text, /Current snapshot: Safety 80, Opportunity 61\.6\./);
+  assert.match(text, /- 2026-12-05 01:25 WIB — Balanced flagged: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 75\)\./);
+  assert.match(text, /- 2026-12-05 01:25 WIB — Safe BLOCKED: Safety 80 \(confidence 50\), Opportunity 70\.8 \(confidence 75\)\./);
+  assert.match(text, /Current snapshot: Safety 80 \(confidence 83\.3\), Opportunity 61\.6 \(confidence 100\)\./);
   assert.match(text, /Opportunity 70\.8 at 01:25 WIB, now 61\.6/);
   assert.equal(renderFlagHistory({ flags: [] }, null), null);
 });

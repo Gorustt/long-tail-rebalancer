@@ -34,9 +34,10 @@ function tmpDir(prefix: string): string {
 
 function storedRecord(overrides: Partial<DecisionRecord> = {}): StoredDecisionRecord {
   const record: DecisionRecord = {
-    configVersion: 'p2-v2/d1-v1',
+    configVersion: 'p2-v2/d1-v2',
     decidedAt: '2026-12-05T04:00:00.000Z',
     mint: 'BB84mint11111111111111111111111111111111',
+    opportunityConfidence: 75,
     opportunityScore: 70.8,
     preset: 'balanced',
     priceImpactLimitPct: 2,

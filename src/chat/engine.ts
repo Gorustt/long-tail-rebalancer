@@ -19,14 +19,14 @@
  * gets text in and returns text out (see `src/chat/provider.ts`).
  */
 import { buildChatContext, renderChatContext, type ChatContext } from './context';
-import { findTokenInQuestion, LOW_CONFIDENCE_LABEL, type GetTokenOutput } from './radar-tools';
+import { findTokenInQuestion, LOW_CONFIDENCE_LABEL, notCheckedPlainWords, type GetTokenOutput } from './radar-tools';
 import { CHAT_OUTPUT_HARD_CAP_TOKENS, ChatLimits } from './limits';
 import { ChatProviderError, getChatProvider, type ChatCompletion, type ChatMessage, type ChatProvider, type ChatToolCall, type ChatToolDefinition, type ToolCompletion } from './provider';
 import { ruleBasedReply } from './rules';
 import { tierLabel, type CoinGeckoTier } from '../intelligence/coingecko';
 import type { AnalysisRecord } from '../analysis/history';
 import type { DecisionQuote } from '../decision/decision';
-import type { DecisionService } from '../decision/service';
+import type { DecisionService, DecisionServiceInput } from '../decision/service';
 
 export const SYSTEM_PROMPT =
   'You are the Guardian AI Chat, a read-only assistant for the Solana portfolio Guardian ' +
@@ -43,6 +43,8 @@ export const SYSTEM_PROMPT =
   'confidence means there was not enough data to judge it.\n' +
   'Never write "is safe" or "is not safe". State the preset verdicts exactly as the tool results give them ' +
   '(for example: "passes the Balanced preset", "fails the Safe preset") and the confidence label when it applies. ' +
+  'When the decision card says the Guardian cannot decide ("Not enough data"), state it as given and list what ' +
+  'was not checked — it is a refusal to judge on thin data, not a pass and not a danger.\n' +
   'The verdict lines are computed by the engine — do not compare Safety or Opportunity numbers against thresholds yourself.\n' +
   'Explain the 2-3 biggest reasons in simple language (for example: top-10 holder share, mint authority, ' +
   'early-buyer concentration). Never recommend buying or selling a specific token.\n' +
@@ -160,7 +162,7 @@ export const ACTION_REFUSAL =
  * exists.
  */
 export interface GuardianDecisionCard {
-  verdict: 'allow' | 'block' | 'pending';
+  verdict: 'allow' | 'block' | 'not_enough_data' | 'pending';
   /** Devnet memo tx signature of the decision; null until anchored (or while proof is pending). */
   devnetHash: string | null;
   note: string;
@@ -335,6 +337,7 @@ function formatTokenScores(
     opportunityConfidence: number | null;
     lowConfidence: boolean;
     scoring?: 'full' | 'light';
+    notChecked?: string[];
   },
   displayName?: string,
 ): string {
@@ -346,7 +349,10 @@ function formatTokenScores(
       ? 'Opportunity unavailable'
       : `Opportunity ${t.opportunity} (confidence ${t.opportunityConfidence ?? '?'})`;
   const label = t.lowConfidence ? ` — ${LOW_CONFIDENCE_LABEL}` : '';
-  return `${name}${light}: ${saf}, ${opp}${label}`;
+  // d1-v2: when parts were not checked, the line says so in plain
+  // words — a light score is never shown as if it were complete.
+  const notChecked = (t.notChecked ?? []).length > 0 ? ` — Not checked: ${(t.notChecked ?? []).join(', ')}` : '';
+  return `${name}${light}: ${saf}, ${opp}${label}${notChecked}`;
 }
 
 /**
@@ -462,19 +468,23 @@ export function renderFlagHistory(result: unknown, tokenResult: unknown): string
   ];
   for (const f of r.flags.slice(0, 5)) {
     if (typeof f !== 'object' || f === null) continue;
-    const e = f as { ts?: unknown; kind?: unknown; preset?: unknown; safety?: unknown; opportunity?: unknown; reason?: unknown };
+    const e = f as { ts?: unknown; kind?: unknown; preset?: unknown; safety?: unknown; safetyConfidence?: unknown; opportunity?: unknown; opportunityConfidence?: unknown; reason?: unknown };
     const when = typeof e.ts === 'string' ? formatWib(e.ts) : 'unknown time';
     const preset = typeof e.preset === 'string' ? e.preset[0].toUpperCase() + e.preset.slice(1) : 'preset';
     const kind = e.kind === 'block' ? 'BLOCKED' : 'flagged';
-    const saf = e.safety === null || e.safety === undefined ? 'Safety ?' : `Safety ${e.safety}`;
-    const opp = e.opportunity === null || e.opportunity === undefined ? 'Opportunity ?' : `Opportunity ${e.opportunity}`;
+    // d1-v2: a Safety/Opportunity number is never shown bare — its
+    // confidence always stands next to it.
+    const saf = e.safety === null || e.safety === undefined ? 'Safety ?' : `Safety ${e.safety} (confidence ${e.safetyConfidence ?? '?'})`;
+    const opp = e.opportunity === null || e.opportunity === undefined ? 'Opportunity ?' : `Opportunity ${e.opportunity} (confidence ${e.opportunityConfidence ?? '?'})`;
     lines.push(`- ${when} — ${preset} ${kind}: ${saf}, ${opp}.`);
   }
   if (typeof tokenResult === 'object' && tokenResult !== null) {
     const t = tokenResult as { safety?: unknown; opportunity?: unknown };
-    const saf = (t.safety as { score?: unknown } | null)?.score ?? null;
-    const opp = (t.opportunity as { score?: unknown } | null)?.score ?? null;
-    lines.push('', `Current snapshot: Safety ${saf === null ? '?' : saf}, Opportunity ${opp === null ? '?' : opp}.`);
+    const saf = (t.safety as { score?: unknown; confidence?: unknown } | null)?.score ?? null;
+    const safConf = (t.safety as { score?: unknown; confidence?: unknown } | null)?.confidence ?? null;
+    const opp = (t.opportunity as { score?: unknown; confidence?: unknown } | null)?.score ?? null;
+    const oppConf = (t.opportunity as { score?: unknown; confidence?: unknown } | null)?.confidence ?? null;
+    lines.push('', `Current snapshot: Safety ${saf === null ? '?' : `${saf} (confidence ${safConf ?? '?'})`}, Opportunity ${opp === null ? '?' : `${opp} (confidence ${oppConf ?? '?'})`}.`);
   }
   lines.push(
     '',
@@ -505,6 +515,16 @@ function renderVerdict(result: unknown): string | null {
       lines.push(`${name[0].toUpperCase() + name.slice(1)}: ${p.verdict}, ${p.reason}`);
     }
   }
+  // d1-v2: when parts were not checked, the verdict block says so
+  // in plain words — the model must not present a thin-data token
+  // as fully checked.
+  const safetyUn = (r as { safety?: { unavailable?: unknown } }).safety?.unavailable;
+  const oppUn = (r as { opportunity?: { unavailable?: unknown } }).opportunity?.unavailable;
+  const notChecked = notCheckedPlainWords(
+    Array.isArray(safetyUn) ? safetyUn.filter((x): x is string => typeof x === 'string') : [],
+    Array.isArray(oppUn) ? oppUn.filter((x): x is string => typeof x === 'string') : [],
+  );
+  if (notChecked.length > 0) lines.push(`Not checked: ${notChecked.join(', ')}`);
   return lines.join('\n');
 }
 
@@ -563,21 +583,14 @@ export interface PrefetchedGrounding {
  * Extract the decision inputs from a get_token result. Returns
  * null when the result is not a well-formed GetTokenOutput (the
  * caller then keeps the pending card — a malformed tool result
- * must never produce a decision).
+ * must never produce a decision). The CoinGecko tier is added by
+ * the caller (it comes from the server's resolved client, not
+ * from the token result).
  */
 function decisionInputFromTokenResult(
   result: unknown,
   preset: 'safe' | 'balanced' | 'degen',
-): {
-  mint: string;
-  symbol: string | null;
-  preset: 'safe' | 'balanced' | 'degen';
-  safetyScore: number | null;
-  safetyConfidence: number | null;
-  opportunityScore: number | null;
-  presetVerdict: { verdict: 'pass' | 'fail'; reason: string };
-  dangers: string[];
-} | null {
+): Omit<DecisionServiceInput, 'coinGeckoTier'> | null {
   if (result === null || typeof result !== 'object') return null;
   const r = result as Partial<GetTokenOutput>;
   if (typeof r.mint !== 'string' || r.mint === '') return null;
@@ -587,11 +600,14 @@ function decisionInputFromTokenResult(
   return {
     dangers: r.safety === null ? [] : [...(r.safety.dangers ?? [])],
     mint: r.mint,
+    notChecked: notCheckedPlainWords(r.safety?.unavailable ?? [], r.opportunity?.unavailable ?? []),
+    opportunityConfidence: r.opportunity === null ? null : r.opportunity.confidence,
     opportunityScore: r.opportunity === null ? null : r.opportunity.score,
     preset,
-    presetVerdict: { reason: verdict.reason, verdict: verdict.verdict },
+    presetVerdict: { failedOn: verdict.failedOn, reason: verdict.reason, verdict: verdict.verdict },
     safetyConfidence: r.safety === null ? null : r.safety.confidence,
     safetyScore: r.safety === null ? null : r.safety.score,
+    scoring: r.scoring ?? 'full',
     symbol: r.symbol ?? null,
   };
 }
@@ -601,6 +617,7 @@ async function prefetchGrounding(
   tools: ChatTools,
   stateDir: string,
   decisionService?: DecisionService | null,
+  coinGeckoTier?: CoinGeckoTier,
 ): Promise<PrefetchedGrounding | null> {
   const names = new Set(tools.definitions.map((d) => d.name));
   const found = findTokenInQuestion(stateDir, question);
@@ -662,7 +679,7 @@ async function prefetchGrounding(
       const input = decisionInputFromTokenResult(tokenResult, preset);
       if (input !== null) {
         try {
-          const outcome = await decisionService.decide(input);
+          const outcome = await decisionService.decide({ ...input, coinGeckoTier });
           decisionCard = outcome.card;
         } catch {
           decisionCard = null;
@@ -786,7 +803,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
     // trending list / preset lists for an intent question — is
     // fetched before the provider call, so the answer is grounded
     // even when the model never calls a tool itself.
-    const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null) : null;
+    const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null, opts.coinGeckoTier) : null;
     const grounding = prefetched?.text ?? null;
     const renderedList = prefetched?.renderedList ?? null;
     const decisionCard = prefetched?.decisionCard ?? undefined;
@@ -893,7 +910,7 @@ async function answerQuestionInner(question: string, stateDir: string, opts: Ans
   // + decision card are shown under the message. When it finds
   // nothing (a list question still renders its list; anything
   // else), only the message is shown.
-  const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null) : null;
+  const prefetched = opts.tools !== undefined ? await prefetchGrounding(question, opts.tools, stateDir, opts.decisionService ?? null, opts.coinGeckoTier) : null;
   const engineBody = prefetched?.engineVerdict ?? prefetched?.renderedList ?? null;
   const answer =
     engineBody === null

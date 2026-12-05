@@ -177,8 +177,8 @@ test('C2: config file loads and matches the defaults', () => {
   assert.equal(cfg.safety.dangerThreshold, 50);
   // Outcome checkpoints (owner 2026-12-05): +1/+3/+6/+12/+24h, not every 15 min.
   assert.deepEqual(cfg.outcomes.checkpointsHours, [1, 3, 6, 12, 24]);
-  // Decision limits (owner 2026-12-05): locked in config as d1-v1, radar version stays p2-v2.
-  assert.equal(cfg.decision.version, 'd1-v1');
+  // Decision limits (owner 2026-12-05): locked in config as d1-v2, radar version stays p2-v2.
+  assert.equal(cfg.decision.version, 'd1-v2');
   assert.deepEqual(cfg.decision.priceImpactLimitsPct, { safe: 1, balanced: 2, degen: 5 });
   // Empty config parses to the defaults.
   const empty = parseRadarConfig({});
