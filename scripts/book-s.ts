@@ -247,6 +247,12 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   Object.assign(rugs, plan.closedRugs);
   write(trackFile, plan.track);
   write(rugsFile, rugs);
+  // Display only (Agent menu): open Book S positions with this run's price, and this run's passed signals.
+  write(path.join(dir, 'open.json'), {
+    at: new Date(nowMs).toISOString(),
+    positions: replaySLog(all, cfg).open.map((p) => ({ book: 'S', mint: p.mint, symbol: p.symbol, entryAt: p.entryAt, entryPrice: p.entryPrice, stake: p.stake, qty: p.qty, halfDone: p.halfDone, backUsd: p.backUsd, priceUsd: market[p.mint]?.priceUsd ?? null, peak: plan.track[`S|${p.mint}|${p.entryAt}`]?.peak ?? null })),
+    passed: plan.passed.map((p) => ({ ...p })),
+  });
   if (plan.passed.length) {
     const f = path.join(dir, 'passed', `${new Date(nowMs).toISOString().slice(0, 10)}.jsonl`);
     fs.mkdirSync(path.dirname(f), { recursive: true });
