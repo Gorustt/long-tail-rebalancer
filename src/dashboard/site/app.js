@@ -319,18 +319,7 @@
   }
 
   /* ---------- chat ---------- */
-  var FU = {
-    tok: ['Can I sell it?', 'What did you do today?', 'Best token right now'],
-    agent: ['How is your practice money doing?', 'Is today\'s #1 trending token safe?', 'Best token right now'],
-    gen: ['Is today\'s #1 trending token safe?', 'What did you do today?']
-  };
-  var FU_ID = {
-    tok: ['Bisa aku jual?', 'Hari ini kamu ngapain?', 'Token terbaik sekarang apa?'],
-    agent: ['Saldo latihanmu gimana?', 'Token trending #1 hari ini aman ga?', 'Token terbaik sekarang apa?'],
-    gen: ['Token trending #1 hari ini aman ga?', 'Hari ini kamu ngapain?']
-  };
   var LAST = null;
-  function isID(q) { return /\b(aman|ga|gak|nggak|enggak|apa|ini|itu|kamu|hari|keluar|jual|beli|terbaik|bagus|ngapain|harus|gimana|bro|bisa|aku|saya|udah|sudah|dong|yang|saldo|tolong|cek)\b/i.test(q); }
   function findTok(q) {
     var m = q.match(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
     if (m) return D.by[m[0]] || { unknown: m[0] };
@@ -386,10 +375,6 @@
       return { mint: mint, name: String(pools[0].attributes.name).split(' / ')[0], others: Object.keys(mints).length - 1 };
     });
   }
-  function fuHtml(kind, id) {
-    var list = (id ? FU_ID : FU)[kind];
-    return list ? '<div class="fu">' + list.map(function (q) { return '<button type="button" data-q="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>' : '';
-  }
   /** Thinking steps tick one by one while the answer is made, then fold to one line. */
   function say(checks, work, fu, id) {
     var th = $('thread'), b = document.createElement('div');
@@ -404,7 +389,7 @@
       var st = b.querySelector('.steps');
       st.open = false;
       st.querySelector('summary').textContent = 'Checked ' + n + ' source' + (n === 1 ? '' : 's') + ' in ' + Math.max(0.1, (Date.now() - t0) / 1000).toFixed(1) + 's';
-      b.querySelector('.typing').outerHTML = '<div class="ansbody">' + html + (fu ? fuHtml(fu, id) : '') + '</div>';
+      b.querySelector('.typing').outerHTML = '<div class="ansbody">' + html + '</div>';
       th.scrollTop = Math.max(0, b.offsetTop - th.offsetTop - 8);
     };
     var step = reduceMotion() ? 0 : 220;
@@ -485,7 +470,7 @@
     var th = $('thread'), u = document.createElement('div');
     u.className = 'me'; u.textContent = q; th.appendChild(u);
     th.scrollTop = th.scrollHeight;
-    var id = isID(q), t = findTok(q);
+    var id = false, t = findTok(q); // answers are always in English
     var wantExit = /\b(exit|get out|sell|cut|keluar|jual|cabut)\b/i.test(q);
     var CK = ['Guardian\'s latest check, every 15 min', 'Holders and pool, CoinGecko API', 'Sell test, Jupiter quote', 'Watch alerts and my trades'];
     if (t && t.unknown) {

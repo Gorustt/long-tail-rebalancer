@@ -178,7 +178,7 @@ test('worker /api/chat: answers from Guardian facts with the footer; checks inpu
   } finally { m.restore(); }
 });
 
-test('worker: the AI is given what Guardian did, held and sold, and answers in the asker\'s language', async () => {
+test('worker: the AI is given what Guardian did, held and sold, and always answers in English', async () => {
   const w = await W();
   const pf = { startUsd: 1000, stakeUsd: 100, books: { guardian: { equityUsd: 933.75, changePct: -6.6, closedCount: 2, open: [{ mint: 'A', symbol: 'QI', valueUsd: 96, pnlPct: -4, entryAt: '2026-12-05T20:00:00Z' }], closed: [{ mint: MINT, symbol: 'POIS', at: '2026-12-05T21:00:00Z', reason: 'Guardian Watch said get out', pnlUsd: -11.5 }] }, trending: { equityUsd: 900, changePct: -10 } } };
   const a = w.agentFacts(pf, { reports: {} }, { pools: 3000, tokens: 38, blocked: 9, alerts: 4, anchors: 24 });
@@ -190,5 +190,6 @@ test('worker: the AI is given what Guardian did, held and sold, and answers in t
   assert.match(p, /already sold it .* no longer holds it/);
   assert.match(p, /Watch level: get out/);
   assert.match(p, /\$100\.00 loses 1\.2%, \$10\.0K no route/);
-  assert.match(w.SYSTEM_PROMPT, /language of the question/);
+  assert.match(w.SYSTEM_PROMPT, /always answer in English/);
+  assert.doesNotMatch(w.SYSTEM_PROMPT, /Indonesian/);
 });
