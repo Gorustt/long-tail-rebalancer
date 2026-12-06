@@ -18,6 +18,7 @@ import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
+import { lockedFillRule } from '../src/portfolio/fill-rule';
 import {
   PORTFOLIO_CONFIG_PATH,
   PORTFOLIO_PREV_CONFIG_PATH,
@@ -176,7 +177,9 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     quotes = Object.fromEntries(Object.entries(quotes).filter(([m]) => !pg.heldMints.has(m)));
     radar = radar.filter((t) => !pg.heldMints.has(t.mint));
   }
-  const inp = { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt, peaks };
+  // fl1: a buy is logged only when the pool holds at least 20x the buy (once locked).
+  const fill = lockedFillRule((v, h) => lockedAt(lockFile, v, h));
+  const inp = { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt, peaks, fill };
   const planned = planRun(rows, inp, cfg);
   // pf2 skips (report only, not trades): first time each token is blocked, kept 48 h.
   const skipsFile = path.join(dir, 'skips.json');

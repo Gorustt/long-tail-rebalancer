@@ -9,6 +9,7 @@
  */
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import { cantFillWhy, type FillRule } from '../portfolio/fill-rule';
 
 export const REPORT_RULES_PATH = 'config/report-rules-rp1.json';
 
@@ -58,12 +59,14 @@ export function splitBadPrices<T extends TradeLeg & { symbol: string | null; min
   closes: T[],
   buyOf: (sell: T) => TradeLeg | undefined,
   rules: ReportRules | null,
+  fill: FillRule | null = null,
 ): { kept: T[]; excluded: Excluded[] } {
-  if (!rules) return { kept: closes, excluded: [] };
+  if (!rules && !fill) return { kept: closes, excluded: [] };
   const kept: T[] = [];
   const excluded: Excluded[] = [];
   for (const c of closes) {
-    const why = badPriceWhy(buyOf(c), c, rules);
+    const buy = buyOf(c);
+    const why = (rules ? badPriceWhy(buy, c, rules) : null) ?? (fill && buy && typeof buy.usd === 'number' ? cantFillWhy(buy.usd, buy.poolUsd, fill) : null);
     if (why) excluded.push({ symbol: c.symbol, mint: c.mint, entryAt: c.entryAt ?? null, returnPct: c.returnPct ?? null, why });
     else kept.push(c);
   }

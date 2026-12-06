@@ -10,6 +10,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { cantFillWhy, type FillRule } from './fill-rule';
 
 /** pf3 (2026-12-06): half sold at +50%, the rest on a 25% trailing stop; no +100% take profit. */
 export const PORTFOLIO_CONFIG_PATH = 'config/portfolio-pf3.json';
@@ -217,6 +218,8 @@ export interface RunInputs {
   lastPriceAt: Record<string, string>;
   /** pf3: highest price read since the buy, by peakKey (book|mint|entryAt). */
   peaks?: Record<string, number>;
+  /** Fill rule fl1, once locked: buys in a pool under 20x the buy are skipped. */
+  fill?: FillRule | null;
 }
 
 export const peakKey = (book: BookName, p: { mint: string; entryAt: string }): string => `${book}|${p.mint}|${p.entryAt}`;
@@ -326,6 +329,7 @@ export function planRun(rows: TradeRow[], inp: RunInputs, cfg: PortfolioConfig):
       .map((t) => ({ t, why: entryReason(book, t, inp, cfg) }))
       .filter((c) => c.why !== null && !b.bought.has(c.t.mint) && c.t.priceUsd !== null && c.t.priceUsd > 0)
       .filter((c) => book !== 'guardian' || entryBlock(c.t, rows, inp, cfg) === null)
+      .filter((c) => cantFillWhy(cfg.stakeUsd, c.t.liquidityUsd, inp.fill) === null)
       .sort((a, b2) => (a.t.trendingRank ?? 999) - (b2.t.trendingRank ?? 999));
     for (const { t, why } of cands) {
       if (b.open.length >= cfg.maxOpen || b.cash < cfg.stakeUsd) break;

@@ -23,6 +23,7 @@ import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
+import { lockedFillRule, type FillRule } from '../src/portfolio/fill-rule';
 import { REPORT_RULES_PATH, loadReportRules, type ReportRules } from '../src/report/data-check';
 import { EXIT_CHECK_CONFIG_PATH, WSOL_MINT, loadExitCheckConfig, sellQuote } from '../src/intelligence/exit-check';
 import { SCOUT_CONFIG_PATH, loadScoutConfig, readScoutLog, summarizeScout, verifyScoutLog, type ScoutRow } from '../src/scout/scout';
@@ -120,6 +121,7 @@ export function buildScoutReport(
   rugs: Record<string, boolean>,
   nowMs: number,
   checks: ReportRules | null = null,
+  fill: FillRule | null = null,
 ) {
   const day = new Date(nowMs).toISOString().slice(0, 10);
   const dayStart = Date.parse(`${day}T00:00:00.000Z`);
@@ -141,9 +143,9 @@ export function buildScoutReport(
       sinceStart: allHeld.size,
     },
     bookS: {
-      today: summarizeS(sRows, bk.cfg, dayStart, nowMs + 1, rugs, checks),
-      last24h: summarizeS(sRows, bk.cfg, nowMs - 864e5, nowMs + 1, rugs, checks),
-      sinceStart: summarizeS(sRows, bk.cfg, 0, nowMs + 1, rugs, checks),
+      today: summarizeS(sRows, bk.cfg, dayStart, nowMs + 1, rugs, checks, fill),
+      last24h: summarizeS(sRows, bk.cfg, nowMs - 864e5, nowMs + 1, rugs, checks, fill),
+      sinceStart: summarizeS(sRows, bk.cfg, 0, nowMs + 1, rugs, checks, fill),
     },
     booksABC: books
       ? { from: 'state/books/summary.json', generatedAt: books.generatedAt ?? null, today: abc(books.today?.books), last24h: abc(books.last24h), sinceStart: abc(books.sinceStart) }
@@ -230,7 +232,9 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     sizeTests[s.mint] = tests;
   }
 
-  const plan = planBookS(rows, trackIn, { nowMs, signals, quotes: market, watchExits, sellTests: xc, sizeTests }, cfg);
+  // fl1: a buy is logged only when the pool holds at least 20x the buy (once locked).
+  const fill = lockedFillRule((v, h) => lockedAt(lock, v, h));
+  const plan = planBookS(rows, trackIn, { nowMs, signals, quotes: market, watchExits, sellTests: xc, sizeTests, fill }, cfg);
   const added = appendSLog(dir, rows, plan.rows, { version: cfg.version, hash: sha256 });
   const all = [...rows, ...added];
   Object.assign(rugs, plan.closedRugs);
@@ -273,6 +277,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     rugs,
     nowMs,
     rpLockAt ? rp.cfg : null,
+    fill,
   );
   const withChain = { ...report, bookSLog: { rows: all.length, tip, chainOk: true, lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null } };
   write(path.join(stateDir, 'scout', 'summary.json'), withChain);

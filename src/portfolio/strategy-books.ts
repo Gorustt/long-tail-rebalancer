@@ -16,6 +16,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { splitBadPrices, type Excluded, type ReportRules } from '../report/data-check';
+import { cantFillWhy, type FillRule } from './fill-rule';
 
 export const BOOKS_CONFIG_PATH = 'config/books-bk1.json';
 export const GENESIS = '0'.repeat(64);
@@ -267,6 +268,8 @@ export interface BookInputs {
   prevBuysH1: Record<string, { ts: string; buysH1: number | null }>;
   /** Strategy s1-v2 BUY NOW verdicts still valid now. */
   strategyBuys: { mint: string; checkAt: string; validUntil: string }[];
+  /** Fill rule fl1, once locked: buys in a pool under 20x the buy are skipped. */
+  fill?: FillRule | null;
 }
 
 /* ---------------- entry ---------------- */
@@ -518,6 +521,11 @@ export function planBooks(rows: BookRow[], trackIn: Record<string, Track>, inp: 
         row[book] = 'would buy, but cash is too low';
         continue;
       }
+      const noFill = cantFillWhy(stake, t.liquidityUsd, inp.fill);
+      if (noFill) {
+        row[book] = noFill;
+        continue;
+      }
       const price = t.priceUsd as number;
       const qty = (stake * (1 - cost / 100)) / price;
       out.push({ ts, book, kind: 'buy', mint: t.mint, symbol: t.symbol, pool: t.pool, priceUsd: price, qty, usd: stake, poolUsd: t.liquidityUsd, reason: e.why });
@@ -535,6 +543,7 @@ export function planBooks(rows: BookRow[], trackIn: Record<string, Track>, inp: 
       if (book === 'all' && !cfg.controls.buyAll) continue;
       if (book === 'trending' && (!cfg.controls.trending || typeof t.trendingRank !== 'number')) continue;
       const stake = cfg.controls.stakeUsd;
+      if (cantFillWhy(stake, t.liquidityUsd, inp.fill)) continue;
       const price = t.priceUsd;
       const qty = (stake * (1 - cost / 100)) / price;
       const why = book === 'all' ? 'Control: first time on the radar' : `Control: on CoinGecko trending (#${t.trendingRank})`;
@@ -558,6 +567,8 @@ export interface BookStats {
   open: number;
   meanPct: number | null;
   medianPct: number | null;
+  /** Median with its trade count, e.g. "-48.5% (n=11)". */
+  median: string | null;
   winPct: number | null;
   rugs: number;
   rugKnown: number;
@@ -568,6 +579,8 @@ export interface BookStats {
   /** Closed trades left out by the report data checks (rp1), with the reason; absent when no check ran. */
   excluded?: Excluded[];
   excludedCount?: number;
+  /** Of those, trades whose buy fails the fill rule fl1. */
+  cantFillCount?: number;
 }
 
 const r1 = (x: number): number => Math.round(x * 10) / 10;
@@ -586,6 +599,7 @@ export function statsFor(book: BookId, closes: BookRow[], openCount: number, cfg
     open: openCount,
     meanPct: xs.length ? r1(xs.reduce((s, x) => s + x, 0) / xs.length) : null,
     medianPct: median === null ? null : r1(median),
+    median: median === null ? null : `${r1(median)}% (n=${xs.length})`,
     winPct: xs.length ? r1((xs.filter((x) => x > 0).length / xs.length) * 100) : null,
     rugs: closes.filter((r) => rugAt(r) === true).length,
     rugKnown: closes.filter((r) => rugAt(r) !== null).length,
@@ -596,14 +610,14 @@ export function statsFor(book: BookId, closes: BookRow[], openCount: number, cfg
 }
 
 /** Per-book numbers for trades closed in [fromMs, toMs). */
-export function summarizeBooks(rows: BookRow[], cfg: BooksConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}, checks: ReportRules | null = null): BookStats[] {
+export function summarizeBooks(rows: BookRow[], cfg: BooksConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}, checks: ReportRules | null = null, fill: FillRule | null = null): BookStats[] {
   const state = replayBookLog(rows, cfg);
   const buys = new Map(rows.filter((r) => r.kind === 'buy').map((r) => [`${r.book}|${r.mint}|${r.ts}`, r]));
   return ALL_BOOKS.map((book) => {
     const all = rows.filter((r) => r.book === book && r.kind === 'sell' && r.part === 'close' && Date.parse(r.ts) >= fromMs && Date.parse(r.ts) < toMs);
-    const { kept, excluded } = splitBadPrices(all, (c) => buys.get(`${c.book}|${c.mint}|${c.entryAt}`), checks);
+    const { kept, excluded } = splitBadPrices(all, (c) => buys.get(`${c.book}|${c.mint}|${c.entryAt}`), checks, fill);
     const base = statsFor(book, kept, state[book].open.length, cfg, rugs);
-    const s = checks ? { ...base, excluded, excludedCount: excluded.length } : base;
+    const s = checks || fill ? { ...base, excluded, excludedCount: excluded.length, cantFillCount: excluded.filter((e) => e.why.startsWith("can't fill")).length } : base;
     return STRATEGY_BOOKS.includes(book as StrategyBook) ? { ...s, cashUsd: r1(state[book].cash) } : s;
   });
 }

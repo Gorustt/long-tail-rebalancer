@@ -21,6 +21,7 @@ import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
+import { lockedFillRule, type FillRule } from '../src/portfolio/fill-rule';
 import { REPORT_RULES_PATH, loadReportRules, type ReportRules } from '../src/report/data-check';
 import { STRATEGY_CONFIG_PATH, loadStrategyConfig } from '../src/strategy/wait-rule';
 import {
@@ -132,6 +133,7 @@ export function buildSummary(
   rugs: Record<string, boolean>,
   nowMs: number,
   rp: { cfg: ReportRules; sha256: string; lockAt: string | null } | null = null,
+  fill: FillRule | null = null,
 ) {
   const day = new Date(nowMs).toISOString().slice(0, 10);
   const dayStart = Date.parse(`${day}T00:00:00.000Z`);
@@ -143,10 +145,11 @@ export function buildSummary(
     lockedAt: lockAt,
     generatedAt: new Date(nowMs).toISOString(),
     note: 'Paper trades only. Return = cash back after 3% round-trip costs against the stake. Rug = a price read in the first 6 hours at 20% of the buy or the pool at 30% of its money at the buy. Under 30 closed trades: too early to call. Controls buy every radar token / every trending token with the same exits.',
+    fillRule: fill ? { version: fill.version, minPoolVsBuy: fill.minPoolVsBuy, comment: `A buy counts only when the pool held at least ${fill.minPoolVsBuy}x the buy at the buy (unknown liquidity = can't fill). Earlier trades that fail it are left out; cantFillCount says how many.` } : null,
     dataChecks: rp ? { version: rp.cfg.version, hash: rp.sha256, lockedAt: rp.lockAt, comment: 'Read medianPct first: one extreme trade moves the mean. Closed trades with a broken price read (price missing or 0, pool under the stake at the buy, sell over 1,000x the buy) are left out of every number; excludedCount says how many, excluded says which and why.' } : null,
-    last24h: summarizeBooks(all, cfg, nowMs - 864e5, nowMs + 1, rugs, checks),
-    today: { day, books: summarizeBooks(all, cfg, dayStart, nowMs + 1, rugs, checks) },
-    sinceStart: summarizeBooks(all, cfg, 0, nowMs + 1, rugs, checks),
+    last24h: summarizeBooks(all, cfg, nowMs - 864e5, nowMs + 1, rugs, checks, fill),
+    today: { day, books: summarizeBooks(all, cfg, dayStart, nowMs + 1, rugs, checks, fill) },
+    sinceStart: summarizeBooks(all, cfg, 0, nowMs + 1, rugs, checks, fill),
     source: 'Prices and pool money: GET /onchain/networks/solana/tokens/multi/{mints} and the radar snapshot (CoinGecko API); sell test: Jupiter quotes (xc1)',
   };
 }
@@ -197,6 +200,8 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const afterMints = Object.keys(trackIn).filter((k) => trackIn[k].closed).map((k) => k.split('|')[1]);
   const quotesRead = await readQuotes([...new Set([...openMints, ...afterMints])]);
   // pg1: a price more than 10x the last accepted one is held one cycle (no buy, no sell, no new high).
+  // fl1: a buy is logged only when the pool holds at least 20x the buy (once locked).
+  const fill = lockedFillRule((v, h) => lockedAt(lock, v, h));
   const pg = guardFile(path.join(dir, 'price-guard.json'), {
     ...Object.fromEntries(radar.map((t) => [t.mint, t.priceUsd])),
     ...Object.fromEntries(Object.entries(quotesRead).map(([m, q]) => [m, q.priceUsd])),
@@ -213,6 +218,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     realVolume: rv,
     prevBuysH1: prevBuysFrom(stateDir, radar, nowMs),
     strategyBuys: strategyBuysFrom(stateDir, nowMs, s1.verdict.buyValidMin),
+    fill,
   };
   const plan = planBooks(rows, trackIn, inp, cfg);
   const added = appendBookLog(dir, rows, plan.rows, { version: cfg.version, hash: sha256 });
@@ -263,7 +269,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const lastAnchor = anchors.filter((a) => a.status === 'sent').pop() ?? null;
 
-  const summary = { ...buildSummary(all, cfg, sha256, lockAt, rugs, nowMs, rp), rows: all.length, tip, chainOk: true, lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null };
+  const summary = { ...buildSummary(all, cfg, sha256, lockAt, rugs, nowMs, rp, fill), rows: all.length, tip, chainOk: true, lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null };
   write(path.join(dir, 'summary.json'), summary);
   write(path.join(dir, 'daily', `${summary.today.day}.json`), { day: summary.today.day, generatedAt: summary.generatedAt, version: cfg.version, books: summary.today.books });
   write(out, {

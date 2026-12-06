@@ -14,6 +14,7 @@ import * as path from 'path';
 import { exitFor, newTrack, nextTrack, rugOf, type SellTest, type Track } from './strategy-books';
 import type { ScoutRow, SignalType } from '../scout/scout';
 import { splitBadPrices, type Excluded, type ReportRules } from '../report/data-check';
+import { cantFillWhy, type FillRule } from './fill-rule';
 
 export const BOOK_S_CONFIG_PATH = 'config/books-bk2.json';
 const GENESIS = '0'.repeat(64);
@@ -191,6 +192,8 @@ export interface SInputs {
   sellTests: Record<string, SellTest>;
   /** Sell tests for buy sizing by mint. */
   sizeTests: Record<string, SizeTest[]>;
+  /** Fill rule fl1, once locked: buys in a pool under 20x the buy are skipped. */
+  fill?: FillRule | null;
 }
 
 export interface SPlan {
@@ -292,6 +295,11 @@ export function planBookS(rows: SRow[], trackIn: Record<string, Track>, inp: SIn
     const q = inp.quotes[s.mint];
     const price = q && q.priceUsd !== null && q.priceUsd > 0 ? q.priceUsd : (s.priceUsd as number);
     const poolUsd = q?.poolUsd ?? s.liquidityUsd;
+    const noFill = cantFillWhy(size.usd, poolUsd, inp.fill);
+    if (noFill) {
+      skip(noFill);
+      continue;
+    }
     const qty = (size.usd * (1 - cost / 100)) / price;
     const reason = `Scout ${s.type === 'realTraders' ? 'Real traders' : s.type === 'retest' ? 'Retest' : 'New pair'} Looks good; $${size.usd} sells back with ${size.lossPct.toFixed(1)}% loss`;
     out.push({ ts, book: 'S', kind: 'buy', mint: s.mint, symbol: s.symbol, pool: s.pool, priceUsd: price, qty, usd: size.usd, poolUsd, reason, signalType: s.type, signalHash: s.hash, sizeLossPct: Math.round(size.lossPct * 100) / 100 });
@@ -308,12 +316,16 @@ export interface SStats {
   /** Closed trades left out by the report data checks (rp1); absent when no check ran. */
   excluded?: Excluded[];
   excludedCount?: number;
+  /** Of those, trades whose buy fails the fill rule fl1. */
+  cantFillCount?: number;
   book: 'S';
   name: string;
   closed: number;
   open: number;
   meanPct: number | null;
   medianPct: number | null;
+  /** Median with its trade count, e.g. "-48.5% (n=11)". */
+  median: string | null;
   winPct: number | null;
   rugs: number;
   rugKnown: number;
@@ -324,11 +336,11 @@ export interface SStats {
 const r1 = (x: number): number => Math.round(x * 10) / 10;
 
 /** Book S numbers for trades closed in [fromMs, toMs), the same measures as the strategy books' summary. */
-export function summarizeS(rows: SRow[], cfg: BookSConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}, checks: ReportRules | null = null): SStats {
+export function summarizeS(rows: SRow[], cfg: BookSConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}, checks: ReportRules | null = null, fill: FillRule | null = null): SStats {
   const state = replaySLog(rows, cfg);
   const buys = new Map(rows.filter((r) => r.kind === 'buy').map((r) => [`${r.mint}|${r.ts}`, r]));
   const all = rows.filter((r) => r.kind === 'sell' && r.part === 'close' && Date.parse(r.ts) >= fromMs && Date.parse(r.ts) < toMs);
-  const { kept: closes, excluded } = splitBadPrices(all, (c) => buys.get(`${c.mint}|${c.entryAt}`), checks);
+  const { kept: closes, excluded } = splitBadPrices(all, (c) => buys.get(`${c.mint}|${c.entryAt}`), checks, fill);
   const rugAt = (r: SRow): boolean | null => (r.rug === true ? true : r.entryAt ? (rugs[sKey({ mint: r.mint, entryAt: r.entryAt })] ?? r.rug ?? null) : (r.rug ?? null));
   const xs = closes.map((r) => r.returnPct ?? 0);
   const sorted = [...xs].sort((a, b) => a - b);
@@ -340,12 +352,13 @@ export function summarizeS(rows: SRow[], cfg: BookSConfig, fromMs: number, toMs:
     open: state.open.length,
     meanPct: xs.length ? r1(xs.reduce((s, x) => s + x, 0) / xs.length) : null,
     medianPct: median === null ? null : r1(median),
+    median: median === null ? null : `${r1(median)}% (n=${xs.length})`,
     winPct: xs.length ? r1((xs.filter((x) => x > 0).length / xs.length) * 100) : null,
     rugs: closes.filter((r) => rugAt(r) === true).length,
     rugKnown: closes.filter((r) => rugAt(r) !== null).length,
     tooEarly: closes.length < cfg.report.minClosed,
     cashUsd: r1(state.cash),
-    ...(checks ? { excluded, excludedCount: excluded.length } : {}),
+    ...(checks || fill ? { excluded, excludedCount: excluded.length, cantFillCount: excluded.filter((e) => e.why.startsWith("can't fill")).length } : {}),
   };
 }
 
