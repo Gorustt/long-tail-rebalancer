@@ -197,11 +197,27 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   Object.assign(rugs, plan.closedRugs);
   write(trackFile, plan.track);
   write(rugsFile, rugs);
-  if (plan.checks.length) {
+  // A token's check row is written only when what decides changed since its
+  // last written row, so the data branch stays small: about
+  // 200 radar tokens every 15 minutes would otherwise add several MB a day.
+  const lastFile = path.join(dir, 'checks-last.json');
+  const last = readJson<Record<string, string>>(lastFile) ?? {};
+  const changed = plan.checks.filter((c) => {
+    // Price, age and buy counts move every run; the key keeps what decides:
+    // scores, dangers, the volume label and each book's answer (numbers
+    // stripped from the reason text).
+    const why = (x: string) => x.replace(/[-+]?\d+(\.\d+)?/g, '#');
+    const key = JSON.stringify([c.safety, c.safetyConfidence, c.opportunityConfidence, c.dangers, c.realVolume, why(c.A), why(c.B), why(c.C)]);
+    if (last[c.mint] === key) return false;
+    last[c.mint] = key;
+    return true;
+  });
+  if (changed.length) {
     const f = path.join(dir, 'checks', `${new Date(nowMs).toISOString().slice(0, 10)}.jsonl`);
     fs.mkdirSync(path.dirname(f), { recursive: true });
-    fs.appendFileSync(f, plan.checks.map((c) => JSON.stringify(c)).join('\n') + '\n');
+    fs.appendFileSync(f, changed.map((c) => JSON.stringify(c)).join('\n') + '\n');
   }
+  write(lastFile, last);
 
   // Devnet anchor of the log tip, at most hourly, only when the tip moved.
   const anchorsFile = path.join(dir, 'anchors.jsonl');
@@ -232,7 +248,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     recent: all.slice(-20).reverse().map((r) => ({ ts: r.ts, book: r.book, kind: r.kind, part: r.part, symbol: r.symbol, mint: r.mint, priceUsd: r.priceUsd, usd: r.usd, reason: r.reason, ...(r.returnPct !== undefined ? { returnPct: r.returnPct } : {}) })),
   });
   const buys = added.filter((r) => r.kind === 'buy');
-  console.log(`books ${cfg.version}: ${added.length} new rows (${buys.filter((r) => ['A', 'B', 'C'].includes(r.book)).length} strategy buys, ${buys.length} buys in all), ${plan.checks.length} radar tokens checked, ${all.length} rows`);
+  console.log(`books ${cfg.version}: ${added.length} new rows (${buys.filter((r) => ['A', 'B', 'C'].includes(r.book)).length} strategy buys, ${buys.length} buys in all), ${plan.checks.length} radar tokens checked (${changed.length} changed), ${all.length} rows`);
   return 0;
 }
 
