@@ -657,7 +657,7 @@
     var GW = window.GuardianWallet;
     if (!GW || typeof GW.mount !== 'function') return;
     seg.on = seg.on || {};
-    if (k === 'me' && !seg.on.me) { seg.on.me = true; GW.mount($('wallet-root'), get, { part: 'wallet' }); }
+    if (k === 'me' && !seg.on.me) { seg.on.me = true; GW.mount($('wallet-root'), get, { part: 'wallet', api: API, open: PS ? openWalletPos : null }); }
     if (k === 'al' && !seg.on.al) { seg.on.al = true; GW.mount($('watch-root'), get, { part: 'alerts' }); }
   }
 
@@ -686,6 +686,22 @@
     var t = D.by[mint] || {};
     openPos(PS.fromGuardian(o, D.pf.stakeUsd, { sym: t.sym ? nameOf(t) : symOf(o.symbol, o.mint), name: t.raw && t.raw.name, img: t.img, mc: t.mc }));
   }
+  /* A token in the real wallet (read only): the sheet opens at once, then the wallet's trades in it fill PNL, Invested / Sold and Buys / Sells. */
+  function openWalletPos(h, address) {
+    if (!PS || !h) return;
+    openPos(PS.fromWallet(h, null));
+    if (!API || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(address || ''))) { OP.p = PS.fromWallet(h, false); opDraw(); return; }
+    fetchJSON(API + '/api/cg/onchain/networks/solana/wallets/' + address + '/trades?token=' + encodeURIComponent(h.mint) + '&per_page=300', 10000).then(function (j) {
+      if (!OP.p || OP.p.mint !== h.mint || OP.p.book !== 'wallet') return;
+      var open = OP.open;
+      OP.p = PS.fromWallet(h, j && Array.isArray(j.data) ? j.data : false, !!(j && j.meta && j.meta.next_cursor));
+      OP.open = open; opDraw();
+    }, function () {
+      if (!OP.p || OP.p.mint !== h.mint || OP.p.book !== 'wallet') return;
+      var open = OP.open;
+      OP.p = PS.fromWallet(h, false); OP.open = open; opDraw();
+    });
+  }
   function opShare() {
     var txt = PS.shareText(OP.p);
     if (navigator.share) { navigator.share({ text: txt }).catch(function () { /* closed */ }); return; }
@@ -700,12 +716,12 @@
     if (!API) { toast('Simulated sells need the live bridge, which is not set up here.'); return; }
     OP.busy = 'sell:' + pct; opDraw();
     var stop = function (msg) { OP.busy = null; opDraw(); toast(msg); };
-    var dec = isNum(p.decimals) ? Promise.resolve(p.decimals) : fetchJSON(API + '/api/cg/onchain/networks/solana/tokens/' + p.mint, 8000).then(function (j) {
+    var dec = p.raw || isNum(p.decimals) ? Promise.resolve(p.decimals) : fetchJSON(API + '/api/cg/onchain/networks/solana/tokens/' + p.mint, 8000).then(function (j) {
       var d = j && j.data && j.data.attributes && j.data.attributes.decimals;
       return Number.isInteger(d) ? d : null;
     });
     dec.then(function (d) {
-      var raw = PS.sellRaw(p.qty, d, pct);
+      var raw = p.raw ? PS.sellRawOf(p.raw, pct) : PS.sellRaw(p.qty, d, pct);
       if (!raw) return stop('Could not size this sell right now. Try again shortly.');
       p.decimals = d;
       return fetch(API + '/api/quote?side=sell&mint=' + encodeURIComponent(p.mint) + '&raw=' + raw, { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); }).then(function (res) {
