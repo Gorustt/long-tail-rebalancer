@@ -22,6 +22,8 @@ import { Connection } from '@solana/web3.js';
 import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
+import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
+import { REPORT_RULES_PATH, loadReportRules, type ReportRules } from '../src/report/data-check';
 import { EXIT_CHECK_CONFIG_PATH, WSOL_MINT, loadExitCheckConfig, sellQuote } from '../src/intelligence/exit-check';
 import { SCOUT_CONFIG_PATH, loadScoutConfig, readScoutLog, summarizeScout, verifyScoutLog, type ScoutRow } from '../src/scout/scout';
 import type { SellTest, Track } from '../src/portfolio/strategy-books';
@@ -117,6 +119,7 @@ export function buildScoutReport(
   bk: { cfg: Parameters<typeof summarizeS>[1]; sha256: string; lockAt: string | null },
   rugs: Record<string, boolean>,
   nowMs: number,
+  checks: ReportRules | null = null,
 ) {
   const day = new Date(nowMs).toISOString().slice(0, 10);
   const dayStart = Date.parse(`${day}T00:00:00.000Z`);
@@ -138,9 +141,9 @@ export function buildScoutReport(
       sinceStart: allHeld.size,
     },
     bookS: {
-      today: summarizeS(sRows, bk.cfg, dayStart, nowMs + 1, rugs),
-      last24h: summarizeS(sRows, bk.cfg, nowMs - 864e5, nowMs + 1, rugs),
-      sinceStart: summarizeS(sRows, bk.cfg, 0, nowMs + 1, rugs),
+      today: summarizeS(sRows, bk.cfg, dayStart, nowMs + 1, rugs, checks),
+      last24h: summarizeS(sRows, bk.cfg, nowMs - 864e5, nowMs + 1, rugs, checks),
+      sinceStart: summarizeS(sRows, bk.cfg, 0, nowMs + 1, rugs, checks),
     },
     booksABC: books
       ? { from: 'state/books/summary.json', generatedAt: books.generatedAt ?? null, today: abc(books.today?.books), last24h: abc(books.last24h), sinceStart: abc(books.sinceStart) }
@@ -162,6 +165,8 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const lock = readRulesLock(stateDir);
   const lockAt = lockedAt(lock, cfg.version, sha256);
   const scLockAt = lockedAt(lock, sc.cfg.version, sc.sha256);
+  const rp = loadReportRules(path.join(process.cwd(), REPORT_RULES_PATH));
+  const rpLockAt = lockedAt(lock, rp.cfg.version, rp.sha256);
   const nowMs = Date.now();
   const write = (file: string, body: unknown) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -193,7 +198,11 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const state = replaySLog(rows, cfg);
   const cands = buyableSignals(rows, signals, cfg, nowMs).slice(0, 10);
   const mints = [...new Set([...state.open.map((p) => p.mint), ...Object.keys(trackIn).map((k) => k.split('|')[1]), ...cands.map((s) => s.mint), WSOL_MINT])];
-  const market = await readMarket(mints);
+  const marketRead = await readMarket(mints);
+  // pg1: a price more than 10x the last accepted one is held one cycle (no buy, no sell, no new high).
+  const pg = guardFile(path.join(dir, 'price-guard.json'), Object.fromEntries(Object.entries(marketRead).filter(([m]) => m !== WSOL_MINT).map(([m, q]) => [m, q.priceUsd])), nowMs, lockedPriceGuard((v, h) => lockedAt(lock, v, h)));
+  const market = Object.fromEntries(Object.entries(marketRead).filter(([m]) => !pg.heldMints.has(m)));
+  if (pg.held.length) console.log(`book S: price guard held ${pg.held.length} read(s) this run`);
 
   // Sell tests for sizing: $100 from a fresh honeypot check, else quote-only Jupiter sells, largest first.
   const xcCfg = loadExitCheckConfig(path.join(process.cwd(), EXIT_CHECK_CONFIG_PATH)).cfg;
@@ -263,6 +272,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     { cfg, sha256, lockAt },
     rugs,
     nowMs,
+    rpLockAt ? rp.cfg : null,
   );
   const withChain = { ...report, bookSLog: { rows: all.length, tip, chainOk: true, lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null } };
   write(path.join(stateDir, 'scout', 'summary.json'), withChain);

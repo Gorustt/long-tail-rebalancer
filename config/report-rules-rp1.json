@@ -1,0 +1,11 @@
+{
+  "version": "rp1",
+  "comment": "Data checks for the daily book report: which closed paper trades are left out of the averages because a price read is broken. Applies to every book in the report (A, B, C, Buy all, Trending, S). Nothing is deleted: the trades stay in the hash-chained logs, and the report lists each one left out with its reason. Locked: the sha256 of this file is anchored on Solana devnet before it is used; a change ships as a NEW version with a changelog line.",
+  "changelog": [
+    "rp1 (2026-12-06): the first daily report showed the Buy all control at a mean of +1,347,233% on 39 closed trades (median -87.1%). One trade caused it: FRIDGE (GbLY…PKdM), bought at $0.0000000000272 in a pool holding $0.02 and sold at $0.0000147 (about 541,000 times the buy, +52,544,978%). A $100 paper buy cannot fill in a pool that holds less than $100, so the buy price is not a real price. Three checks, set as round numbers, not fitted to an outcome: (1) a buy or sell price that is missing or not above 0; (2) a pool that held less than the stake at the buy; (3) a sell price more than 1,000 times the buy price (+99,900%). A trade that fails any check is left out of mean, median, win rate, best, worst and rugs, and counted as excluded with its reason. Effect on the 6 Dec book log: only FRIDGE is left out. Buy all goes from 39 closed trades, mean +1,347,233%, median -87.1%, win 2.6%, 25 rugs, to 38 closed, mean -76.0%, median -87.2%, win 0%, 24 rugs. Books A, B, C and Trending are unchanged."
+  ],
+  "exclude": {
+    "minPoolVsStake": 1.0,
+    "maxSellBuyMultiple": 1000
+  }
+}

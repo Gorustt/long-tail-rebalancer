@@ -9,6 +9,22 @@
       "decidedAt": "2026-12-06T12:18:50Z",
       "note": "Exits: half sold at +50%, the rest on a 25% trailing stop from the high, no +100% take profit. Reason in the owner's words of 6 Dec 13:18 UTC, in English for the site: \"Dibeli 6 Des 03:33 WIB setelah harga sudah naik; sejak beli tidak pernah hijau (tertinggi −8%), kena stop loss −40%. Masalahnya waktu masuk, bukan tokennya → alasan detektor Retest (tunggu pullback).\" The radar figures are context only, labelled since radar first saw it, never since the buy.",
       "context": "Since radar first saw it (not since the buy): +123%, then −54%."
+    },
+    {
+      "kind": "price-guard",
+      "from": "none",
+      "to": "pg1",
+      "reason": "A broken price read sold FRIDGE in the Buy all control at 541,576x its buy price 15 minutes after the buy, and the same exit code runs every book. A price that jumps more than 10x from the last accepted read is now held until the next cycle confirms it.",
+      "decidedAt": "2026-12-06T13:40:22Z",
+      "note": "Owner's words of 6 Dec 13:40 UTC: \"abaikan harga yang lompat > 10× dari snapshot sebelumnya sampai terkonfirmasi di siklus berikutnya.\" Applies to the main book, A, B, C, the controls and S; the book rule files are unchanged."
+    },
+    {
+      "kind": "report",
+      "from": "none",
+      "to": "rp1",
+      "reason": "The first daily report showed Buy all at a mean of +1,347,233% because of one broken FRIDGE trade. The report now leads with the median and leaves out trades with a broken price, showing how many were left out.",
+      "decidedAt": "2026-12-06T13:40:22Z",
+      "note": "Owner's words of 6 Dec 13:40 UTC: \"Laporan pakai median + buang outlier ekstrem, tandai jumlah yang dibuang.\""
     }
   ]
 }

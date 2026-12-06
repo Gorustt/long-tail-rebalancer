@@ -13,6 +13,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { exitFor, newTrack, nextTrack, rugOf, type SellTest, type Track } from './strategy-books';
 import type { ScoutRow, SignalType } from '../scout/scout';
+import { splitBadPrices, type Excluded, type ReportRules } from '../report/data-check';
 
 export const BOOK_S_CONFIG_PATH = 'config/books-bk2.json';
 const GENESIS = '0'.repeat(64);
@@ -304,6 +305,9 @@ export function planBookS(rows: SRow[], trackIn: Record<string, Track>, inp: SIn
 }
 
 export interface SStats {
+  /** Closed trades left out by the report data checks (rp1); absent when no check ran. */
+  excluded?: Excluded[];
+  excludedCount?: number;
   book: 'S';
   name: string;
   closed: number;
@@ -320,9 +324,11 @@ export interface SStats {
 const r1 = (x: number): number => Math.round(x * 10) / 10;
 
 /** Book S numbers for trades closed in [fromMs, toMs), the same measures as the strategy books' summary. */
-export function summarizeS(rows: SRow[], cfg: BookSConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}): SStats {
+export function summarizeS(rows: SRow[], cfg: BookSConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}, checks: ReportRules | null = null): SStats {
   const state = replaySLog(rows, cfg);
-  const closes = rows.filter((r) => r.kind === 'sell' && r.part === 'close' && Date.parse(r.ts) >= fromMs && Date.parse(r.ts) < toMs);
+  const buys = new Map(rows.filter((r) => r.kind === 'buy').map((r) => [`${r.mint}|${r.ts}`, r]));
+  const all = rows.filter((r) => r.kind === 'sell' && r.part === 'close' && Date.parse(r.ts) >= fromMs && Date.parse(r.ts) < toMs);
+  const { kept: closes, excluded } = splitBadPrices(all, (c) => buys.get(`${c.mint}|${c.entryAt}`), checks);
   const rugAt = (r: SRow): boolean | null => (r.rug === true ? true : r.entryAt ? (rugs[sKey({ mint: r.mint, entryAt: r.entryAt })] ?? r.rug ?? null) : (r.rug ?? null));
   const xs = closes.map((r) => r.returnPct ?? 0);
   const sorted = [...xs].sort((a, b) => a - b);
@@ -339,6 +345,7 @@ export function summarizeS(rows: SRow[], cfg: BookSConfig, fromMs: number, toMs:
     rugKnown: closes.filter((r) => rugAt(r) !== null).length,
     tooEarly: closes.length < cfg.report.minClosed,
     cashUsd: r1(state.cash),
+    ...(checks ? { excluded, excludedCount: excluded.length } : {}),
   };
 }
 

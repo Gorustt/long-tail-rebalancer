@@ -20,6 +20,8 @@ import { Connection } from '@solana/web3.js';
 import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
+import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
+import { REPORT_RULES_PATH, loadReportRules, type ReportRules } from '../src/report/data-check';
 import { STRATEGY_CONFIG_PATH, loadStrategyConfig } from '../src/strategy/wait-rule';
 import {
   ALL_BOOKS,
@@ -122,18 +124,29 @@ interface AnchorRow {
   status: 'sent' | 'failed';
 }
 
-export function buildSummary(all: BookRow[], cfg: BooksConfig, sha256: string, lockAt: string, rugs: Record<string, boolean>, nowMs: number) {
+export function buildSummary(
+  all: BookRow[],
+  cfg: BooksConfig,
+  sha256: string,
+  lockAt: string,
+  rugs: Record<string, boolean>,
+  nowMs: number,
+  rp: { cfg: ReportRules; sha256: string; lockAt: string | null } | null = null,
+) {
   const day = new Date(nowMs).toISOString().slice(0, 10);
   const dayStart = Date.parse(`${day}T00:00:00.000Z`);
+  // Report data checks apply only once their own config is locked on devnet.
+  const checks = rp && rp.lockAt ? rp.cfg : null;
   return {
     version: cfg.version,
     configHash: sha256,
     lockedAt: lockAt,
     generatedAt: new Date(nowMs).toISOString(),
     note: 'Paper trades only. Return = cash back after 3% round-trip costs against the stake. Rug = a price read in the first 6 hours at 20% of the buy or the pool at 30% of its money at the buy. Under 30 closed trades: too early to call. Controls buy every radar token / every trending token with the same exits.',
-    last24h: summarizeBooks(all, cfg, nowMs - 864e5, nowMs + 1, rugs),
-    today: { day, books: summarizeBooks(all, cfg, dayStart, nowMs + 1, rugs) },
-    sinceStart: summarizeBooks(all, cfg, 0, nowMs + 1, rugs),
+    dataChecks: rp ? { version: rp.cfg.version, hash: rp.sha256, lockedAt: rp.lockAt, comment: 'Read medianPct first: one extreme trade moves the mean. Closed trades with a broken price read (price missing or 0, pool under the stake at the buy, sell over 1,000x the buy) are left out of every number; excludedCount says how many, excluded says which and why.' } : null,
+    last24h: summarizeBooks(all, cfg, nowMs - 864e5, nowMs + 1, rugs, checks),
+    today: { day, books: summarizeBooks(all, cfg, dayStart, nowMs + 1, rugs, checks) },
+    sinceStart: summarizeBooks(all, cfg, 0, nowMs + 1, rugs, checks),
     source: 'Prices and pool money: GET /onchain/networks/solana/tokens/multi/{mints} and the radar snapshot (CoinGecko API); sell test: Jupiter quotes (xc1)',
   };
 }
@@ -148,7 +161,10 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const out = path.resolve(arg('--out', path.join(snapDir, 'books.json')));
   const dir = path.join(stateDir, 'books');
   const { cfg, sha256 } = loadBooksConfig(path.join(process.cwd(), BOOKS_CONFIG_PATH));
-  const lockAt = lockedAt(readRulesLock(stateDir), cfg.version, sha256);
+  const lock = readRulesLock(stateDir);
+  const lockAt = lockedAt(lock, cfg.version, sha256);
+  const rpLoaded = loadReportRules(path.join(process.cwd(), REPORT_RULES_PATH));
+  const rp = { ...rpLoaded, lockAt: lockedAt(lock, rpLoaded.cfg.version, rpLoaded.sha256) };
   const nowMs = Date.now();
   const write = (file: string, body: unknown) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -179,11 +195,18 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const state = replayBookLog(rows, cfg);
   const openMints = ALL_BOOKS.flatMap((b) => state[b].open.map((p) => p.mint));
   const afterMints = Object.keys(trackIn).filter((k) => trackIn[k].closed).map((k) => k.split('|')[1]);
-  const quotes = await readQuotes([...new Set([...openMints, ...afterMints])]);
+  const quotesRead = await readQuotes([...new Set([...openMints, ...afterMints])]);
+  // pg1: a price more than 10x the last accepted one is held one cycle (no buy, no sell, no new high).
+  const pg = guardFile(path.join(dir, 'price-guard.json'), {
+    ...Object.fromEntries(radar.map((t) => [t.mint, t.priceUsd])),
+    ...Object.fromEntries(Object.entries(quotesRead).map(([m, q]) => [m, q.priceUsd])),
+  }, nowMs, lockedPriceGuard((v, h) => lockedAt(lock, v, h)));
+  const quotes = Object.fromEntries(Object.entries(quotesRead).filter(([m]) => !pg.heldMints.has(m)));
+  if (pg.held.length) console.log(`books: price guard held ${pg.held.length} read(s) this run`);
 
   const inp: BookInputs = {
     nowMs,
-    radar,
+    radar: radar.filter((t) => !pg.heldMints.has(t.mint)),
     quotes,
     watchExits,
     sellTests: xc,
@@ -240,7 +263,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const lastAnchor = anchors.filter((a) => a.status === 'sent').pop() ?? null;
 
-  const summary = { ...buildSummary(all, cfg, sha256, lockAt, rugs, nowMs), rows: all.length, tip, chainOk: true, lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null };
+  const summary = { ...buildSummary(all, cfg, sha256, lockAt, rugs, nowMs, rp), rows: all.length, tip, chainOk: true, lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, rows: lastAnchor.rows, tx: lastAnchor.memoTx } : null };
   write(path.join(dir, 'summary.json'), summary);
   write(path.join(dir, 'daily', `${summary.today.day}.json`), { day: summary.today.day, generatedAt: summary.generatedAt, version: cfg.version, books: summary.today.books });
   write(out, {
