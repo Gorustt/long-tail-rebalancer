@@ -89,7 +89,10 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
       const exclude = new Set<string>([...POOL_PROGRAM_HOLDER_EXCLUSIONS, ...[pool, l?.launchPool, l?.migratedPool].filter((p): p is string => !!p)]);
       const raw = await client.get(`/onchain/networks/solana/tokens/${mint}/top_holders`, { holders: '40' });
       calls += 1;
-      const supply = supplyFrom(holdersWithAmounts(raw));
+      const amts = holdersWithAmounts(raw);
+      // Holders not indexed yet (new token): keep no reading, so the pill shows "—" and it is read again next run.
+      if (amts.length === 0) continue;
+      const supply = supplyFrom(amts);
       cache[mint] = { at: new Date().toISOString(), holders: parseHolders40(raw, exclude), supply };
       if (l && supply) l.supply = supply;
     } catch {
