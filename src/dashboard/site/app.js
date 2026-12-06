@@ -518,13 +518,19 @@
     carousel.on = true;
     var c = $('car'), paused = 0;
     var idx = function () { var w = c.firstElementChild.offsetWidth + 10; return w ? Math.round(c.scrollLeft / w) : 0; };
-    c.addEventListener('scroll', function () { var i = idx(); [].forEach.call($('dots').children, function (d, j) { d.className = j === i ? 'on' : ''; }); }, { passive: true });
+    var toCard = function (i) { var n = c.children.length; i = (i + n) % n; c.scrollTo({ left: c.children[i].offsetLeft - c.offsetLeft, behavior: reduceMotion() ? 'auto' : 'smooth' }); };
+    c.addEventListener('scroll', function () { var i = idx(); [].forEach.call($('dots').querySelectorAll('i'), function (d, j) { d.className = j === i ? 'on' : ''; }); }, { passive: true });
     ['touchstart', 'pointerdown', 'wheel', 'focusin'].forEach(function (ev) { c.addEventListener(ev, function () { paused = Date.now(); }, { passive: true }); });
+    // Manual left/right: swipe on touch, arrows and dots on desktop. Any of these pauses the auto-turn.
+    $('dots').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-step],[data-i]'); if (!b) return;
+      paused = Date.now();
+      toCard(b.hasAttribute('data-step') ? idx() + Number(b.getAttribute('data-step')) : Number(b.getAttribute('data-i')));
+    });
     if (reduceMotion()) return;
     setInterval(function () {
       if (Date.now() - paused < 8000 || S.view !== 'home' || document.hidden) return;
-      var n = c.children.length, cur = (idx() + 1) % n;
-      c.scrollTo({ left: c.children[cur].offsetLeft - c.offsetLeft, behavior: 'smooth' });
+      toCard(idx() + 1);
     }, 4500);
   }
 

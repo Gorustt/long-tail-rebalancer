@@ -331,3 +331,15 @@ test('design D: the agent action leads the verdict, and screen words stay plain'
   assert.match(app, /CoinGecko API \(Analyst plan\), key kept on the server/);
   assert.doesNotMatch(app, /x-cg-pro-api-key|COINGECKO_API_KEY/);
 });
+
+test('design D: the home carousel turns by itself and by hand, left and right', () => {
+  const fs = require('fs') as typeof import('fs');
+  const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  const js = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  assert.match(html, /data-step="-1" aria-label="Previous card"/);
+  assert.match(html, /data-step="1" aria-label="Next card"/);
+  assert.match(js, /toCard\(b\.hasAttribute\('data-step'\) \? idx\(\) \+ Number/);
+  assert.match(js, /toCard\(idx\(\) \+ 1\)/);
+  assert.match(js, /paused = Date\.now\(\);\n\s+toCard/);
+});
