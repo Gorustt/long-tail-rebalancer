@@ -9,6 +9,8 @@
  *   GET  /api/cg/<path>   read-only CoinGecko onchain calls, Solana only,
  *                         from an allowlist of the endpoints Guardian uses
  *   POST /api/chat        live AI chat, answered from Guardian's saved radar
+ *   GET  /api/quote       a Jupiter quote for a practice buy or sell (USDC side),
+ *                         quote only: no taker, no transaction, nothing signed
  *
  * Limits: every CoinGecko answer is cached 60 s per address (5 min under
  * the first brake); each IP gets a per-minute limit; at 70% of the
@@ -74,11 +76,12 @@ export function brakeLevel(key) {
 
 /* ---------- small helpers ---------- */
 
-const mem = { hits: new Map(), key: null, keyAt: 0, chat: { day: '', n: 0 } };
+const mem = { hits: new Map(), quoteHits: new Map(), key: null, keyAt: 0, chat: { day: '', n: 0 } };
 
 /** Tests only: forget the per-isolate counters and the cached quota. */
 export function _resetForTests() {
   mem.hits.clear();
+  mem.quoteHits.clear();
   mem.key = null;
   mem.keyAt = 0;
   mem.chat = { day: '', n: 0 };
@@ -175,6 +178,95 @@ async function cgFetch(env, route, ip, ctx) {
     if (ctx && ctx.waitUntil) ctx.waitUntil(put); else await put;
   }
   return res;
+}
+
+/* ---------- practice quotes (My portfolio) ---------- */
+
+export const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+const JUP_ORDER = 'https://api.jup.ag/swap/v2/order';
+const MINT_RE = new RegExp(`^${B58}$`);
+
+/**
+ * Check one /api/quote request. Buy: usd (1 to 1000) of USDC into the
+ * token. Sell: raw token units (an integer string) into USDC.
+ */
+export function quoteRoute(sp) {
+  const side = sp.get('side');
+  const mint = sp.get('mint') || '';
+  if (!MINT_RE.test(mint) || mint === USDC_MINT) return { error: 'BAD_MINT' };
+  if (side === 'buy') {
+    const usd = Number(sp.get('usd'));
+    if (!(usd >= 1 && usd <= 1000)) return { error: 'BAD_AMOUNT' };
+    return { side, mint, inputMint: USDC_MINT, outputMint: mint, amount: String(Math.round(usd * 1e6)) };
+  }
+  if (side === 'sell') {
+    const raw = String(sp.get('raw') || '');
+    if (!/^[1-9]\d{0,29}$/.test(raw)) return { error: 'BAD_AMOUNT' };
+    return { side, mint, inputMint: mint, outputMint: USDC_MINT, amount: raw };
+  }
+  return { error: 'BAD_SIDE' };
+}
+
+/**
+ * The practice fill from a Jupiter /order answer, with the token's price
+ * and decimals (CoinGecko). Price impact is measured against that price:
+ * buy = 1 - (tokens out x price) / USDC in; sell = 1 - USDC out / (tokens in x price).
+ */
+export function quoteFill(route, order, token) {
+  const out = String(order && order.outAmount || '');
+  const errored = order && order.errorCode !== undefined && order.errorCode !== null && order.errorCode !== 0;
+  if (!/^\d+$/.test(out) || out === '0' || (errored && !(Number(out) > 0))) return { error: 'NO_ROUTE' };
+  const dec = token && Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 18 ? token.decimals : null;
+  const price = token && num(token.priceUsd) && token.priceUsd > 0 ? token.priceUsd : null;
+  const fill = { side: route.side, mint: route.mint, inRaw: route.amount, outRaw: out, decimals: dec, priceUsd: price, router: order.router || null, quotedAt: new Date().toISOString(), impactPct: null };
+  if (route.side === 'buy') {
+    fill.usd = Number(route.amount) / 1e6;
+    if (dec !== null) fill.tokens = Number(out) / 10 ** dec;
+  } else {
+    fill.usd = Number(out) / 1e6;
+    if (dec !== null) fill.tokens = Number(route.amount) / 10 ** dec;
+  }
+  if (price !== null && num(fill.tokens) && fill.tokens > 0) {
+    const spot = fill.tokens * price;
+    const lost = route.side === 'buy' ? 1 - spot / fill.usd : 1 - fill.usd / spot;
+    fill.impactPct = Math.round(Math.max(0, lost) * 10000) / 100;
+  }
+  return fill;
+}
+
+/** Price and decimals for one mint from CoinGecko (cached through cgFetch). */
+async function tokenInfo(env, mint, ip, ctx) {
+  const route = cgRoute(`${NET}/tokens/${mint}`, new URLSearchParams());
+  if (route.error || !env.COINGECKO_API_KEY) return null;
+  try {
+    const r = await cgFetch(env, route, 'quote:' + ip, ctx);
+    if (!r.ok) return null;
+    const a = ((await r.json()) || {}).data;
+    const at = (a && a.attributes) || {};
+    const price = Number(at.price_usd);
+    return { decimals: Number.isInteger(at.decimals) ? at.decimals : null, priceUsd: price > 0 ? price : null };
+  } catch (_) {
+    return null;
+  }
+}
+
+async function handleQuote(url, env, ip, ctx) {
+  const route = quoteRoute(url.searchParams);
+  if (route.error) return json({ error: route.error }, 400);
+  if (!(await allowed(env.QUOTE_LIMITER, mem.quoteHits, 'q:' + ip, 20))) return json({ error: 'RATE_LIMITED', retryAfterSec: 60 }, 429, { 'retry-after': '60' });
+  const params = new URLSearchParams({ amount: route.amount, excludeRouters: 'jupiterz', inputMint: route.inputMint, outputMint: route.outputMint, slippageBps: '300' });
+  const headers = { accept: 'application/json' };
+  if (env.JUPITER_API_KEY) headers['x-api-key'] = env.JUPITER_API_KEY;
+  const [up, token] = await Promise.all([
+    timed(`${JUP_ORDER}?${params.toString()}`, { headers }, 10000).catch(() => null),
+    tokenInfo(env, route.mint, ip, ctx),
+  ]);
+  if (!up) return json({ error: 'QUOTE_UNAVAILABLE' }, 502);
+  if (up.status === 429 || up.status >= 500) return json({ error: 'QUOTE_UNAVAILABLE' }, 502);
+  const order = await up.json().catch(() => null);
+  const fill = up.ok ? quoteFill(route, order, token) : { error: 'NO_ROUTE' };
+  if (fill.error) return json({ error: fill.error, side: route.side, mint: route.mint }, 422);
+  return json({ ...fill, source: 'Jupiter quote (quote only, nothing signed); price and decimals by CoinGecko API' });
 }
 
 /* ---------- chat ---------- */
@@ -434,6 +526,8 @@ export default {
     } else if (url.pathname.startsWith('/api/cg/') && req.method === 'GET') {
       const route = cgRoute(url.pathname.slice('/api/cg'.length), url.searchParams);
       res = route.error ? json({ error: route.error }, 404) : await cgFetch(env, route, ip, ctx);
+    } else if (url.pathname === '/api/quote' && req.method === 'GET') {
+      res = await handleQuote(url, env, ip, ctx);
     } else if (url.pathname === '/api/chat' && req.method === 'POST') {
       res = await handleChat(req, env, ip, ctx);
     } else {
