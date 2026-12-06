@@ -429,6 +429,20 @@ jobs:
           timeout 3m node dist/scripts/book-s.js --stateDir state --snapshot snapshot --out snapshot/book-s.json || echo "book S step failed (retried next run)"
           rm -f "$KEYFILE"
 
+      - name: Snipers log sn1 (Snipers % on every buy in every book and baseline; fear and greed as context; log only, after the devnet rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -uo pipefail
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-snipers.json"
+          umask 077
+          if [ -n "$DEVNET_KEYPAIR_JSON" ]; then printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"; export DEVNET_KEYPAIR_PATH="$KEYFILE"; fi
+          timeout 3m node dist/scripts/snipers-log.js --stateDir state --snapshot snapshot || echo "snipers log step failed (retried next run)"
+          rm -f "$KEYFILE"
+
       - name: Holdings status (Wallet screen; hourly, only after the devnet rules lock)
         if: steps.data.outputs.ok == 'true'
         env:

@@ -1,0 +1,20 @@
+{
+  "version": "sn1",
+  "comment": "Guardian Snipers log sn1: a measurement only, used by no rule and no book. For every paper buy in every book (main book, books A, B, C, S) and both baselines (Buy all control, Trending), Guardian records Snipers %: the share of supply that the token's launch snipers still hold at the time of the buy. Launch snipers are the wallets that bought in the first earlyBlocks blocks of the token's oldest pool (CoinGecko trades/range for the pool's first windowSeconds; the same definition as the radar's Snipers pill, so site numbers match log numbers). Holdings come from CoinGecko top_holders (40), with pool, bonding-curve and program accounts left out; a sniper outside the top 40 counts as 0, so the figure is a floor. A launch is measured only when the whole first minute is covered (under maxTrades trades, or the earliest returned within startToleranceSeconds of creation); otherwise the row says not measured, never a guess. Each buy is read once, as soon as possible after it (at most maxMintsPerRun tokens a run); lagMinutes is kept on every row and a read later than lateAfterMinutes is marked late; a buy not read within giveUpHours gets a row with no value. The day's fear and greed value (CoinGecko /global/fear_and_greed_chart, read at most hourly) rides on each row as market context. Rows are a hash-chained log in state/books/snipers whose tip is stamped on Solana devnet at most hourly. Reassessed after 30 rugs in the books; under 30 it reads too early to call. Locked: the sha256 of this file is anchored on devnet before the first row; a change ships as a NEW version with a changelog line.",
+  "changelog": [
+    "sn1 (2026-12-06): first version, from the owner's decision of 6 Dec 15:57 UTC (extra Shield = log only, Snipers % on every buy in all books and baselines, reassessed after 30 rugs; fear and greed as context only). Backed by reads of 6 Dec: holder trend data did not exist before the buy for 15 of 16 rugs, fear and greed was extreme fear on all 7 days, and the two sniper samples pointed opposite ways, so none of them is a buy rule."
+  ],
+  "launch": {
+    "windowSeconds": 60,
+    "earlyBlocks": 4,
+    "bundleBuyers": 3,
+    "startToleranceSeconds": 10,
+    "maxTrades": 100
+  },
+  "holders": 40,
+  "maxMintsPerRun": 4,
+  "lateAfterMinutes": 60,
+  "giveUpHours": 24,
+  "fearGreedEveryMinutes": 60,
+  "books": ["main", "A", "B", "C", "S", "all", "trending"]
+}
