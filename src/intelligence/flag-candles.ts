@@ -7,6 +7,11 @@
  * it, and it does not touch the locked Scoreboard (sb2), whose own
  * candle cache keeps only the pools that board still needs.
  *
+ * fc1 also stores the pools a paper book bought (main practice book and
+ * the strategy books bk1, owner 2026-12-06: "simpan candle 5 menit untuk
+ * SEMUA pool yang di-flag atau dibeli"); a buy counts like a flag for the
+ * window. Same version: the stored candles are data, not a rule.
+ *
  * Per pool the stored window runs from one hour before its first flag to
  * 24 hours after its last flag, so a backtest can see the run-up, the
  * entry and the full exit horizon of every preset (timeout 24 h). The
@@ -33,8 +38,8 @@ export const FLAG_CANDLES = {
   youngSec: 6 * 3600,
   /** Wait this long after the window closes before the final fetch (the last candle settles). */
   finalGraceSec: 15 * 60,
-  /** CoinGecko calls per collector run (each call returns up to 1000 candles = 83 h at 5 min). */
-  maxCallsPerRun: 30,
+  /** CoinGecko calls per collector run (each call returns up to 1000 candles = 83 h at 5 min). 45 since bought pools were added (2026-12-06). */
+  maxCallsPerRun: 45,
   maxPagesPerPool: 3,
   pageLimit: 1000,
 } as const;
@@ -55,6 +60,8 @@ export interface PoolFlags {
   lastFlagSec: number;
   flags: number;
   blocks: number;
+  /** Paper buys of the token in any book (2026-12-06). */
+  buys?: number;
 }
 
 export interface FlagCandleFile {
@@ -66,6 +73,7 @@ export interface FlagCandleFile {
   lastFlagAt: string;
   flags: number;
   blocks: number;
+  buys?: number;
   /** Window this file is meant to cover (unix seconds). */
   fromSec: number;
   toSec: number;
@@ -98,6 +106,7 @@ export function groupFlagsByPool(rows: FlagLike[]): { pools: PoolFlags[]; withou
         lastFlagSec: sec,
         flags: r.kind === 'flag' ? 1 : 0,
         blocks: r.kind === 'block' ? 1 : 0,
+        ...(r.kind === 'buy' ? { buys: 1 } : {}),
       });
       continue;
     }
@@ -105,6 +114,7 @@ export function groupFlagsByPool(rows: FlagLike[]): { pools: PoolFlags[]; withou
     prev.lastFlagSec = Math.max(prev.lastFlagSec, sec);
     if (r.kind === 'flag') prev.flags += 1;
     if (r.kind === 'block') prev.blocks += 1;
+    if (r.kind === 'buy') prev.buys = (prev.buys ?? 0) + 1;
     if (!prev.symbol && r.symbol) prev.symbol = r.symbol;
   }
   return { pools: [...map.values()].sort((a, b) => a.firstFlagSec - b.firstFlagSec), withoutPool };

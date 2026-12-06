@@ -86,13 +86,75 @@ async function fetchWindow(client: CoinGeckoClient, pool: string, fromSec: numbe
   return got;
 }
 
+function readJsonlDir(dir: string): Record<string, unknown>[] {
+  if (!fs.existsSync(dir)) return [];
+  const out: Record<string, unknown>[] = [];
+  for (const f of fs.readdirSync(dir).filter((x) => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(x)).sort()) {
+    for (const line of fs.readFileSync(path.join(dir, f), 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        out.push(JSON.parse(line) as Record<string, unknown>);
+      } catch {
+        /* torn line */
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Paper buys of Guardian's own books: the main practice book
+ * (state/portfolio/log, book 'guardian'; no pool in the row, so the pool is
+ * the token's latest radar snapshot row at or before the buy) and the
+ * strategy books A, B, C (state/books/log, pool in the row). The baseline
+ * books (pf2 trending, bk1 controls) are left out: they buy nearly every
+ * radar token and are compared on their own price reads.
+ */
+export function readBuyRows(stateDir: string): FlagLike[] {
+  const out: FlagLike[] = [];
+  for (const r of readJsonlDir(path.join(stateDir, 'books', 'log'))) {
+    if (r.kind === 'buy' && ['A', 'B', 'C'].includes(r.book as string) && typeof r.ts === 'string' && typeof r.mint === 'string') {
+      out.push({ kind: 'buy', ts: r.ts, pool: typeof r.pool === 'string' ? r.pool : null, mint: r.mint, symbol: typeof r.symbol === 'string' ? r.symbol : null });
+    }
+  }
+  const pf = readJsonlDir(path.join(stateDir, 'portfolio', 'log')).filter((r) => r.kind === 'buy' && r.book === 'guardian' && typeof r.ts === 'string' && typeof r.mint === 'string');
+  if (pf.length) {
+    const days = new Set<string>();
+    for (const r of pf) {
+      const t = Date.parse(r.ts as string);
+      days.add(new Date(t).toISOString().slice(0, 10));
+      days.add(new Date(t - 864e5).toISOString().slice(0, 10));
+    }
+    const byMint = new Map<string, { ts: string; pool: string }[]>();
+    for (const d of days) {
+      const f = path.join(stateDir, 'snapshots', `${d}.jsonl`);
+      if (!fs.existsSync(f)) continue;
+      for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const s = JSON.parse(line) as { ts?: string; mint?: string; pool?: string | null };
+          if (s.ts && s.mint && s.pool) byMint.set(s.mint, [...(byMint.get(s.mint) ?? []), { ts: s.ts, pool: s.pool }]);
+        } catch {
+          /* torn line */
+        }
+      }
+    }
+    for (const r of pf) {
+      const seen = (byMint.get(r.mint as string) ?? []).filter((x) => x.ts <= (r.ts as string)).sort((a, b) => a.ts.localeCompare(b.ts));
+      out.push({ kind: 'buy', ts: r.ts as string, pool: seen.length ? seen[seen.length - 1].pool : null, mint: r.mint as string, symbol: typeof r.symbol === 'string' ? r.symbol : null });
+    }
+  }
+  return out;
+}
+
 async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const stateDir = path.resolve(arg(argv, '--stateDir') ?? 'state');
   const outDir = path.join(stateDir, 'flag-candles');
   const maxCalls = Number(arg(argv, '--max') ?? FLAG_CANDLES.maxCallsPerRun);
   const nowSec = Math.floor(Date.now() / 1000);
   const rows = readAllFlagRows(stateDir);
-  const { pools, withoutPool } = groupFlagsByPool(rows);
+  const buyRows = readBuyRows(stateDir);
+  const { pools, withoutPool } = groupFlagsByPool([...rows, ...buyRows]);
   const files = readCandleFiles(outDir);
   const todo = planFetches(pools, files, nowSec);
   const budget = { calls: Number.isFinite(maxCalls) && maxCalls >= 0 ? maxCalls : FLAG_CANDLES.maxCallsPerRun };
@@ -119,6 +181,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
           lastFlagAt: new Date(p.lastFlagSec * 1000).toISOString(),
           flags: p.flags,
           blocks: p.blocks,
+          ...(p.buys ? { buys: p.buys } : {}),
           fromSec: want.fromSec,
           toSec: want.toSec,
           fetchedAt: new Date(nowSec * 1000).toISOString(),
@@ -141,12 +204,15 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     version: FLAG_CANDLES.version,
     generatedAt: new Date(nowSec * 1000).toISOString(),
     rows: rows.length,
-    rowsWithoutPool: withoutPool,
+    rowsWithoutPool: withoutPool - buyRows.filter((r) => !r.pool).length,
     pools: pools.length,
     poolsStored: pools.filter((p) => files.has(p.pool)).length,
     poolsFinal: pools.filter((p) => files.get(p.pool)?.final).length,
     rowsCovered: covered,
-    rule: `5-min candles from 1 h before a pool's first flag to 24 h after its last flag; refreshed hourly for 6 h after the last flag, then every ${FLAG_CANDLES.refreshSec / 3600} h, final fetch after the window closes`,
+    buyRows: buyRows.length,
+    buyRowsWithoutPool: buyRows.filter((r) => !r.pool).length,
+    buyPools: new Set(buyRows.filter((r) => r.pool).map((r) => r.pool)).size,
+    rule: `5-min candles from 1 h before a pool's first flag or paper buy to 24 h after its last one; refreshed hourly for 6 h after the last flag, then every ${FLAG_CANDLES.refreshSec / 3600} h, final fetch after the window closes`,
   };
   if (fs.existsSync(outDir) || pools.length > 0) {
     fs.mkdirSync(outDir, { recursive: true });
