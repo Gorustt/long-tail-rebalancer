@@ -159,7 +159,9 @@
     var pos = (acct.paper && acct.paper.pos) || {};
     return Object.keys(pos).map(function (m) {
       var p = pos[m], tokens = Number(p.raw) / Math.pow(10, p.dec), entry = tokens > 0 ? p.costUsd / tokens : null;
-      var live = prices && isNum(prices[m]) && prices[m] > 0 ? prices[m] : null, px = live !== null ? live : entry;
+      /* A snapshot price read before the buy is older than the fill, so the position shows at its buy price until a newer read. */
+      var stale = prices && isNum(prices._at) && Date.parse(p.at) > prices._at;
+      var live = !stale && prices && isNum(prices[m]) && prices[m] > 0 ? prices[m] : null, px = live !== null ? live : entry;
       var val = isNum(px) ? rd(tokens * px, 2) : null;
       return { mint: m, sym: p.sym, costUsd: p.costUsd, valueUsd: val, pnlPct: val === null ? null : rd((val / p.costUsd - 1) * 100, 1), live: live !== null, at: p.at, entryPrice: entry, priceUsd: px, raw: p.raw };
     }).sort(function (a, b) { return Date.parse(b.at) - Date.parse(a.at); });
