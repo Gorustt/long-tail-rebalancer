@@ -1,0 +1,73 @@
+{
+  "version": "sm1",
+  "comment": "Guardian Smart Money sm1: a signal only, used by no book. Once a day it builds a list of proven Solana wallets; every signal.watchMinutes (30) it reads their trades (every signal.brakeWatchMinutes, 60, once the API key has used quotaBrake.maxSharePct of its monthly calls) and logs a signal when at least signal.minWallets proven wallets bought the same token within signal.windowHours and the token passes the Shield. An exit signal is logged when at least signal.exitShare of the wallets behind a signal sold the token after it. Signals are graded 6 hours later like Scout (up, crash or flat; rug apart) and reported as median + n (report rule rp1). Every signal, exit and wallet list is a row in a hash-chained log whose tip is stamped on Solana devnet in the same run. Data by CoinGecko API: /coins/markets and /coins/list (candidate tokens), onchain top_traders, wallets/{address}/pnl, wallets/{address}/trades, tokens/{mint}/info, tokens/{mint}/top_holders, tokens/multi (prices); Solana RPC (mainnet, read-only) for the Token-2022 scan and holder account owners. Locked: the sha256 of this file is anchored on devnet before the first row; a change ships as a NEW version with a changelog line. Under 30 graded signals it reads too early to call.",
+  "changelog": [
+    "sm1 (2026-12-06): first version, from the owner's spec of 6 Dec with changes backed by reads of 6 Dec (CoinGecko API): (1) candidate tokens are up to 20 Solana meme coins with 7d >= +20% and 24h volume >= $100K, not simply the top 20 (only 4 met both that day; numbers 9-20 of a plain top 20 were near flat or negative); (2) 'profitable' is measured over the wallet's 100 largest buys, because the API reads 100 tokens a page and some wallets hold 86K-229K tokens; (3) bot cap: no more than maxTokens tokens traded (router and bot wallets with 7.6K-305K tokens passed or nearly passed every other rule); (4) the exchange-label rule stays, but only 1 of 200 top traders carried any label that day; (5) the 6-hour result is reported as median + n, as rp1 requires.",
+    "sm1 owner additions of 6 Dec 15:02 UTC: (6) a token counts as profitable only if realized plus unrealized PnL is above $0, so a position still held at a loss is a loss (owner's words: unrealized loss = loss). Counting any unrealized loss as a loss would also fail tokens the wallet sold at a profit and kept only dust of (one wallet: 70 of 99 tokens carried some unrealized loss; 12% profitable that way, 46% on realized plus unrealized). That read moved 5 of the first 10 wallets below 60% (one from 84% to 56%); (7) the watch runs every 30 minutes, slowing to every 60 minutes once the API key has used 90% of its monthly calls (read from /key); the main collector is not slowed; each brake on or off is a log row; (8) second bot cap: no more than maxTradesPerToken trades per token on average over those 100 buys (one wallet that passed every other rule made about 4,350 trades per token with buys equal to sells within 0.1%; the other passing wallets made 8 to 292)."
+  ],
+  "candidates": {
+    "comment": "Solana meme coins listed on CoinGecko (category categoryId, read marketsPages pages of 250 by market cap) with a 7-day change of at least min7dPct and 24h volume of at least minVolume24hUsd, biggest 7-day change first, at most maxTokens. The Solana mint comes from /coins/list (include_platform). 7-day change exists only for listed coins.",
+    "categoryId": "solana-meme-coins",
+    "marketsPages": 4,
+    "min7dPct": 20,
+    "minVolume24hUsd": 100000,
+    "maxTokens": 20
+  },
+  "traders": {
+    "comment": "top_traders of each candidate token (tradersPerToken, with address labels). A trader goes on to the wallet read only if, on that token, it bought at least minBuySellRatio as often as it sold and its label does not match excludeLabelPattern. At most maxPnlReads wallet reads a day, in the order found.",
+    "tradersPerToken": 50,
+    "minBuySellRatio": 0.3,
+    "excludeLabelPattern": "exchange|\\bcex\\b|binance|coinbase|okx|bybit|kraken|kucoin|gate\\.io|mexc|bitget|htx|huobi|crypto\\.com|bitfinex|upbit|bithumb",
+    "maxPnlReads": 240
+  },
+  "wallet": {
+    "comment": "A proven wallet passes every rule, read from wallets/{address}/pnl?networks=solana sorted by total_buy_usd_desc, per_page winSample: at least minTokens tokens traded and no more than maxTokens (bot cap); of its winSample largest buys, at least minWinPct% have realized plus unrealized PnL above $0 (a position still held at a loss counts as a loss); no more than maxTradesPerToken buys and sells per token on average over those buys (second bot cap); total realized PnL at least minRealizedUsd; over those buys, buy count at least minBuySellRatio of sell count; no exchange label. The best maxWallets by realized PnL are kept, refreshed every refreshHours; each list is a log row with every wallet's reasons.",
+    "minTokens": 15,
+    "maxTokens": 5000,
+    "winSample": 100,
+    "minWinPct": 60,
+    "maxTradesPerToken": 1000,
+    "minRealizedUsd": 10000,
+    "minBuySellRatio": 0.3,
+    "maxWallets": 30,
+    "refreshHours": 24
+  },
+  "signal": {
+    "comment": "A buy is a trade from a quote token (quoteMints) into the token; a sell is the reverse. Trades are read per proven wallet every watchMinutes (wallets/{address}/trades, network solana, per_page tradesPerRead, from the last read; a collector run that comes before watchMinutes - graceMinutes since the last watch reads nothing). Signal: at least minWallets different proven wallets bought the token within windowHours, and the token passes the Shield. A token signals again only after sameSignalHours. Exit signal: at least exitShare of the wallets behind a signal sold the token after the signal, within exitWatchHours.",
+    "quoteMints": {
+      "So11111111111111111111111111111111111111112": "SOL",
+      "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v": "USDC",
+      "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB": "USDT"
+    },
+    "watchMinutes": 30,
+    "graceMinutes": 5,
+    "tradesPerRead": 100,
+    "firstReadHours": 2,
+    "minWallets": 2,
+    "windowHours": 2,
+    "sameSignalHours": 24,
+    "exitShare": 0.5,
+    "exitWatchHours": 48,
+    "spacingMs": 250
+  },
+  "quotaBrake": {
+    "comment": "Before each watch, /key (CoinGecko API) gives this key's calls this month and its monthly credit. At maxSharePct% or more used, the watch slows to every slowWatchMinutes; below it, back to signal.watchMinutes. Only Smart Money slows; the main collector does not. Each change is a log row (kind brake). If /key can't be read, the last state stays.",
+    "maxSharePct": 90,
+    "slowWatchMinutes": 60
+  },
+  "shield": {
+    "comment": "The Shield for a signal token, all must pass, and data that is missing is not a pass (the signal is logged as held, with the missing check). (1) Token-2022 scan (t22-v1 rules) finds no trap; (2) CoinGecko token info says mint authority 'no' and freeze authority 'no'; (3) top 10 holders under maxTop10Pct, leaving out pools, burn, launchpad, AMM and locker accounts exactly as Scout sc2 does; (4) a token on this run's radar with a danger flag fails. At most maxShieldReads tokens a run.",
+    "maxTop10Pct": 30,
+    "maxShieldReads": 5
+  },
+  "grade": {
+    "comment": "As Scout sc2: at afterHours the price read that run is compared with the price at the signal: up at upPct or more, crash at crashPct or less, flat between; 'no price' with no read by afterHours + maxLateHours. Rug, apart from the grade: a price read in the first afterHours at rugPriceShare of the signal price, or the pool at rugPoolShare of its money at the signal. The 6-hour result is reported as median + n (rp1). Under minGraded graded signals it reads too early to call.",
+    "afterHours": 6,
+    "upPct": 20,
+    "crashPct": -30,
+    "maxLateHours": 2,
+    "rugPriceShare": 0.2,
+    "rugPoolShare": 0.3,
+    "minGraded": 30
+  }
+}
