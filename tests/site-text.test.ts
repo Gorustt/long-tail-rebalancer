@@ -367,3 +367,20 @@ test('design D: one label set on screen, bars follow the verdict, masked tickers
   assert.match(js, /background:' \+ verdictColor\(sv\.cls\)/);
   assert.match(js, /function nameOf\(t\) \{ return masked\(t\.sym\) \? \(t\.sym\.indexOf\('·'\) > 0 \? t\.sym/);
 });
+
+test('a question about Guardian itself goes to the live AI, not the exit helper', () => {
+  const fs = require('fs') as typeof import('fs');
+  const js = fs.readFileSync(path.join(process.cwd(), 'src', 'dashboard', 'site', 'app.js'), 'utf8');
+  const grab = (name: string) => {
+    const m = js.match(new RegExp('var ' + name + ' = (.+);\\n'));
+    assert.ok(m, name + ' is defined');
+    return (q: string) => new Function('q', 'return ' + m![1])(q) as boolean;
+  };
+  const wantExit = grab('wantExit'), aboutMe = grab('aboutMe');
+  const exitHelper = (q: string) => wantExit(q) && !aboutMe(q);
+  assert.equal(exitHelper('Do you buy and sell tokens yourself?'), false);
+  assert.equal(exitHelper('Can Guardian sell for me?'), false);
+  assert.equal(exitHelper('Should I sell now?'), true);
+  assert.equal(exitHelper('When do I get out?'), true);
+  assert.match(js, /if \(wantExit && !aboutMe\) \{ say\(\['My open positions'/);
+});

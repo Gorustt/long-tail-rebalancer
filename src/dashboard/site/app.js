@@ -473,6 +473,8 @@
     th.scrollTop = th.scrollHeight;
     var id = false, t = findTok(q); // answers are always in English
     var wantExit = /\b(exit|get out|sell|cut|keluar|jual|cabut)\b/i.test(q);
+    // "Do you buy and sell yourself?" is about Guardian, not about exiting a token: let the live AI answer it.
+    var aboutMe = /\b(do|can|will|are|would|does) (you|guardian)\b/i.test(q) && /\b(buy|sell|trade|trading|agent)\b/i.test(q);
     var CK = ['Guardian\'s latest check, every 15 min', 'Holders and pool, CoinGecko API', 'Sell test, Jupiter quote', 'Watch alerts and my trades'];
     if (t && t.unknown) {
       LAST = null;
@@ -486,7 +488,7 @@
     if (/\b(trending|hot|radar|rame)\b/i.test(q)) { say(['CoinGecko trending', 'My verdicts'], trendAnswer(id), 'gen', id); return; }
     if (/\b(today|did you|activity|what have you|hari ini|ngapain|lakukan|kerjain)\b/i.test(q)) { say(['My trade log', 'Watch alerts', 'Deeper checks'], activityAnswer(id), 'agent', id); return; }
     if (/\b(portfolio|balance|practice money|pnl|profit|saldo|modal|untung|rugi)\b/i.test(q)) { say(['My practice book', 'Closed trades'], portfolioAnswer(id), 'agent', id); return; }
-    if (wantExit) { say(['My open positions', 'Watch alerts'], exitHelp(id), 'gen', id); return; }
+    if (wantExit && !aboutMe) { say(['My open positions', 'Watch alerts'], exitHelp(id), 'gen', id); return; }
     if (/\b(best|top pick|discover|recommend|terbaik|bagus|rekomendasi|cari token)\b/i.test(q)) { say(['Today\'s radar', 'Ranked by Safety', 'Ranked by Upside'], bestAnswer(id), 'tok', id); return; }
     var nm = S.bridge && S.bridge.coingecko ? nameIn(q) : null;
     if (nm && !/\b(what|how|why|kenapa|gimana|bagaimana)\b/i.test(q)) {
