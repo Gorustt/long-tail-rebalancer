@@ -313,6 +313,9 @@ test('design D: chat templates go after the first question, the carousel turns o
   assert.match(css, /#v-home\.on[^{]*\{[^}]*overflow:hidden/);
   assert.match(css, /#rcard\{[^}]*height:calc\(100dvh[^}]*overflow:hidden/);
   assert.match(html, /<\/div>\s*<div id="scout-root"/);
+  // Scout must be reachable on a phone: its header shows under the radar card and swipes past the list end reach the page.
+  assert.doesNotMatch(css, /#rlist\{[^}]*overscroll-behavior:contain/);
+  assert.match(fs.readFileSync(path.join(dir, 'scout.js'), 'utf8'), /class="sc-div sc-jump" data-sc="jump"/);
   assert.match(html, /id="rlist"><\/div><div class="rsrc">[^]*GeckoTerminal[^]*CoinGecko API/);
 });
 

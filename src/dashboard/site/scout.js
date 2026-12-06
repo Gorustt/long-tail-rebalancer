@@ -161,7 +161,8 @@
     clearTimers();
     if (!C.data) { C.el.innerHTML = '<div class="sc-div"><span>Guardian Scout</span></div><div class="card pad">' + (C.err ? NODATA : '<div class="empty">Loading…</div>') + '</div>'; return; }
     var r = C.data.running || {}, sc = C.data.scout;
-    C.el.innerHTML = '<div class="sc-div"><span>Guardian Scout</span></div>' + statusCard(r.cycle) + liveCard(r) + today(sc) +
+    var n24 = sc && sc.last24h && num(sc.last24h.signals) ? sc.last24h.signals : null;
+    C.el.innerHTML = '<button type="button" class="sc-div sc-jump" data-sc="jump"><span>Guardian Scout' + (n24 !== null ? ' · ' + n24 + ' looked good in 24h' : '') + ' ↓</span></button>' + statusCard(r.cycle) + liveCard(r) + today(sc) +
       '<div class="sc-div dim"><span>Report</span></div>' + report(sc) +
       '<p class="foot sc-foot">"Looks good" = passed Scout\'s checks, not financial advice. Guardian\'s books decide buys with their own rules.<br>Data by CoinGecko API</p>';
     var cons = document.getElementById('sc-cons');
@@ -177,6 +178,7 @@
   function onClick(e) {
     var t = e.target.closest && e.target.closest('[data-sc],[data-scm]');
     if (!t || !C.el || !C.el.contains(t)) return;
+    if (t.getAttribute('data-sc') === 'jump') { var nx = t.nextElementSibling; if (nx && nx.scrollIntoView) nx.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
     if (t.getAttribute('data-sc') === 'replay') { play(); return; }
     if (t.getAttribute('data-sc') === 'all') { C.all[t.getAttribute('data-k')] = true; draw(); return; }
     var m = t.getAttribute('data-scm');
