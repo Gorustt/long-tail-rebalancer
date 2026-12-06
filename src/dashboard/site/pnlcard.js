@@ -108,16 +108,15 @@
     // Facts.
     rr(x, 748, 150, 388, 380, 22); x.fillStyle = C.card; x.fill(); x.strokeStyle = C.line; x.lineWidth = 2; x.stroke();
     m.rows.forEach(function (r, i) {
-      var y = 214 + i * 88;
+      var y = 206 + i * 84;
       x.fillStyle = C.ink3; x.font = '400 24px ' + F; x.fillText(r[0], 780, y);
       fit(x, r[1], 330, 36, 700, F); x.fillStyle = C.ink; x.fillText(r[1], 780, y + 44);
     });
     // Footer.
-    x.fillStyle = C.line; x.fillRect(64, 572, W - 128, 2);
+    x.fillStyle = C.line; x.fillRect(64, 560, W - 128, 2);
     x.fillStyle = C.ink3; x.font = '400 24px ' + F;
-    x.fillText('Data by CoinGecko API · ' + m.site, 64, 620);
-    var nf = 'Simulation only · Not financial advice', nw = x.measureText(nf).width;
-    x.fillText(nf, W - 64 - nw, 620);
+    x.fillText('Data by CoinGecko API · ' + m.site, 64, 604);
+    x.fillText('Simulation only · Not financial advice', 64, 640);
     return canvas;
   }
 
