@@ -17,6 +17,7 @@ import { Connection } from '@solana/web3.js';
 import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
+import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
 import {
   PORTFOLIO_CONFIG_PATH,
   PORTFOLIO_PREV_CONFIG_PATH,
@@ -136,7 +137,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     console.log('portfolio: log chain is broken — no trades, nothing exported');
     return 0;
   }
-  const radar = readJson<{ tokens?: RadarLike[] }>(path.join(snapDir, 'radar.json'))?.tokens ?? [];
+  let radar = readJson<{ tokens?: RadarLike[] }>(path.join(snapDir, 'radar.json'))?.tokens ?? [];
   const watch = readJson<{ alerts?: { ts: string; mint: string; level: string }[] }>(path.join(snapDir, 'watch.json'));
   const exitck = readJson<{ tokens?: Record<string, { status: string }> }>(path.join(snapDir, 'exitcheck.json'));
   const pricesFile = path.join(dir, 'last-price.json');
@@ -164,6 +165,16 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
       const k = peakKey(b, p);
       if (typeof peaks[k] !== 'number') peaks[k] = Math.max(p.entryPrice, snapshotHigh(stateDir, p.mint, p.entryAt, nowMs) ?? 0);
     }
+  }
+  // pg1: a price more than 10x the last accepted one is held one cycle (no buy, no sell, no new high).
+  const pg = guardFile(path.join(dir, 'price-guard.json'), {
+    ...Object.fromEntries(radar.map((t) => [t.mint, t.priceUsd])),
+    ...Object.fromEntries(Object.entries(quotes).map(([m, q]) => [m, q.priceUsd])),
+  }, nowMs, lockedPriceGuard((v, h) => lockedAt(lockFile, v, h)));
+  if (pg.held.length) {
+    console.log(`portfolio: price guard held ${pg.held.length} read(s) this run`);
+    quotes = Object.fromEntries(Object.entries(quotes).filter(([m]) => !pg.heldMints.has(m)));
+    radar = radar.filter((t) => !pg.heldMints.has(t.mint));
   }
   const inp = { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt, peaks };
   const planned = planRun(rows, inp, cfg);

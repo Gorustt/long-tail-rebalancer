@@ -1,0 +1,9 @@
+{
+  "version": "pg1",
+  "comment": "Price jump guard for every paper book (main book Guardian and Trending, books A, B, C, Buy all, Trending control, and book S). Before a book uses a price read, it is compared with the last price that book accepted for the same token. A read more than maxJump times the last accepted price is held: that cycle the token gets no price, so no buy, no sell and no new high for the trailing stop. The next read at least confirmGapMin minutes later that is still more than maxJump times the last accepted price confirms the jump and is used. A read back under the bound clears the hold. Falls are not held, so a rug still sells at once. Every held read is written to the book's state (price-guard.json and held/YYYY-MM-DD.jsonl). Locked: the sha256 of this file is anchored on Solana devnet before it is used; the book rule files (pf3, bk1, bk2) are not changed. A change ships as a NEW version with a changelog line.",
+  "changelog": [
+    "pg1 (2026-12-06): the owner's rule of 6 Dec 20:40 WIB: ignore a price that jumps more than 10x from the previous read until the next cycle confirms it. Reason: the Buy all control sold FRIDGE at 541,576x its buy price 15 minutes after the buy (pool $0.02 at the buy), and half of TRUMPG at 12.8x its buy price 15 minutes after the buy (the buy price was read with no pool money). The same exit code runs the main book, A, B, C and S, so one broken high read could also set a false high for the trailing stop or a false +50% half sale there. Backtest on the stored radar reads of 4 to 6 Dec (2,513 reads, 169 cycles of 15 minutes, 609 tokens): 2 reads would have been held (x13.4 and x11.8); one was confirmed the next cycle. On the book logs (58 sells): only those two Buy all sells used a price more than 10x the buy; no trade in the main book, A, B, C or S did. Round number set by the owner, not fitted to an outcome."
+  ],
+  "maxJump": 10,
+  "confirmGapMin": 5
+}

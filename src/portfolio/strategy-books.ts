@@ -15,6 +15,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { splitBadPrices, type Excluded, type ReportRules } from '../report/data-check';
 
 export const BOOKS_CONFIG_PATH = 'config/books-bk1.json';
 export const GENESIS = '0'.repeat(64);
@@ -564,6 +565,9 @@ export interface BookStats {
   worst: { symbol: string | null; mint: string; returnPct: number; reason: string } | null;
   tooEarly: boolean;
   cashUsd?: number;
+  /** Closed trades left out by the report data checks (rp1), with the reason; absent when no check ran. */
+  excluded?: Excluded[];
+  excludedCount?: number;
 }
 
 const r1 = (x: number): number => Math.round(x * 10) / 10;
@@ -592,11 +596,14 @@ export function statsFor(book: BookId, closes: BookRow[], openCount: number, cfg
 }
 
 /** Per-book numbers for trades closed in [fromMs, toMs). */
-export function summarizeBooks(rows: BookRow[], cfg: BooksConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}): BookStats[] {
+export function summarizeBooks(rows: BookRow[], cfg: BooksConfig, fromMs: number, toMs: number, rugs: Record<string, boolean> = {}, checks: ReportRules | null = null): BookStats[] {
   const state = replayBookLog(rows, cfg);
+  const buys = new Map(rows.filter((r) => r.kind === 'buy').map((r) => [`${r.book}|${r.mint}|${r.ts}`, r]));
   return ALL_BOOKS.map((book) => {
-    const closes = rows.filter((r) => r.book === book && r.kind === 'sell' && r.part === 'close' && Date.parse(r.ts) >= fromMs && Date.parse(r.ts) < toMs);
-    const s = statsFor(book, closes, state[book].open.length, cfg, rugs);
+    const all = rows.filter((r) => r.book === book && r.kind === 'sell' && r.part === 'close' && Date.parse(r.ts) >= fromMs && Date.parse(r.ts) < toMs);
+    const { kept, excluded } = splitBadPrices(all, (c) => buys.get(`${c.book}|${c.mint}|${c.entryAt}`), checks);
+    const base = statsFor(book, kept, state[book].open.length, cfg, rugs);
+    const s = checks ? { ...base, excluded, excludedCount: excluded.length } : base;
     return STRATEGY_BOOKS.includes(book as StrategyBook) ? { ...s, cashUsd: r1(state[book].cash) } : s;
   });
 }
