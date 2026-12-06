@@ -832,6 +832,14 @@ export async function handleRequest(
       handleStatic(res, deps, 'position.js', 'text/javascript; charset=utf-8');
       return;
     }
+    if (method === 'GET' && pathname === '/vault.js') {
+      handleStatic(res, deps, 'vault.js', 'text/javascript; charset=utf-8');
+      return;
+    }
+    if (method === 'GET' && pathname === '/pnlcard.js') {
+      handleStatic(res, deps, 'pnlcard.js', 'text/javascript; charset=utf-8');
+      return;
+    }
     if (method === 'GET' && pathname === '/text.js') {
       handleStatic(res, deps, 'text.js', 'text/javascript; charset=utf-8');
       return;

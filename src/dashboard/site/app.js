@@ -702,12 +702,120 @@
       OP.p = PS.fromWallet(h, false); OP.open = open; opDraw();
     });
   }
+  /* Share PNL: the PnL card (pnlcard.js), drawn here, then Save image or Share to X. */
+  var PC = window.GuardianPnl;
   function opShare() {
-    var txt = PS.shareText(OP.p);
-    if (navigator.share) { navigator.share({ text: txt }).catch(function () { /* closed */ }); return; }
-    var done = function () { toast('PNL copied. Paste it anywhere.'); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, function () { toast(txt); });
-    else toast(txt);
+    var m = PC && OP.p ? PC.model(OP.p, Date.now()) : null;
+    if (!m) { toast(OP.p && OP.p.loading ? 'PNL is still loading. Try again in a moment.' : 'No PNL to show for this token yet.'); return; }
+    var cv = document.createElement('canvas');
+    var show = function () { PC.draw(cv, m); OP.card = { m: m, cv: cv }; sheet(PC.viewHtml(m, cv.toDataURL('image/png'))); };
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(show, show); else show();
+  }
+  function cardSave() {
+    var c = OP.card;
+    if (!c || !c.cv.toBlob) return;
+    c.cv.toBlob(function (b) {
+      if (!b) { toast('Could not make the image on this browser.'); return; }
+      var name = 'guardian-pnl-' + (String(c.m.sym).replace(/[^A-Za-z0-9]+/g, '').slice(0, 16) || 'token') + '.png';
+      var file = typeof File === 'function' ? new File([b], name, { type: 'image/png' }) : null;
+      // iPhone and iPad save pictures from the share sheet; elsewhere the image downloads.
+      if (file && /iPhone|iPad|iPod/.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [file] })) {
+        navigator.share({ files: [file] }).catch(function () { /* closed */ });
+        return;
+      }
+      var u = URL.createObjectURL(b), a = document.createElement('a');
+      a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(u); }, 4000);
+      toast('PnL card saved.');
+    }, 'image/png');
+  }
+
+  /* ---------- Guardian wallet and transfers (vault.js): paper money only ---------- */
+  var V = window.GuardianVault;
+  var WSOL = 'So11111111111111111111111111111111111111112';
+  var VT = { kind: null, asset: 'USDC', text: '', error: '', busy: false, sol: null, asked: false };
+  function solPrice() { return V && isNum(V.my.solPrice) ? V.my.solPrice : VT.sol; }
+  function vaultDraw() {
+    if (!V || !$('vault')) return;
+    $('vault').innerHTML = V.cardHtml(V.load(), solPrice());
+    if (!VT.asked && API && !isNum(solPrice())) {
+      VT.asked = true;
+      fetchJSON(API + '/api/cg/onchain/simple/networks/solana/token_price/' + WSOL, 8000).then(function (j) {
+        var tp = j && j.data && j.data.attributes && j.data.attributes.token_prices, v = tp ? parseFloat(tp[WSOL]) : NaN;
+        if (isFinite(v) && v > 0) { VT.sol = v; vaultDraw(); }
+      }, function () { /* the USD line waits */ });
+    }
+  }
+  function vtAvail() {
+    var a = V.load();
+    if (VT.kind === 'withdraw') return a.cash;
+    return V.my.address ? V.myAvailable(V.my.real, a, V.my.address) : { SOL: 0, USDC: 0 };
+  }
+  function vtDraw() {
+    if (!V || !VT.kind) return;
+    var a = V.load();
+    sheet(VT.kind === 'history' ? V.historyHtml(a, when) : V.transferHtml({ kind: VT.kind, asset: VT.asset, text: VT.text, error: VT.error, busy: VT.busy, my: V.my.address, live: V.my.live, walletName: V.my.wallet, avail: vtAvail(), guardian: a.address }));
+    var inp = $('vw-amt');
+    if (inp && VT.focus) { inp.focus(); VT.focus = false; }
+  }
+  /* My wallet's real SOL and USDC, read once through the bridge, so a deposit knows what is there. */
+  function vtReadMy() {
+    var a = V.my.address, GW = window.GuardianWallet;
+    if (!API || !a || V.my.real || VT.reading === a || !GW) return;
+    VT.reading = a;
+    fetchJSON(API + '/api/cg/onchain/wallets/' + a + '/balances?networks=solana&per_page=50&value_usd_min=1', 10000).then(function (j) {
+      var d = GW.walletFromBridge(a, j, null, new Date().toISOString());
+      if (d && d.cash) V.setReal(a, d.cash);
+    }, function () { VT.reading = null; });
+  }
+  function vtOpen(kind) {
+    if (!V) return;
+    VT.kind = kind; VT.text = ''; VT.error = ''; VT.busy = false;
+    if (kind === 'deposit') vtReadMy();
+    vtDraw();
+  }
+  function vtDone(t) {
+    VT.kind = null; closeSheet(); vaultDraw();
+    toast(V.transferLine(t) + '. Paper money.');
+    window.dispatchEvent(new CustomEvent('guardian:mywallet'));
+  }
+  function vtSubmit() {
+    var a = V.load();
+    var c = V.checkAmount(VT.text, VT.asset, vtAvail()[VT.asset]);
+    if (c.error) { VT.error = c.error; vtDraw(); return; }
+    var at = new Date().toISOString();
+    if (VT.kind === 'withdraw') {
+      var r = V.applyTransfer(a, 'withdraw', VT.asset, c.amount, { at: at, my: V.my.address });
+      if (!r.ok) { VT.error = r.error; vtDraw(); return; }
+      V.save(r.acct); vtDone(r.transfer); return;
+    }
+    var name = V.my.wallet && V.wallets().indexOf(V.my.wallet) >= 0 ? V.my.wallet : V.wallets()[0];
+    if (!V.my.live && !name) { VT.error = 'No wallet in this browser to confirm with. Open Guardian in your wallet app.'; vtDraw(); return; }
+    var asset = VT.asset, amt = c.amount;
+    VT.busy = true; VT.error = ''; vtDraw();
+    (V.my.live ? Promise.resolve() : V.connect(name)).then(function () {
+      return V.signDeposit(V.depositMessage(a.address, V.my.address, asset, amt, at));
+    }).then(function (sig) {
+      VT.busy = false;
+      var r2 = V.applyTransfer(V.load(), 'deposit', asset, amt, { at: at, my: V.my.address, avail: vtAvail()[asset], wallet: V.my.wallet, sig: sig });
+      if (!r2.ok) { VT.error = r2.error; vtDraw(); return; }
+      V.save(r2.acct); vtDone(r2.transfer);
+    }, function () {
+      VT.busy = false; VT.error = 'Not confirmed in your wallet. Nothing moved.'; vtDraw();
+    });
+  }
+  function vtClick(el) {
+    var k = el.getAttribute('data-vt');
+    if (k === 'copy') {
+      var addr = V.load().address, ok = function () { toast('Guardian wallet address copied. Paper only: never send real funds to it.'); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(addr).then(ok, function () { toast(addr); }); else toast(addr);
+      return;
+    }
+    if (k === 'deposit' || k === 'withdraw' || k === 'history') { vtOpen(k); return; }
+    if (!VT.kind || VT.busy) return;
+    if (k === 'asset') { VT.asset = el.getAttribute('data-asset') === 'SOL' ? 'SOL' : 'USDC'; VT.text = ''; VT.error = ''; vtDraw(); return; }
+    if (k === 'quick') { var q = V.quick(vtAvail()[VT.asset], Number(el.getAttribute('data-q')), VT.asset); VT.text = q > 0 ? String(q) : ''; VT.error = q > 0 ? '' : 'Nothing available in ' + VT.asset + '.'; vtDraw(); return; }
+    if (k === 'submit') vtSubmit();
   }
   /* Decimals from CoinGecko through the bridge, then a Jupiter sell quote: nothing is signed or sent. */
   function opSell(pct) {
@@ -733,7 +841,7 @@
 
   /* ---------- header: status, more ---------- */
   function sheet(h) { $('sheetbody').innerHTML = h; $('scrim').className = 'scrim on'; $('sheet').className = 'sheet on'; $('sheet').scrollTop = 0; }
-  function closeSheet() { $('scrim').className = 'scrim'; $('sheet').className = 'sheet'; }
+  function closeSheet() { $('scrim').className = 'scrim'; $('sheet').className = 'sheet'; if (typeof VT !== 'undefined' && !VT.busy) VT.kind = null; }
   function lastCheck() { return (S.meta && S.meta.exportedAt) || (D.raw.radar && D.raw.radar.generatedAt) || null; }
   function nextCheckMin() {
     // The collector runs at :03, :18, :33 and :48 past each hour (UTC).
@@ -810,6 +918,13 @@
       radar(); $('rlist').scrollTop = 0;
     });
     $('pseg').addEventListener('click', function (e) { var b = e.target.closest('[data-s]'); if (b) seg(b.getAttribute('data-s')); });
+    document.addEventListener('input', function (e) {
+      if (!e.target || e.target.id !== 'vw-amt') return;
+      VT.text = e.target.value;
+      if (VT.error) { VT.error = ''; var er = document.querySelector('.vw-err'); if (er) er.textContent = ''; }
+    });
+    window.addEventListener('guardian:mywallet', function () { vaultDraw(); if (VT.kind && VT.kind !== 'history' && !VT.busy) vtDraw(); });
+    if (V) { vaultDraw(); V.trySilent(); }
     $('agentpill').addEventListener('click', openStatus);
     $('morebtn').addEventListener('click', openMore);
     $('scrim').addEventListener('click', closeSheet);
@@ -821,8 +936,11 @@
         if (ps.disabled) return;
         var k = ps.getAttribute('data-ps');
         if (k === 'open') { OP.open = !OP.open; opDraw(); } else if (k === 'share') opShare(); else if (k === 'sell') opSell(Number(ps.getAttribute('data-pct')));
+        else if (k === 'save') cardSave(); else if (k === 'x') window.open(PC.shareUrl(PS.shareText(OP.p)), '_blank', 'noopener'); else if (k === 'back') opDraw();
         return;
       }
+      var vt = e.target.closest('[data-vt]');
+      if (vt) { e.preventDefault(); if (!vt.disabled) vtClick(vt); return; }
       var gp = e.target.closest('[data-gp]');
       if (gp) { openGuardianPos(gp.getAttribute('data-gp')); return; }
       var q = e.target.closest('[data-q]');
@@ -830,7 +948,7 @@
       var tk = e.target.closest('[data-tok]');
       if (tk) { openToken(tk.getAttribute('data-tok')); return; }
       var g2 = e.target.closest('[data-go]');
-      if (g2) { go(g2.getAttribute('data-go')); if (g2.getAttribute('data-seg')) seg(g2.getAttribute('data-seg')); return; }
+      if (g2) { if (g2.closest('#sheet')) closeSheet(); go(g2.getAttribute('data-go')); if (g2.getAttribute('data-seg')) seg(g2.getAttribute('data-seg')); return; }
       var inf = e.target.closest('[data-info]');
       if (inf) { openInfo(inf.getAttribute('data-info')); return; }
       var pr = e.target.closest('[data-preset]');
@@ -864,7 +982,7 @@
     var s = $('cat-exit-t'); if (s) s.textContent = q;
   }
   function render() {
-    build(); header(); exitTemplate(); carousel(); radar(); agent(); portfolio(); notifyTick();
+    build(); header(); exitTemplate(); carousel(); radar(); agent(); portfolio(); vaultDraw(); notifyTick();
   }
   function load() {
     return Promise.all(FILES.map(function (f) { return get(f).then(function (j) { D.raw[f] = j; }, function () { D.raw[f] = null; }); })).then(render);

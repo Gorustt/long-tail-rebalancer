@@ -250,8 +250,8 @@ test('wallet: My wallet from the bridge keeps tokens over $1, drops SOL and stab
   const T1 = '67fexaAq6t4eLbSQQKPpz5RTJ6stwX2vhM2B7pTopump';
   const T2 = '2668KYZnQVN8aPjCscNPc95xmbxBvZNmD7K9iXKfxshk';
   const bal = { data: { attributes: { networks: [{ last_updated_at: '2026-12-06T07:21:30Z' }], balances: [
-    { address: '11111111111111111111111111111111', token_type: 'native', symbol: 'SOL', value_usd: '4906' },
-    { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', token_type: 'spl', symbol: 'USDC', value_usd: '500' },
+    { address: '11111111111111111111111111111111', token_type: 'native', symbol: 'SOL', balance: '84', value_usd: '4906' },
+    { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', token_type: 'spl', symbol: 'USDC', balance: '500.25', value_usd: '500' },
     { address: T2, token_type: 'spl', symbol: 'PQSB', name: 'Practical Quantum Safe Bitcoin', decimals: 6, balance: '36350131.065314', balance_raw: '36350131065314', price_usd: '0.0000312', value_usd: '1135.07' },
     { address: T1, token_type: 'spl', symbol: 'MSTR', name: 'Musk Strategy', decimals: 6, balance: '59125561.845208', balance_raw: '59125561845208', price_usd: '0.0000306', value_usd: '1811.40' },
     { address: 'DustDustDustDustDustDustDustDustDust1111111', token_type: 'spl', symbol: 'DUST', value_usd: '0.4' },
@@ -271,4 +271,33 @@ test('wallet: My wallet from the bridge keeps tokens over $1, drops SOL and stab
   assert.ok(!html.includes('evil.example'), 'only CoinGecko logos');
   assert.ok(!/<button/.test(H.holdingsListHtml(d, false)), 'rows are plain text when nothing can open them');
   assert.equal(H.walletFromBridge(A, { data: {} }, null, 'x'), null);
+  // SOL and USDC come along as cash for the Guardian wallet transfers, with SOL's price.
+  assert.deepEqual(d.cash, { SOL: 84, USDC: 500.25, solPrice: 58.4048 });
+});
+
+test('wallet: My wallet has Connect wallet, no paste-address box; connected shows address, cash and Send to Guardian', () => {
+  const H = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'wallet.js')) as { render: (w: unknown, part?: string) => string; connectHtml: (V: any, url?: string) => string };
+  const V = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'vault.js')) as any;
+  const shell = H.render(null, 'wallet');
+  assert.ok(!/wallet-read|Solana wallet address|<input/.test(shell), 'the paste-address box is gone');
+  // No wallet in this browser (a phone): links that open Guardian inside the wallet app.
+  const none = H.connectHtml(V, 'https://gorustt.github.io/long-tail-rebalancer/#watch');
+  assert.match(none, /Never your seed phrase or private key/);
+  assert.match(none, /href="https:\/\/phantom\.app\/ul\/browse\/https%3A%2F%2Fgorustt\.github\.io%2Flong-tail-rebalancer%2F%23watch\?ref=https%3A%2F%2Fgorustt\.github\.io%2Flong-tail-rebalancer%2F"/);
+  assert.match(none, /Open in Solflare/);
+  // An extension found: Connect buttons.
+  const fake = { ...V, wallets: () => ['Phantom'] };
+  assert.match(H.connectHtml(fake), /data-mw="connect" data-w="Phantom">Connect Phantom/);
+  // Connected, with a withdrawal of 2 USDC already made to it.
+  const A = '4xbeoxDPTUeiaAvt5afxNtLHPYqUW7Xb3X4sK8sMvCqQ';
+  const acct = V.applyTransfer(V.newAccount('2026-12-06T08:00:00Z', () => new Uint8Array(32).fill(7)), 'withdraw', 'USDC', 2, { at: '2026-12-06T08:01:00Z', my: A }).acct;
+  const on = H.connectHtml({ ...V, load: () => acct, my: { address: A, wallet: 'Phantom', live: true, real: { SOL: 1.5, USDC: 10 } } });
+  assert.match(on, /4xbe…MvCqQ|4xbe…vCqQ/);
+  assert.match(on, /Connected/);
+  assert.match(on, /<small>USDC<\/small><b class="mono">12<\/b>/, 'real 10 + 2 withdrawn on paper');
+  assert.match(on, /data-vt="deposit">Send to Guardian/);
+  assert.match(on, /data-mw="disconnect"/);
+  const saved = H.connectHtml({ ...V, load: () => acct, my: { address: A, wallet: 'Solflare', live: false, real: null } });
+  assert.match(saved, /Saved/);
+  assert.match(saved, /data-w="Solflare">Reconnect/);
 });
