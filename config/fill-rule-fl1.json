@@ -1,0 +1,8 @@
+{
+  "version": "fl1",
+  "comment": "Fill rule for every paper book (main Guardian and Trending, A, B, C, S, Buy all and Trending controls): a paper buy is logged only when the pool's liquidity at the buy is at least minPoolVsBuy times the buy size. Unknown liquidity counts as can't fill. A buy that fails is skipped as can't fill. The daily report leaves out earlier closed trades whose buy fails the same check, and counts them. Exits are not touched. Kept apart from bk1, bk2 and pf3 so those locked files stay unchanged. Locked: the sha256 of this file is anchored on Solana devnet before it is used; a change ships as a NEW version with a changelog line.",
+  "changelog": [
+    "fl1 (2026-12-06): owner rule, 6 Dec 20:47 WIB: a trade is logged only if pool liquidity is at least 20 times the buy size, else can't fill and skipped, for every book including Buy all and Trending; recount Buy all without those trades and show the count. Reason: a $100 paper buy in a thin pool would move the price far more than the 3% cost the books assume, so its fill price is not real (FRIDGE was bought in a $0.02 pool). 20x is a round number, not fitted to an outcome: a $100 buy needs a $2,000 pool, a $50 buy $1,000. Effect on the 6 Dec logs: Buy all 232 buys, 177 can't fill (pool under 20x or unknown); closed trades 41 to 11, median -81.0% to -48.5%, win 0%. Main book, A, B, C, Trending and S: no buy fails."
+  ],
+  "minPoolVsBuy": 20
+}
