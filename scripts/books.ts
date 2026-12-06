@@ -22,6 +22,7 @@ import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
 import { lockedFillRule, type FillRule } from '../src/portfolio/fill-rule';
+import { lockedRugAlarm, readAlarms } from '../src/portfolio/rug-alarm';
 import { REPORT_RULES_PATH, loadReportRules, type ReportRules } from '../src/report/data-check';
 import { STRATEGY_CONFIG_PATH, loadStrategyConfig } from '../src/strategy/wait-rule';
 import {
@@ -202,6 +203,8 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   // pg1: a price more than 10x the last accepted one is held one cycle (no buy, no sell, no new high).
   // fl1: a buy is logged only when the pool holds at least 20x the buy (once locked).
   const fill = lockedFillRule((v, h) => lockedAt(lock, v, h));
+  // ra1: sell on a rug alarm raised after the buy (once locked).
+  const rugAlarms = readAlarms(stateDir, lockedRugAlarm((v, h) => lockedAt(lock, v, h)));
   const pg = guardFile(path.join(dir, 'price-guard.json'), {
     ...Object.fromEntries(radar.map((t) => [t.mint, t.priceUsd])),
     ...Object.fromEntries(Object.entries(quotesRead).map(([m, q]) => [m, q.priceUsd])),
@@ -219,6 +222,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     prevBuysH1: prevBuysFrom(stateDir, radar, nowMs),
     strategyBuys: strategyBuysFrom(stateDir, nowMs, s1.verdict.buyValidMin),
     fill,
+    rugAlarms,
   };
   const plan = planBooks(rows, trackIn, inp, cfg);
   const added = appendBookLog(dir, rows, plan.rows, { version: cfg.version, hash: sha256 });

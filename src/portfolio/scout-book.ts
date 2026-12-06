@@ -15,6 +15,7 @@ import { exitFor, newTrack, nextTrack, rugOf, type SellTest, type Track } from '
 import type { ScoutRow, SignalType } from '../scout/scout';
 import { splitBadPrices, type Excluded, type ReportRules } from '../report/data-check';
 import { cantFillWhy, type FillRule } from './fill-rule';
+import type { Alarms } from './rug-alarm';
 
 export const BOOK_S_CONFIG_PATH = 'config/books-bk2.1.json';
 /** bk2 stays in use until bk2.1 is locked on devnet. */
@@ -197,6 +198,8 @@ export interface SInputs {
   sizeTests: Record<string, SizeTest[]>;
   /** Fill rule fl1, once locked: buys in a pool under 20x the buy are skipped. */
   fill?: FillRule | null;
+  /** Rug alarm ra1, once locked: mint -> alarms; a position sells on an alarm after its buy. */
+  rugAlarms?: Alarms;
 }
 
 export interface SPlan {

@@ -34,7 +34,8 @@ import { BOOK_S_CONFIG_PATH, BOOK_S_PREV_CONFIG_PATH, loadBookSConfig } from '..
 import { REPORT_RULES_PATH, loadReportRules } from '../report/data-check';
 import { PRICE_GUARD_PATH, loadPriceGuardConfig } from '../portfolio/price-guard';
 import { FILL_RULE_PATH, loadFillRule } from '../portfolio/fill-rule';
-import { SCOUT_CONFIG_PATH, loadScoutConfig } from '../scout/scout';
+import { RUG_ALARM_PATH, loadRugAlarmConfig } from '../portfolio/rug-alarm';
+import { SCOUT_CONFIG_PATH, SCOUT_PREV_CONFIG_PATH, loadScoutConfig } from '../scout/scout';
 import { RULE_CHANGES_CONFIG_PATH, readRuleChangeDecisions, writeRuleChanges } from './rule-changes';
 
 export interface LockEntry {
@@ -59,7 +60,7 @@ export function readRulesLock(stateDir: string): RulesLock {
   }
 }
 
-export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer' | 'guard' | 'books' | 'scout' | 'book-s' | 'report' | 'price-guard' | 'fill', version: string, hash: string): string {
+export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer' | 'guard' | 'books' | 'scout' | 'book-s' | 'report' | 'price-guard' | 'fill' | 'rug-alarm', version: string, hash: string): string {
   return `guardian-${kind}-rules|${version}:${hash}`;
 }
 
@@ -114,7 +115,9 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const bk = loadBooksConfig(path.join(process.cwd(), BOOKS_CONFIG_PATH));
   // Scout sc1 and book S bk2 (2026-12-06): no signal is logged and no paper
   // trade is made in book S until each exact config hash is recorded here.
-  const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
+  const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_PREV_CONFIG_PATH));
+  // Scout sc2 (2026-12-06, owner approved): real deployer check and top 10 exclusions.
+  const sc2 = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
   // Book S: bk2 (first version) and bk2.1 (owner approved 6 Dec 13:59 UTC); book S uses bk2.1 once it is locked.
   const bs = loadBookSConfig(path.join(process.cwd(), BOOK_S_PREV_CONFIG_PATH));
   const bs21 = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
@@ -127,6 +130,8 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Fill rule fl1 (2026-12-06): no buy is skipped as can't fill and no earlier
   // trade is left out of a report until this exact config hash is recorded here.
   const fl = loadFillRule(path.join(process.cwd(), FILL_RULE_PATH));
+  // Rug alarm ra1 (2026-12-06, owner approved): no book sells on an alarm until this is locked.
+  const ra = loadRugAlarmConfig(path.join(process.cwd(), RUG_ALARM_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
@@ -142,11 +147,13 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: g1.cfg.version, hash: g1.sha256, memo: memoFor('guard', g1.cfg.version, g1.sha256) },
     { version: bk.cfg.version, hash: bk.sha256, memo: memoFor('books', bk.cfg.version, bk.sha256) },
     { version: sc.cfg.version, hash: sc.sha256, memo: memoFor('scout', sc.cfg.version, sc.sha256) },
+    { version: sc2.cfg.version, hash: sc2.sha256, memo: memoFor('scout', sc2.cfg.version, sc2.sha256) },
     { version: bs.cfg.version, hash: bs.sha256, memo: memoFor('book-s', bs.cfg.version, bs.sha256) },
     { version: bs21.cfg.version, hash: bs21.sha256, memo: memoFor('book-s', bs21.cfg.version, bs21.sha256) },
     { version: rp.cfg.version, hash: rp.sha256, memo: memoFor('report', rp.cfg.version, rp.sha256) },
     { version: pg.cfg.version, hash: pg.sha256, memo: memoFor('price-guard', pg.cfg.version, pg.sha256) },
     { version: fl.cfg.version, hash: fl.sha256, memo: memoFor('fill', fl.cfg.version, fl.sha256) },
+    { version: ra.cfg.version, hash: ra.sha256, memo: memoFor('rug-alarm', ra.cfg.version, ra.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   // Rule changes (owner decisions in config/rule-changes.json): a row once the new version is locked.

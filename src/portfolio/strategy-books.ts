@@ -17,6 +17,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { splitBadPrices, type Excluded, type ReportRules } from '../report/data-check';
 import { cantFillWhy, type FillRule } from './fill-rule';
+import { alarmFor, type Alarms } from './rug-alarm';
 
 export const BOOKS_CONFIG_PATH = 'config/books-bk1.json';
 export const GENESIS = '0'.repeat(64);
@@ -270,6 +271,8 @@ export interface BookInputs {
   strategyBuys: { mint: string; checkAt: string; validUntil: string }[];
   /** Fill rule fl1, once locked: buys in a pool under 20x the buy are skipped. */
   fill?: FillRule | null;
+  /** Rug alarm ra1, once locked: mint -> alarms; a position sells on an alarm after its buy. */
+  rugAlarms?: Alarms;
 }
 
 /* ---------------- entry ---------------- */
@@ -337,12 +340,14 @@ export function exitFor(
   price: number | null,
   pool: number | null,
   tr: Track,
-  inp: Pick<BookInputs, 'nowMs' | 'watchExits' | 'sellTests'>,
+  inp: Pick<BookInputs, 'nowMs' | 'watchExits' | 'sellTests' | 'rugAlarms'>,
   cfg: Pick<BooksConfig, 'exit'>,
 ): { part: 'half' | 'close'; reason: string; stale?: boolean } | null {
   const x = cfg.exit;
   const heldH = (inp.nowMs - Date.parse(p.entryAt)) / 3_600_000;
   if ((inp.watchExits[p.mint] ?? []).some((t) => Date.parse(t) > Date.parse(p.entryAt))) return { part: 'close', reason: 'Watch says get out' };
+  const ra = alarmFor(inp.rugAlarms, p.mint, p.entryAt);
+  if (ra) return { part: 'close', reason: ra };
   if (inp.sellTests[p.mint]?.status === 'NO_ROUTE' && Date.parse(inp.sellTests[p.mint].at) > Date.parse(p.entryAt)) {
     return { part: 'close', reason: 'Honeypot check found no sell route' };
   }

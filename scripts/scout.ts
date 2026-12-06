@@ -16,14 +16,16 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
-import { Connection } from '@solana/web3.js';
+import { Connection, PublicKey } from '@solana/web3.js';
+import { getConnection } from '../src/solana/wallet';
 import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import {
-  SCOUT_CONFIG_PATH,
   appendScoutLog,
-  loadScoutConfig,
+  authoritiesFromInfo,
+  holderAddresses,
+  pickScoutConfig,
   newPair,
   parseCandles,
   parsePool,
@@ -137,8 +139,10 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const snapDir = path.resolve(arg('--snapshot', 'snapshot'));
   const out = path.resolve(arg('--out', path.join(snapDir, 'scout.json')));
   const dir = path.join(stateDir, 'scout');
-  const { cfg, sha256 } = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
-  const lockAt = lockedAt(readRulesLock(stateDir), cfg.version, sha256);
+  const lockFile = readRulesLock(stateDir);
+  // sc2 takes over once it is locked on devnet; until then sc1.
+  const { cfg, sha256 } = pickScoutConfig((v, h) => lockedAt(lockFile, v, h));
+  const lockAt = lockedAt(lockFile, cfg.version, sha256);
   const nowMs = Date.now();
   const write = (file: string, body: unknown) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -202,14 +206,54 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const radarMints = new Set(radar.map((t) => t.mint));
   for (const m of Object.keys(cache.holders)) if (!radarMints.has(m)) delete cache.holders[m];
   const wantHolders = radar
-    .filter((t) => newPair(t, t.pool ? pools[t.pool] : undefined, undefined, cfg).needsHolders && ageMin(cache.holders[t.mint]?.at, nowMs) >= cfg.read.holdersReuseMin)
+    .filter((t) => newPair(t, t.pool ? pools[t.pool] : undefined, undefined, cfg).needsHolders && (cache.holders[t.mint]?.v !== cfg.version || ageMin(cache.holders[t.mint]?.at, nowMs) >= cfg.read.holdersReuseMin))
     .slice(0, cfg.read.maxHolderReads);
+  // sc2: which listed programs RPC shows as executable (one read a run); none on a failed read (stricter).
+  const programs = new Set<string>();
+  const sc2 = !!cfg.top10;
+  const mainnet = sc2 && wantHolders.length ? getConnection('mainnet-beta', process.env.SOLANA_MAINNET_RPC_URL || undefined) : null;
+  if (mainnet && cfg.top10) {
+    const ids = Object.keys(cfg.top10.excludeOwnerPrograms);
+    try {
+      const infos = await mainnet.getMultipleAccountsInfo(ids.map((a) => new PublicKey(a)));
+      infos.forEach((a, i) => {
+        if (a?.executable) programs.add(ids[i]);
+      });
+      if (programs.size < ids.length) console.log(`scout: ${ids.length - programs.size} listed program(s) not executable on RPC, not used`);
+    } catch (e) {
+      console.log(`scout: program read failed (${e instanceof Error ? e.name : 'error'}), program-owned holders kept in`);
+    }
+  }
   for (const t of wantHolders) {
     if (calls > 0) await sleep(cfg.read.spacingMs);
     calls += 1;
     try {
+      const at = new Date(nowMs).toISOString();
       const body = await client.get(`/onchain/networks/solana/tokens/${t.mint}/top_holders`, { holders: '20' });
-      cache.holders[t.mint] = top10FromHolders(body, t.pool, new Date(nowMs).toISOString());
+      if (!sc2 || !cfg.top10) {
+        cache.holders[t.mint] = { ...top10FromHolders(body, t.pool, at), v: cfg.version };
+        continue;
+      }
+      let ownerOf: Record<string, string | null> | null = null;
+      const addrs = holderAddresses(body);
+      if (mainnet && programs.size && addrs.length) {
+        try {
+          const infos = await mainnet.getMultipleAccountsInfo(addrs.map((a) => new PublicKey(a)));
+          ownerOf = Object.fromEntries(addrs.map((a, i) => [a, infos[i] ? infos[i]!.owner.toBase58() : null]));
+        } catch (e) {
+          console.log(`scout: holder owner read failed (${e instanceof Error ? e.name : 'error'}), kept in`);
+        }
+      }
+      const read = top10FromHolders(body, t.pool, at, { addresses: new Set(Object.keys(cfg.top10.excludeAddresses)), programs, ownerOf });
+      await sleep(cfg.read.spacingMs);
+      calls += 1;
+      let auth: { mintAuthority: string | null; freezeAuthority: string | null } = { mintAuthority: null, freezeAuthority: null };
+      try {
+        auth = authoritiesFromInfo(await client.get(`/onchain/networks/solana/tokens/${t.mint}/info`));
+      } catch (e) {
+        console.log(`scout: token info failed for one token (${e instanceof Error ? e.name : 'error'}), deployer not checked`);
+      }
+      cache.holders[t.mint] = { ...read, ...auth, v: cfg.version };
     } catch (e) {
       console.log(`scout: top holders failed for one token (${e instanceof Error ? e.name : 'error'})`);
     }

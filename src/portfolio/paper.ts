@@ -11,6 +11,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { cantFillWhy, type FillRule } from './fill-rule';
+import { alarmFor, type Alarms } from './rug-alarm';
 
 /** pf3 (2026-12-06): half sold at +50%, the rest on a 25% trailing stop; no +100% take profit. */
 export const PORTFOLIO_CONFIG_PATH = 'config/portfolio-pf3.json';
@@ -220,6 +221,8 @@ export interface RunInputs {
   peaks?: Record<string, number>;
   /** Fill rule fl1, once locked: buys in a pool under 20x the buy are skipped. */
   fill?: FillRule | null;
+  /** Rug alarm ra1, once locked: mint -> alarms; a position sells on an alarm after its buy. */
+  rugAlarms?: Alarms;
 }
 
 export const peakKey = (book: BookName, p: { mint: string; entryAt: string }): string => `${book}|${p.mint}|${p.entryAt}`;
@@ -232,6 +235,8 @@ export function exitReason(p: Position, q: Quote | undefined, inp: RunInputs, cf
   const heldH = (inp.nowMs - Date.parse(p.entryAt)) / 3_600_000;
   const alerts = (inp.watchExits[p.mint] ?? []).filter((t) => Date.parse(t) > Date.parse(p.entryAt));
   if (alerts.length) return { reason: 'Guardian Watch said get out' };
+  const ra = alarmFor(inp.rugAlarms, p.mint, p.entryAt);
+  if (ra) return { reason: ra };
   if (inp.exitStatus[p.mint] === 'NO_ROUTE') return { reason: 'Honeypot check found no sell route' };
   if (!q || q.priceUsd === null) {
     const last = inp.lastPriceAt[p.mint] ?? p.entryAt;

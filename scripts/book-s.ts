@@ -24,9 +24,10 @@ import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import { guardFile, lockedPriceGuard } from '../src/portfolio/price-guard';
 import { lockedFillRule, type FillRule } from '../src/portfolio/fill-rule';
+import { lockedRugAlarm, readAlarms } from '../src/portfolio/rug-alarm';
 import { REPORT_RULES_PATH, loadReportRules, type ReportRules } from '../src/report/data-check';
 import { EXIT_CHECK_CONFIG_PATH, WSOL_MINT, loadExitCheckConfig, sellQuote } from '../src/intelligence/exit-check';
-import { SCOUT_CONFIG_PATH, loadScoutConfig, readScoutLog, summarizeScout, verifyScoutLog, type ScoutRow } from '../src/scout/scout';
+import { pickScoutConfig, readScoutLog, summarizeScout, verifyScoutLog, type ScoutRow } from '../src/scout/scout';
 import type { SellTest, Track } from '../src/portfolio/strategy-books';
 import {
   BOOK_S_CONFIG_PATH,
@@ -168,7 +169,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const next = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
   const prev = loadBookSConfig(path.join(process.cwd(), BOOK_S_PREV_CONFIG_PATH));
   const { cfg, sha256 } = lockedAt(lock, next.cfg.version, next.sha256) || !lockedAt(lock, prev.cfg.version, prev.sha256) ? next : prev;
-  const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
+  const sc = pickScoutConfig((v, h) => lockedAt(lock, v, h));
   const lockAt = lockedAt(lock, cfg.version, sha256);
   const scLockAt = lockedAt(lock, sc.cfg.version, sc.sha256);
   const rp = loadReportRules(path.join(process.cwd(), REPORT_RULES_PATH));
@@ -238,7 +239,9 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
 
   // fl1: a buy is logged only when the pool holds at least 20x the buy (once locked).
   const fill = lockedFillRule((v, h) => lockedAt(lock, v, h));
-  const plan = planBookS(rows, trackIn, { nowMs, signals, quotes: market, watchExits, sellTests: xc, sizeTests, fill }, cfg);
+  // ra1: sell on a rug alarm raised after the buy (once locked).
+  const rugAlarms = readAlarms(stateDir, lockedRugAlarm((v, h) => lockedAt(lock, v, h)));
+  const plan = planBookS(rows, trackIn, { nowMs, signals, quotes: market, watchExits, sellTests: xc, sizeTests, fill, rugAlarms }, cfg);
   const added = appendSLog(dir, rows, plan.rows, { version: cfg.version, hash: sha256 });
   const all = [...rows, ...added];
   Object.assign(rugs, plan.closedRugs);

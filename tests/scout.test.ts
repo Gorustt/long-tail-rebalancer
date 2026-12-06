@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import {
-  SCOUT_CONFIG_PATH,
+  SCOUT_PREV_CONFIG_PATH,
   appendScoutLog,
   chainScoutRows,
   liquidityAtPeak,
@@ -29,7 +29,7 @@ import {
   type SignalTrack,
 } from '../src/scout/scout';
 
-const { cfg, sha256 } = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
+const { cfg, sha256 } = loadScoutConfig(path.join(process.cwd(), SCOUT_PREV_CONFIG_PATH));
 const RULES = { version: cfg.version, hash: sha256 };
 const T0 = Date.parse('2026-12-07T12:00:00Z');
 const H = 3_600_000;

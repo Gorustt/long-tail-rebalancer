@@ -41,6 +41,22 @@
       "reason": "Book S spent $675 of its $1,000 on 8 buys in its first run (3 Real traders, 5 New pair, 0 Retest). It now makes at most 2 new buys per run, holds at most 6 positions and keeps at least $200 cash; the 8 positions already bought are not sold.",
       "decidedAt": "2026-12-06T13:59:45Z",
       "note": "Owner's words of 6 Dec 13:52 UTC: \"maks 2 beli baru per siklus, maks 6 posisi terbuka, sisakan minimal $200 kas. Jangan jual posisi yang sudah ada — aturan baru berlaku untuk beli berikutnya saja.\" Approved to lock 13:59 UTC: \"bk2.1 oke, kunci.\""
+    },
+    {
+      "kind": "scout",
+      "from": "sc1",
+      "to": "sc2",
+      "reason": "Stage 2b: New pair now uses real CoinGecko fields. Deployer checked = mint and freeze authority both revoked in CoinGecko token info (missing = not checked); an earlier rug in the deployer book still blocks. Top 10 now leaves out burn and authority addresses and holders owned by bonding-curve, AMM and locker programs, besides the pool and LP-labeled holders. Wallets and Retest unchanged.",
+      "decidedAt": "2026-12-06T14:13:35Z",
+      "note": "Owner's words of 6 Dec 14:13 UTC: \"sc2 + ra1 oke, kunci. - Top 10: kecualikan juga alamat bonding curve, burn, dan locker (bukan cuma akun pool).\""
+    },
+    {
+      "kind": "rug-alarm",
+      "from": "none",
+      "to": "ra1",
+      "reason": "Rug alarm for every book: sell when liquidity removed since the last read is at least 20% of the pool (pumpswap pools only, the one DEX CoinGecko tracks removes for) or the locked liquidity share falls 10 points or more. Other pools stay guarded by the old rug rule (liquidity down 50% since the buy, all pools, any DEX). The book rule files are unchanged.",
+      "decidedAt": "2026-12-06T14:13:35Z",
+      "note": "Owner's words of 6 Dec 14:13 UTC: \"sc2 + ra1 oke, kunci. ... Metodologi ra1: tulis jujur \\\"event tarik likuiditas hanya terlacak di pool pumpswap; pool lain dijaga aturan rug lama (likuiditas anjlok)\\\".\""
     }
   ]
 }
