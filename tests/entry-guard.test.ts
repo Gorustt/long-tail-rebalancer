@@ -85,6 +85,13 @@ test('g1 exchange wallet: Binance left out like a pool, danger dropped, Safety r
   assert.match(act.safetyReasons![0], /Top holder is Binance's exchange wallet \(41\.1%\), left out like pools/);
   assert.ok(!act.safetyReasons!.some((r) => /^Top holder 41\.1% of supply/.test(r)));
   assert.deepEqual(zerebro.dangers, ['topHolderPctOver30'], 'an unlabelled top holder stays a danger');
+  // Safety caps that never bit the first time still hold after the refund (live ACT, 6 Dec: 40 + 60 had shown 100).
+  const live = exchangeRecheck({ ...act, safety: 40, safetyRaw: { score: 40, confidence: 83.3 }, safetyConfidence: 78.3, safetyCaps: [], dangers: ['topHolderPctOver30'] }, holders, cfg, rules);
+  assert.equal(live?.safety, 81.3, '50 + 0.4 x 78.3, under the 90 ceiling');
+  assert.deepEqual(live?.caps, ['Capped at 90: no screen can prove a token safe', 'Capped at 81.3: only 78% of the checks ran']);
+  assert.equal(exchangeRecheck({ ...act, safetyConfidence: 100, safetyCaps: [], phase: 'bonding-curve', dangers: ['topHolderPctOver30'] }, holders, cfg, rules)?.safety, 65);
+  assert.equal(exchangeRecheck({ ...act, safetyConfidence: 100, safetyCaps: [], ageHours: 3, dangers: ['topHolderPctOver30'] }, holders, cfg, rules)?.safety, 80);
+  assert.ok(rules.caps && rules.caps.ceiling === 90, 'caps come from the locked radar screen config');
   // The next holder over the line keeps the danger.
   const big = exchangeRecheck({ ...act, dangers: ['topHolderPctOver30'] }, [{ address: BINANCE, pct: 40 }, { address: 'x', pct: 35 }], cfg, rules);
   assert.equal(big?.danger, true);
