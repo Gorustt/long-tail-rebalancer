@@ -26,7 +26,7 @@ const sec = (iso: string): number => Math.floor(Date.parse(iso) / 1000);
 export async function readLaunch(
   client: GetClient,
   mint: string,
-  cfg: Pick<SnipersConfig, 'windowSeconds' | 'perPage' | 'maxPages' | 'graduationLookbackSeconds'>,
+  cfg: Pick<SnipersConfig, 'windowSeconds' | 'perPage' | 'maxPages' | 'graduationLookbackSeconds' | 'boughtNetPerWallet'>,
   nowIso: string,
 ): Promise<{ launch: SnLaunch; calls: number }> {
   const windowS = cfg.windowSeconds ?? 15;
@@ -81,7 +81,8 @@ export async function readLaunch(
       complete,
       pages,
       trades: trades.length,
-      bought: complete ? boughtInWindow(trades, mint, pool.createdAt, windowS) : {},
+      bought: complete ? boughtInWindow(trades, mint, pool.createdAt, windowS, cfg.boughtNetPerWallet === true) : {},
+      ...(cfg.boughtNetPerWallet && complete ? { boughtGross: Object.values(boughtInWindow(trades, mint, pool.createdAt, windowS)).reduce((a, b) => a + b, 0) } : {}),
       why: complete ? `first ${windowS}s read in full (${trades.length} trades, ${pages} page${pages > 1 ? 's' : ''})` : `first ${windowS}s has more than ${maxPages} pages of trades`,
       checkedAt: nowIso,
     },

@@ -15,7 +15,8 @@ import type { LaunchRules } from '../intelligence/launch-trades';
 
 /** sn1 (first version, locked 6 Dec) and sn2 (current, owner approved 6 Dec 16:52 UTC). */
 export const SNIPERS_SN1_PATH = 'config/snipers-sn1.json';
-export const SNIPERS_CONFIG_PATH = 'config/snipers-sn2.json';
+export const SNIPERS_SN2_PATH = 'config/snipers-sn2.json';
+export const SNIPERS_CONFIG_PATH = 'config/snipers-sn2.1.json';
 
 export interface SnipersConfig {
   version: string;
@@ -26,6 +27,8 @@ export interface SnipersConfig {
   perPage?: number;
   maxPages?: number;
   graduationLookbackSeconds?: number;
+  /** sn2.1: bought at launch is counted net per wallet (buys minus sells in the window, floored at 0). sn2: gross buys. */
+  boughtNetPerWallet?: boolean;
   holders: number;
   maxMintsPerRun: number;
   lateAfterMinutes: number;
@@ -225,8 +228,10 @@ export interface SnLaunch {
   complete: boolean;
   pages: number;
   trades: number;
-  /** Token amount each wallet bought in the window (to_token_amount, token units). */
+  /** Token amount each wallet bought in the window (token units): gross buys under sn2, net of the window's sells under sn2.1. */
   bought: Record<string, number>;
+  /** sn2.1: total gross buys in the window (token units), kept for comparison. */
+  boughtGross?: number;
   /** Total supply implied by the first holder read with amounts (kept for reads that carry shares only). */
   supply?: number | null;
   why: string;
@@ -238,6 +243,8 @@ export interface TokenTrade {
   kind: string | null;
   toToken: string | null;
   toAmount: number | null;
+  fromToken?: string | null;
+  fromAmount?: number | null;
   pool: string | null;
   ts: string | null;
 }
@@ -248,11 +255,14 @@ export function parseTokenTradesPage(raw: unknown): { trades: TokenTrade[]; curs
   const trades: TokenTrade[] = (body?.data ?? []).map((d) => {
     const a = (d as { attributes?: Record<string, unknown> })?.attributes ?? {};
     const amt = Number(a.to_token_amount);
+    const famt = Number(a.from_token_amount);
     return {
       wallet: typeof a.tx_from_address === 'string' ? a.tx_from_address : null,
       kind: typeof a.kind === 'string' ? a.kind : null,
       toToken: typeof a.to_token_address === 'string' ? a.to_token_address : null,
       toAmount: Number.isFinite(amt) ? amt : null,
+      fromToken: typeof a.from_token_address === 'string' ? a.from_token_address : null,
+      fromAmount: Number.isFinite(famt) ? famt : null,
       pool: typeof a.pool_address === 'string' ? a.pool_address : null,
       ts: typeof a.block_timestamp === 'string' ? a.block_timestamp : null,
     };
@@ -294,14 +304,16 @@ export function earliestBasePool(raw: unknown, mint: string): { address: string;
 }
 
 /** Token amount each wallet bought in [launchAt, launchAt + windowSeconds]. */
-export function boughtInWindow(trades: TokenTrade[], mint: string, launchAt: string, windowSeconds: number): Record<string, number> {
+export function boughtInWindow(trades: TokenTrade[], mint: string, launchAt: string, windowSeconds: number, net = false): Record<string, number> {
   const t0 = Date.parse(launchAt);
   const out: Record<string, number> = {};
   for (const t of trades) {
     const ts = t.ts ? Date.parse(t.ts) : NaN;
-    if (!t.wallet || t.toToken !== mint || t.toAmount === null || !(ts >= t0 - 1000 && ts <= t0 + windowSeconds * 1000)) continue;
-    out[t.wallet] = (out[t.wallet] ?? 0) + t.toAmount;
+    if (!t.wallet || !(ts >= t0 - 1000 && ts <= t0 + windowSeconds * 1000)) continue;
+    if (t.toToken === mint && t.toAmount !== null) out[t.wallet] = (out[t.wallet] ?? 0) + t.toAmount;
+    else if (net && t.fromToken === mint && t.fromAmount != null) out[t.wallet] = (out[t.wallet] ?? 0) - t.fromAmount;
   }
+  if (net) for (const w of Object.keys(out)) if (!(out[w] > 0)) delete out[w];
   return out;
 }
 
