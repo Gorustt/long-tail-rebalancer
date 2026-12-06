@@ -177,3 +177,18 @@ test('worker /api/chat: answers from Guardian facts with the footer; checks inpu
     assert.equal((await post({ question: 'hi' }, { ...ENV, CHAT_DAILY_LIMIT: '1' })).status, 429);
   } finally { m.restore(); }
 });
+
+test('worker: the AI is given what Guardian did, held and sold, and answers in the asker\'s language', async () => {
+  const w = await W();
+  const pf = { startUsd: 1000, stakeUsd: 100, books: { guardian: { equityUsd: 933.75, changePct: -6.6, closedCount: 2, open: [{ mint: 'A', symbol: 'QI', valueUsd: 96, pnlPct: -4, entryAt: '2026-12-05T20:00:00Z' }], closed: [{ mint: MINT, symbol: 'POIS', at: '2026-12-05T21:00:00Z', reason: 'Guardian Watch said get out', pnlUsd: -11.5 }] }, trending: { equityUsd: 900, changePct: -10 } } };
+  const a = w.agentFacts(pf, { reports: {} }, { pools: 3000, tokens: 38, blocked: 9, alerts: 4, anchors: 24 });
+  assert.match(a, /Practice money: \$933\.75 now/);
+  assert.match(a, /Holding now: QI/);
+  assert.match(a, /Sold: POIS .* reason: Guardian Watch said get out/);
+  assert.match(a, /too early to call/);
+  const p = w.positionFacts(MINT, pf, { targets: [{ mint: MINT, level: 'EXIT', signals: [{ detail: 'Price -27% in 5 min' }] }] }, { tokens: { [MINT]: { sizes: [{ usd: 100, route: 'x', lossPct: 1.2 }, { usd: 10000, route: null }] } } });
+  assert.match(p, /already sold it .* no longer holds it/);
+  assert.match(p, /Watch level: get out/);
+  assert.match(p, /\$100\.00 loses 1\.2%, \$10\.0K no route/);
+  assert.match(w.SYSTEM_PROMPT, /language of the question/);
+});
