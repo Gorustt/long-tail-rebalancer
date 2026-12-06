@@ -192,5 +192,9 @@ test('worker: the AI is given what Guardian did, held and sold, and always answe
   assert.match(p, /\$100\.00 loses 1\.2%, \$10\.0K no route/);
   assert.match(w.SYSTEM_PROMPT, /always answer in English/);
   assert.doesNotMatch(w.SYSTEM_PROMPT, /Indonesian/);
+  // Guardian is an agent that paper-trades; the AI must never deny it.
+  assert.match(w.SYSTEM_PROMPT, /paper-trades them with \$1,000 of practice money/);
+  assert.doesNotMatch(w.SYSTEM_PROMPT, /read-only assistant/);
+  assert.match(w.SYSTEM_PROMPT, /Never say Guardian does not trade/);
   assert.match(w.SYSTEM_PROMPT, /words crypto traders already use: .*take profit, stop loss, rug/);
 });
