@@ -30,6 +30,7 @@ import { DEPLOYER_CONFIG_PATH, loadDeployerConfig } from '../intelligence/deploy
 import { TOKEN2022_CONFIG_PATH, loadToken2022Config } from '../intelligence/token2022';
 import { GUARD_CONFIG_PATH, loadGuardConfig } from '../intelligence/entry-guard';
 import { BOOKS_CONFIG_PATH, loadBooksConfig } from '../portfolio/strategy-books';
+import { RULE_CHANGES_CONFIG_PATH, readRuleChangeDecisions, writeRuleChanges } from './rule-changes';
 
 export interface LockEntry {
   version: string;
@@ -87,8 +88,9 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Exit check xc1 (2026-12-05): no sell-test result is recorded until its
   // exact config hash is recorded here.
   const xc = loadExitCheckConfig(path.join(process.cwd(), EXIT_CHECK_CONFIG_PATH));
-  // Practice portfolio pf1 (2026-12-05): no paper trade is made until its
-  // exact config hash is recorded here.
+  // Practice portfolio (pf1 2026-12-05, pf3 2026-12-06 with the half sale
+  // and trailing stop): no paper trade under a version until its exact
+  // config hash is recorded here.
   const pf = loadPortfolioConfig(path.join(process.cwd(), PORTFOLIO_CONFIG_PATH));
   // AI investigator inv2 (2026-12-05, adds bundle_check): no investigation runs until its exact
   // config hash is recorded here.
@@ -121,6 +123,15 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: bk.cfg.version, hash: bk.sha256, memo: memoFor('books', bk.cfg.version, bk.sha256) },
   ];
   const lock = readRulesLock(stateDir);
+  // Rule changes (owner decisions in config/rule-changes.json): a row once the new version is locked.
+  const logChanges = () => {
+    try {
+      const n = writeRuleChanges(stateDir, readRuleChangeDecisions(path.join(process.cwd(), RULE_CHANGES_CONFIG_PATH)), lock);
+      if (n) console.log(`rules lock: ${n} rule change row(s) written`);
+    } catch (e) {
+      console.log(`rules lock: rule change log not written (${e instanceof Error ? e.name : 'error'})`);
+    }
+  };
   const changed = wanted.filter((w) => lock[w.version] && lock[w.version].hash !== w.hash);
   for (const c of changed) {
     console.error(`rules lock: ${c.version} was anchored with another hash — a rules change must ship as a new version; not sent`);
@@ -128,6 +139,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const todo = wanted.filter((w) => !lock[w.version]);
   if (todo.length === 0) {
     console.log(`rules lock: nothing to send (${wanted.map((w) => `${w.version} ${lock[w.version]?.tx.slice(0, 8) ?? '-'}…`).join(', ')})`);
+    logChanges();
     return changed.length > 0 ? 1 : 0;
   }
   let keypair;
@@ -149,6 +161,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   }
   fs.mkdirSync(path.dirname(rulesLockPath(stateDir)), { recursive: true });
   fs.writeFileSync(rulesLockPath(stateDir), JSON.stringify(lock, null, 1) + '\n', 'utf8');
+  logChanges();
   return 0;
 }
 

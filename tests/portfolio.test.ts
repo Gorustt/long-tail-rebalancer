@@ -134,7 +134,7 @@ test('portfolio: after an exit, a later 80% price drop counts as a rug Guardian 
   assert.equal(P.exitAlertText([{ ...sell, book: 'trending' }], String), null);
 });
 
-const pf2 = loadPortfolioConfig(path.join(process.cwd(), P.PORTFOLIO_CONFIG_PATH));
+const pf2 = loadPortfolioConfig(path.join(process.cwd(), P.PORTFOLIO_PREV_CONFIG_PATH));
 
 test('portfolio pf2: new version, same money rules, guard hours set, pf1 file untouched', () => {
   assert.equal(pf2.cfg.version, 'pf2');
@@ -165,4 +165,72 @@ test('portfolio pf2: an old or future Watch alert does not block; a fresh Guardi
   assert.equal(P.entryBlock(t, sold, inputs([t]), pf2.cfg), 'Guardian exited it in the last 6 hours');
   const longAgo = [{ ...sold[0], ts: new Date(T0 - 7 * 3_600_000).toISOString() }];
   assert.equal(P.entryBlock(t, longAgo, inputs([t]), pf2.cfg), null);
+});
+
+const pf3 = loadPortfolioConfig(path.join(process.cwd(), P.PORTFOLIO_CONFIG_PATH));
+const RULES3 = { version: pf3.cfg.version, hash: pf3.sha256 };
+const run3 = (rows: TradeRow[], inp: RunInputs) => [...rows, ...chainRows(rows, planRun(rows, inp, pf3.cfg), RULES3)];
+const H = 3_600_000;
+
+test('portfolio pf3: new version, same entry and money rules, half at +50%, 25% trailing, no +100% take profit; pf2 file untouched', () => {
+  assert.equal(pf3.cfg.version, 'pf3');
+  assert.notEqual(pf3.sha256, pf2.sha256);
+  assert.deepEqual(pf3.cfg.entry, pf2.cfg.entry);
+  assert.equal(pf3.cfg.stakeUsd, pf2.cfg.stakeUsd);
+  assert.equal(pf3.cfg.exit.takeProfitPct, undefined);
+  assert.equal(pf3.cfg.exit.takeHalfPct, 50);
+  assert.equal(pf3.cfg.exit.halfShare, 0.5);
+  assert.equal(pf3.cfg.exit.trailingPct, 25);
+  assert.equal(pf3.cfg.exit.stopLossPct, -40);
+  assert.equal(pf2.cfg.exit.takeProfitPct, 100);
+  assert.equal(pf2.cfg.version, 'pf2');
+  assert.ok((pf3.cfg as unknown as { changelog: string[] }).changelog.some((l) => l.startsWith('pf3')));
+});
+
+test('portfolio pf3: sells half at +50%, keeps the rest at a new high, sells it 25% under the high; profit counts both sells', () => {
+  const t = tok('RUN', { presets: { balanced: { verdict: 'pass' } } });
+  let rows = run3([], inputs([t]));
+  const at = (ms: number, price: number, peaks: Record<string, number> = {}) => inputs([], { nowMs: ms, quotes: { RUN: { mint: 'RUN', symbol: 'RUN', priceUsd: price, poolUsd: 50_000 } }, peaks });
+  rows = run3(rows, at(T0 + H, 1.6));
+  const half = rows.filter((r) => r.book === 'guardian' && r.kind === 'half');
+  assert.equal(half.length, 1);
+  assert.match(half[0].reason, /Sold half: price \+60%/);
+  const g = replayBooks(rows, pf3.cfg).guardian;
+  assert.equal(g.open.length, 1);
+  assert.ok(Math.abs(g.open[0].qty - 49.25) < 1e-9);
+  assert.equal(g.open[0].halfSold, true);
+  const key = P.peakKey('guardian', g.open[0]);
+  const v = viewBooks(rows, pf3.cfg, () => 1.6).guardian.open[0];
+  assert.ok(Math.abs(v.soldUsd - 49.25 * 1.6 * 0.985) < 1e-9);
+  assert.ok(Math.abs((v.pnlPct ?? 0) - ((2 * 49.25 * 1.6 * 0.985) / 100 - 1) * 100) < 1e-9);
+  // New high 2.0: keep the rest. Then 1.45 is 27.5% under the high: sell.
+  rows = run3(rows, at(T0 + 2 * H, 2.0, { [key]: 1.6 }));
+  assert.equal(rows.filter((r) => r.book === 'guardian' && r.kind === 'sell').length, 0);
+  rows = run3(rows, at(T0 + 3 * H, 1.45, { [key]: 2.0 }));
+  const close = rows.find((r) => r.book === 'guardian' && r.kind === 'sell');
+  assert.match(close?.reason ?? '', /Trailing stop: price fell 28% from its high/);
+  const back = 49.25 * 1.6 * 0.985 + 49.25 * 1.45 * 0.985;
+  assert.ok(Math.abs((close?.pnlUsd ?? 0) - (back - 100)) < 1e-9);
+  assert.equal(replayBooks(rows, pf3.cfg).guardian.closed.length, 1);
+  assert.ok(verifyTradeLog(rows));
+});
+
+test('portfolio pf3: no trailing stop before the half sale; stop loss and the 24 h limit still sell; pf2 still takes profit at +100%', () => {
+  const t = tok('DIP', { presets: { balanced: { verdict: 'pass' } } });
+  const rows = run3([], inputs([t]));
+  const key = P.peakKey('guardian', replayBooks(rows, pf3.cfg).guardian.open[0]);
+  const at = (ms: number, price: number) => inputs([], { nowMs: ms, quotes: { DIP: { mint: 'DIP', symbol: 'DIP', priceUsd: price, poolUsd: 50_000 } }, peaks: { [key]: 1.4 } });
+  assert.equal(planRun(rows, at(T0 + H, 1.0), pf3.cfg).length, 0, '29% under a +40% high, no half sale yet: hold');
+  assert.match(planRun(rows, at(T0 + H, 0.59), pf3.cfg)[0].reason, /Stop loss/);
+  assert.match(planRun(rows, at(T0 + 25 * H, 1.1), pf3.cfg)[0].reason, /Time limit/);
+  const old = [...rows.map((r) => ({ ...r }))];
+  assert.match(planRun(old, at(T0 + H, 2.1), pf2.cfg)[0].reason, /Take profit/);
+  assert.equal(planRun(old, at(T0 + H, 2.1), pf3.cfg)[0].kind, 'half');
+});
+
+test('portfolio pf3: a half sale is not an exit for the re-entry guard or the after-exit check', () => {
+  const half = { ts: new Date(T0 - H).toISOString(), book: 'guardian', kind: 'half', mint: 'H1', priceUsd: 1.5, poolUsd: 1 } as TradeRow;
+  assert.equal(P.entryBlock({ mint: 'H1' }, [half], inputs([]), pf3.cfg), null);
+  assert.deepEqual(P.afterExitMints([half], T0), []);
+  assert.match(String(P.exitAlertText([{ ...half, symbol: 'H1', reason: 'Sold half: price +50% since the buy' }], String)), /sold half of <b>H1<\/b>/);
 });

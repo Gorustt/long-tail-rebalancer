@@ -1,5 +1,5 @@
 /**
- * Practice portfolio pf1 (P0-5): one collector step.
+ * Practice portfolio (pf1, pf2, pf3 since 6 Dec: half sale and trailing stop): one collector step.
  *
  *   node dist/scripts/portfolio.js [--stateDir state] [--snapshot snapshot] [--out snapshot/portfolio.json]
  *
@@ -35,6 +35,7 @@ import {
   afterExitSummary,
   exitAlertText,
   updateAfterExit,
+  peakKey,
   type AfterExit,
   type Quote,
   type RadarLike,
@@ -47,6 +48,30 @@ function readJson<T>(file: string): T | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * pf3: the highest price the radar read for `mint` after `sinceIso`, from
+ * the stored snapshots (state/snapshots/YYYY-MM-DD.jsonl). Seeds the high
+ * of a position that was opened before the trailing stop existed.
+ */
+function snapshotHigh(stateDir: string, mint: string, sinceIso: string, nowMs: number): number | null {
+  const dir = path.join(stateDir, 'snapshots');
+  let high: number | null = null;
+  for (let d = Date.parse(sinceIso.slice(0, 10)); d <= nowMs; d += 864e5) {
+    const f = path.join(dir, `${new Date(d).toISOString().slice(0, 10)}.jsonl`);
+    if (!fs.existsSync(f)) continue;
+    for (const line of fs.readFileSync(f, 'utf8').split('\n')) {
+      if (!line.includes(mint)) continue;
+      try {
+        const r = JSON.parse(line) as { mint?: string; ts?: string; priceUsd?: number | null };
+        if (r.mint === mint && typeof r.ts === 'string' && r.ts > sinceIso && typeof r.priceUsd === 'number' && r.priceUsd > 0) high = Math.max(high ?? 0, r.priceUsd);
+      } catch {
+        /* a torn line is skipped */
+      }
+    }
+  }
+  return high;
 }
 
 interface AnchorRow {
@@ -128,7 +153,19 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   } catch (e) {
     console.log(`portfolio: price read failed (${e instanceof Error ? e.name : 'error'}); open positions use the radar price`);
   }
-  const inp = { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt };
+  // pf3: highest price read since each open position's buy (trailing stop).
+  // A position without a stored high (opened before pf3) gets one from the
+  // stored radar reads since its buy.
+  const peaksFile = path.join(dir, 'peaks.json');
+  const peaks = readJson<Record<string, number>>(peaksFile) ?? {};
+  const openNow = replayBooks(rows, cfg);
+  for (const b of BOOKS) {
+    for (const p of openNow[b].open) {
+      const k = peakKey(b, p);
+      if (typeof peaks[k] !== 'number') peaks[k] = Math.max(p.entryPrice, snapshotHigh(stateDir, p.mint, p.entryAt, nowMs) ?? 0);
+    }
+  }
+  const inp = { nowMs, radar, quotes, watchExits, exitStatus, lastPriceAt, peaks };
   const planned = planRun(rows, inp, cfg);
   // pf2 skips (report only, not trades): first time each token is blocked, kept 48 h.
   const skipsFile = path.join(dir, 'skips.json');
@@ -162,6 +199,15 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   for (const m of stillOpen) nextPrices[m] = priceOf(m) !== null ? base.generatedAt : (lastPriceAt[m] ?? base.generatedAt);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(pricesFile, JSON.stringify(nextPrices) + '\n');
+  const booksAfter = replayBooks(all, cfg);
+  const nextPeaks: Record<string, number> = {};
+  for (const b of BOOKS) {
+    for (const p of booksAfter[b].open) {
+      const k = peakKey(b, p);
+      nextPeaks[k] = Math.max(peaks[k] ?? p.entryPrice, priceOf(p.mint) ?? 0);
+    }
+  }
+  fs.writeFileSync(peaksFile, JSON.stringify(nextPeaks) + '\n');
 
   // Devnet anchor of the log tip, at most hourly, only when the tip moved.
   const anchorsFile = path.join(dir, 'anchors.jsonl');

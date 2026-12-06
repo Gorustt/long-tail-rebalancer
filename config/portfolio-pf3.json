@@ -1,0 +1,38 @@
+{
+  "version": "pf3",
+  "comment": "Guardian practice portfolio pf3: $1,000 of play money that Guardian trades on its own, by locked rules, next to a second book that buys every CoinGecko trending token by the same exit rules. Paper trades only: no swap is built, signed or sent, on mainnet or devnet. Prices and pool money come from the CoinGecko API. Every buy and sell is a row in a hash-chained log whose tip is anchored on Solana devnet. Locked: the sha256 of this file is anchored on devnet before the first trade; a change ships as a NEW version with a changelog line. No win rate is shown before 30 closed trades in a book.",
+  "changelog": [
+    "pf1 (2026-12-05): first version, written before any trade. Stake $100 per buy, at most 8 open per book, one buy per token per book. Guardian buys a token that passes the Balanced preset with both confidences at least 50 and whose sell test (xc1) is not 'no route' or 'thin'. The trending book buys every token on CoinGecko's trending list. Both books sell on the same rules. Costs 1.5% per side (3% round trip, as the Scoreboard). Round numbers set in advance, not fitted to any outcome.",
+    "pf2 (2026-12-05): Guardian does not enter a token whose Guardian Watch said get out in the last 24 hours, or that Guardian sold in the last 6 hours. Found on QAURA: Guardian entered in the same run as a Watch get-out alert. Same book and same log; earlier rows stay as written under pf1. pf2 applies only after its own devnet lock; until then pf1 keeps running. Backtest note: on the trade log so far this rule would have blocked the QAURA entry only. The trending book is unchanged, so it stays a clean baseline. One buy per token per book still holds.",
+    "pf3 (2026-12-06): the owner's decision on 6 Dec: the main book takes the same exits as the strategy books (bk1). Half the position is sold once at +50% since the buy; the rest is sold when the price falls 25% from the highest price read since the buy. The +100% take profit is dropped. The other exits stay: stop loss -40%, liquidity down 50% since the buy, Watch says get out, no sell route, no price for 2 hours, 24 hours held. Both books (Guardian and the trending baseline) keep the same exits, as since pf1. Entry rules unchanged. pf3 applies from its own devnet lock: trades closed before it keep the rule they were made under (each log row carries its rules version); positions still open switch to pf3 at the first run after the lock, their high taken from the stored radar reads since the buy. A closing sell's profit counts the half sale too. Backtest on the stored radar reads (every 15 minutes) of this log's closed trades (4 Guardian, 2 trending): no trade reached +50%, so pf2 and pf3 give the same results (Guardian mean -35.7%, win 0 of 4); on the stage 1 strategy backtest, the bk1 exits moved strategy A from -13% to -14.1% mean on 11 trades. All under 30 trades: too early to call. Round numbers set by the owner, not fitted to any outcome."
+  ],
+  "startUsd": 1000,
+  "stakeUsd": 100,
+  "maxOpen": 8,
+  "costPctPerSide": 1.5,
+  "entry": {
+    "guardian": {
+      "preset": "balanced",
+      "minConfidence": 50,
+      "skipExitStatus": [
+        "NO_ROUTE",
+        "THIN"
+      ],
+      "skipWatchExitHours": 24,
+      "skipAfterExitHours": 6
+    },
+    "trending": {
+      "trendingOnly": true
+    }
+  },
+  "exit": {
+    "comment": "First match wins, checked every collector run (about 15 minutes): a Guardian Watch EXIT alert on the token after the buy; a sell test that turns 'no route'; no price for maxStaleHours (sold at the last price read, marked stale); stop loss; liquidity down poolDropPct since the buy; halfShare sold once at takeHalfPct (a 'half' row, the rest stays open); after the half sale, the rest sold when the price falls trailingPct from the highest price read since the buy; maxHoldHours held.",
+    "stopLossPct": -40,
+    "takeHalfPct": 50,
+    "halfShare": 0.5,
+    "trailingPct": 25,
+    "poolDropPct": -50,
+    "maxHoldHours": 24,
+    "maxStaleHours": 2
+  }
+}
