@@ -30,6 +30,7 @@ import { SCOUT_CONFIG_PATH, loadScoutConfig, readScoutLog, summarizeScout, verif
 import type { SellTest, Track } from '../src/portfolio/strategy-books';
 import {
   BOOK_S_CONFIG_PATH,
+  BOOK_S_PREV_CONFIG_PATH,
   appendSLog,
   bookSMemoText,
   buyableSignals,
@@ -162,9 +163,12 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const snapDir = path.resolve(arg('--snapshot', 'snapshot'));
   const out = path.resolve(arg('--out', path.join(snapDir, 'book-s.json')));
   const dir = path.join(stateDir, 'books-s');
-  const { cfg, sha256 } = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
-  const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
   const lock = readRulesLock(stateDir);
+  // bk2.1 takes over the next buys once it is locked on devnet; until then bk2.
+  const next = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
+  const prev = loadBookSConfig(path.join(process.cwd(), BOOK_S_PREV_CONFIG_PATH));
+  const { cfg, sha256 } = lockedAt(lock, next.cfg.version, next.sha256) || !lockedAt(lock, prev.cfg.version, prev.sha256) ? next : prev;
+  const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
   const lockAt = lockedAt(lock, cfg.version, sha256);
   const scLockAt = lockedAt(lock, sc.cfg.version, sc.sha256);
   const rp = loadReportRules(path.join(process.cwd(), REPORT_RULES_PATH));
