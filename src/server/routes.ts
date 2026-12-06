@@ -828,6 +828,10 @@ export async function handleRequest(
       handleStatic(res, deps, 'practice.js', 'text/javascript; charset=utf-8');
       return;
     }
+    if (method === 'GET' && pathname === '/position.js') {
+      handleStatic(res, deps, 'position.js', 'text/javascript; charset=utf-8');
+      return;
+    }
     if (method === 'GET' && pathname === '/text.js') {
       handleStatic(res, deps, 'text.js', 'text/javascript; charset=utf-8');
       return;

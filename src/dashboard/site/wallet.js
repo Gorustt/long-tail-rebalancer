@@ -103,38 +103,42 @@
     var s = document.createElement('style');
     s.id = 'gw-style';
     s.textContent = [
-      '#watch-root{--gw-muted:var(--muted,var(--ink3,#8A877D));--gw-red:var(--red,#B4452F);--gw-amber:var(--amber,#A8741A);font-family:var(--sans,system-ui,sans-serif);color:var(--ink,#2A2925)}',
-      '#watch-root .gw-card{background:var(--panel,#FBF9F4);border:1px solid var(--line,#E2DDD0);border-radius:12px;padding:16px;margin:0 0 14px}',
-      '#watch-root h2{font-family:var(--serif,Georgia,serif);font-weight:500;font-size:22px;margin:0 0 4px}',
-      '#watch-root h3{font-size:15px;margin:0 0 10px}',
-      '#watch-root .gw-sub{color:var(--gw-muted);font-size:13px;margin:0}',
-      '#watch-root .gw-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line,#E2DDD0)}',
-      '#watch-root .gw-row:first-of-type{border-top:0}',
-      '#watch-root .gw-main{flex:1;min-width:0}',
-      '#watch-root .gw-sym{font-weight:600;overflow-wrap:anywhere}',
-      '#watch-root .gw-meta{color:var(--gw-muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}',
-      '#watch-root .gw-sig{font-size:13px;margin:4px 0 0;padding-left:16px}',
-      '#watch-root .gw-badge{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;white-space:nowrap}',
-      '#watch-root .gw-exit{background:var(--red-bg,#F6E2DC);color:var(--gw-red)}',
-      '#watch-root .gw-warn{background:var(--amber-bg,#F5EBD6);color:var(--gw-amber)}',
-      '#watch-root .gw-hold{background:var(--green-bg,#E6F0DC);color:var(--green,#4E9A2E)}',
-      '#watch-root .gw-none{background:var(--grey-bg,#ECE8DF);color:var(--gw-muted)}',
-      '#watch-root .gw-tp{background:var(--blue-bg,#E1ECF4);color:var(--blue,#2F6690)}',
-      '#watch-root .gw-why{font:inherit;font-size:12px;font-weight:600;border:1px solid var(--line,#E2DDD0);background:transparent;color:inherit;border-radius:999px;padding:2px 10px;cursor:pointer;margin-left:6px}',
-      '#watch-root .gw-src{color:var(--gw-muted);font-size:11px}',
-      '#watch-root .gw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}',
-      '#watch-root .gw-num{background:var(--bg,#F5F2EA);border-radius:10px;padding:10px}',
-      '#watch-root .gw-num b{display:block;font-size:18px}',
-      '#watch-root .gw-num span{color:var(--gw-muted);font-size:12px}',
-      '#watch-root .gw-note{font-size:13px;line-height:1.45;margin:8px 0 0}',
-      '#watch-root .gw-tag{display:inline-block;font-size:12px;border:1px solid var(--line,#E2DDD0);border-radius:999px;padding:1px 8px;color:var(--gw-muted)}',
-      '#watch-root form{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}',
-      '#watch-root input{flex:1 1 220px;min-width:0;font:inherit;font-size:14px;padding:9px 10px;border:1px solid var(--line,#E2DDD0);border-radius:10px;background:var(--bg,#F5F2EA);color:inherit}',
-      '#watch-root input.gw-usd{flex:0 1 110px}',
-      '#watch-root .gw-btn{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:9px 14px;background:var(--green,#4E9A2E);color:#fff;text-decoration:none;cursor:pointer}',
-      '#watch-root a{color:var(--green,#4E9A2E)}',
-      '#watch-root .gw-foot{color:var(--gw-muted);font-size:12px;text-align:center;margin:8px 0 20px}',
-      '@media (max-width:560px){#watch-root .gw-grid{grid-template-columns:1fr 1fr}}',
+      '.gwr{--gw-muted:var(--muted,var(--ink3,#8A877D));--gw-red:var(--red,#B4452F);--gw-amber:var(--amber,#A8741A);font-family:var(--sans,system-ui,sans-serif);color:var(--ink,#2A2925)}',
+      '.gwr .gw-card{background:var(--panel,#FBF9F4);border:1px solid var(--line,#E2DDD0);border-radius:12px;padding:16px;margin:0 0 14px}',
+      '.gwr h2{font-family:var(--sans,system-ui,sans-serif);font-weight:700;font-size:20px;margin:0 0 4px}',
+      '.gwr h3{font-size:15px;margin:0 0 10px}',
+      '.gwr .gw-sub{color:var(--gw-muted);font-size:13px;margin:0}',
+      '.gwr .gw-row{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line,#E2DDD0)}',
+      '.gwr .gw-row:first-of-type{border-top:0}',
+      '.gwr .gw-main{flex:1;min-width:0}',
+      '.gwr .gw-sym{font-weight:600;overflow-wrap:anywhere}',
+      '.gwr .gw-meta{color:var(--gw-muted);font-size:12px;margin-top:2px;overflow-wrap:anywhere}',
+      '.gwr .gw-sig{font-size:13px;margin:4px 0 0;padding-left:16px}',
+      '.gwr .gw-badge{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:2px 9px;white-space:nowrap}',
+      '.gwr .gw-exit{background:var(--red-bg,#F6E2DC);color:var(--gw-red)}',
+      '.gwr .gw-warn{background:var(--amber-bg,#F5EBD6);color:var(--gw-amber)}',
+      '.gwr .gw-hold{background:var(--green-bg,#E6F0DC);color:var(--green,#4E9A2E)}',
+      '.gwr .gw-none{background:var(--grey-bg,#ECE8DF);color:var(--gw-muted)}',
+      '.gwr .gw-tp{background:var(--blue-bg,#E1ECF4);color:var(--blue,#2F6690)}',
+      '.gwr .gw-why{font:inherit;font-size:12px;font-weight:600;border:1px solid var(--line,#E2DDD0);background:transparent;color:inherit;border-radius:999px;padding:2px 10px;cursor:pointer;margin-left:6px}',
+      '.gwr .gw-plain{align-items:center}',
+      '.gwr .gw-av{position:relative;flex:none;width:36px;height:36px;border-radius:50%;background:var(--card2,#1C2622);display:grid;place-items:center;font-size:12px;font-weight:700;overflow:hidden}',
+      '.gwr .gw-av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}',
+      '.gwr .gw-val{text-align:right;font-family:var(--mono,ui-monospace,monospace)}',
+      '.gwr .gw-src{color:var(--gw-muted);font-size:11px}',
+      '.gwr .gw-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}',
+      '.gwr .gw-num{background:var(--bg,#F5F2EA);border-radius:10px;padding:10px}',
+      '.gwr .gw-num b{display:block;font-size:18px}',
+      '.gwr .gw-num span{color:var(--gw-muted);font-size:12px}',
+      '.gwr .gw-note{font-size:13px;line-height:1.45;margin:8px 0 0}',
+      '.gwr .gw-tag{display:inline-block;font-size:12px;border:1px solid var(--line,#E2DDD0);border-radius:999px;padding:1px 8px;color:var(--gw-muted)}',
+      '.gwr form{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}',
+      '.gwr input{flex:1 1 220px;min-width:0;font:inherit;font-size:14px;padding:9px 10px;border:1px solid var(--line,#E2DDD0);border-radius:10px;background:var(--bg,#F5F2EA);color:inherit}',
+      '.gwr input.gw-usd{flex:0 1 110px}',
+      '.gwr .gw-btn{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:9px 14px;background:var(--green,#4E9A2E);color:#fff;text-decoration:none;cursor:pointer}',
+      '.gwr a{color:var(--green,#4E9A2E)}',
+      '.gwr .gw-foot{color:var(--gw-muted);font-size:12px;text-align:center;margin:8px 0 20px}',
+      '@media (max-width:560px){.gwr .gw-grid{grid-template-columns:1fr 1fr}}',
       '#gw-toasts{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:9999;width:min(420px,calc(100vw - 32px));pointer-events:none;font-family:var(--sans,system-ui,sans-serif)}',
       '#gw-toasts .gw-toast{pointer-events:auto;display:flex;align-items:center;gap:8px;background:var(--panel,#FBF9F4);color:var(--ink,#2A2925);border:1px solid var(--line,#E2DDD0);border-left:4px solid var(--amber,#A8741A);border-radius:10px;box-shadow:0 4px 14px rgba(42,41,37,.12);padding:6px 10px;font-size:13px;line-height:1.3;cursor:pointer;animation:gw-in .2s ease-out}',
       '#gw-toasts .gw-toast.gw-t-exit{border-left-color:var(--red,#B4452F)}',
@@ -743,12 +747,15 @@
     return p.length;
   }
 
-  function render(w) {
+  /** part: 'wallet' (My wallet: the holdings card only), 'alerts' (Watch: every in/out call), or both when left out. */
+  function render(w, part) {
+    var foot = '<p class="gw-foot">A screening signal, not a guarantee · quote only, nothing is traded · Data by CoinGecko API</p>';
+    if (part === 'wallet') return holdingsShell() + '<p class="gw-foot">Simulation only, not financial advice · Data by CoinGecko API</p>';
     if (!w || typeof w !== 'object') {
       return '<div class="gw-card"><h2>Guardian Watch</h2><p class="gw-note">No watch data yet. It appears after the first collector run.</p></div>';
     }
-    return headerHtml(w) + holdingsShell() + mineHtml(w, w.rules) + handoffHtml(w) + bagHtml(w) + alertsHtml(w) + replayHtml(w) + proofHtml(w) +
-      '<p class="gw-foot">A screening signal, not a guarantee · quote only, nothing is traded · Data by CoinGecko API</p>';
+    if (part === 'alerts') return headerHtml(w) + mineHtml(w, w.rules) + handoffHtml(w) + bagHtml(w) + alertsHtml(w) + replayHtml(w) + proofHtml(w) + foot;
+    return headerHtml(w) + holdingsShell() + mineHtml(w, w.rules) + handoffHtml(w) + bagHtml(w) + alertsHtml(w) + replayHtml(w) + proofHtml(w) + foot;
   }
 
   /* ---------- Your wallet: each token's status (holdings rule, CoinGecko API) ---------- */
@@ -762,34 +769,26 @@
   function canReadLive() {
     return typeof location !== 'undefined' && !/\.github\.io$/.test(location.hostname) && location.protocol !== 'file:';
   }
+  /* A plain row: logo, ticker, value. No in/out advice here; that lives on the Alerts page. */
   function holdingRow(h, i) {
-    var r = h.result || {};
-    var l = HOLD_LEVEL[r.status] || HOLD_LEVEL.NO_DATA;
-    var reasons = (r.reasons || []).map(function (x) {
-      return '<li>' + esc(x.text) + ' <span class="gw-src">(' + esc(x.call) + ')</span></li>';
-    }).join('');
-    var nc = (r.notChecked || []).length ? '<p class="gw-meta">Not checked: ' + esc(r.notChecked.join(', ')) + '</p>' : '';
-    return '<div class="gw-row"><div class="gw-main"><div class="gw-sym">' + esc(h.symbol || short(h.mint, 4)) +
-      (h.name && h.name !== h.symbol ? ' <span class="gw-meta">' + esc(h.name) + '</span>' : '') + '</div>' +
-      '<div class="gw-meta">Worth ' + usd(h.valueUsd) + '</div>' + (r.status === 'EXIT' ? sellLink(h.mint) : '') +
-      '<div data-gw-why-body="' + i + '" hidden><p class="gw-note"><b>' + esc(r.verdict || l.label) + '</b></p>' +
-      (reasons ? '<ul class="gw-sig">' + reasons + '</ul>' : '') + nc + '</div></div>' +
-      '<div><span class="gw-badge ' + l.cls + '">' + l.label + '</span><button type="button" class="gw-why" data-gw-why="' + i + '">Why?</button></div></div>';
+    var img = typeof h.imageUrl === 'string' && /^https:\/\//.test(h.imageUrl) ? '<img alt="" src="' + esc(h.imageUrl) + '" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">' : '';
+    return '<div class="gw-row gw-plain" data-gwp="' + i + '"><span class="gw-av">' + esc(String(h.symbol || '?').slice(0, 2).toUpperCase()) + img + '</span>' +
+      '<div class="gw-main"><div class="gw-sym">' + esc(h.symbol || short(h.mint, 4)) + (h.name && h.name !== h.symbol ? ' <span class="gw-meta">' + esc(h.name) + '</span>' : '') + '</div>' +
+      '<div class="gw-meta">' + esc(short(h.mint, 4)) + '</div></div><div class="gw-val"><b>' + usd(h.valueUsd) + '</b></div></div>';
   }
   function holdingsListHtml(d, sample) {
     if (!d || !Array.isArray(d.holdings)) return '';
     var head = sample
       ? '<p class="gw-sub">A real wallet Guardian read ' + esc(when(d.at)) + ': ' + esc(short(d.address, 4)) + ', a top trader of today’s #1 trending token.</p>'
       : '<p class="gw-sub">' + esc(short(d.address, 4)) + ', read ' + esc(when(d.at)) + '.</p>';
-    var rows = d.holdings.length ? d.holdings.map(holdingRow).join('') : '<p class="gw-note">No tokens to check here (stablecoins, SOL and tokens under $1 are left out).</p>';
+    var rows = d.holdings.length ? d.holdings.map(holdingRow).join('') : '<p class="gw-note">No tokens to show here (stablecoins, SOL and tokens under $1 are left out).</p>';
     var lo = d.leftOut || {};
-    var left = (lo.beyondMax || 0) > 0 ? '<p class="gw-meta">Showing the ' + d.holdings.length + ' biggest; ' + lo.beyondMax + ' smaller tokens not checked.</p>' : '';
-    var lock = d.lockTx ? ' Rules locked on Solana devnet before use: <a href="https://explorer.solana.com/tx/' + encodeURIComponent(d.lockTx) + '?cluster=devnet" target="_blank" rel="noopener">receipt ↗</a>.' : '';
-    return head + rows + left + '<p class="gw-meta">Every number from the CoinGecko API. Read only: nothing is signed or stored. A screening signal, not advice.' + lock + '</p>';
+    var left = (lo.beyondMax || 0) > 0 ? '<p class="gw-meta">Showing the ' + d.holdings.length + ' biggest; ' + lo.beyondMax + ' smaller tokens left out.</p>' : '';
+    return head + rows + left + '<p class="gw-meta">Every number from the CoinGecko API. Read only: nothing is signed or stored.</p>';
   }
   function holdingsShell() {
-    return '<div class="gw-card" data-gw="holdings"><h3>Your wallet: hold, take profit or get out?</h3>' +
-      '<p class="gw-sub">Paste a Solana wallet address. Guardian reads which tokens it holds and gives each one a status with the reasons.</p>' +
+    return '<div class="gw-card" data-gw="holdings"><h3>My wallet</h3>' +
+      '<p class="gw-sub">Paste a Solana wallet address to see the tokens it holds. Read only: no wallet connect, nothing signed.</p>' +
       '<form data-gw="wallet-read"><input name="addr" autocomplete="off" spellcheck="false" placeholder="Solana wallet address" aria-label="Solana wallet address"><button class="gw-btn" type="submit">Check</button></form>' +
       '<p class="gw-note" data-gw="wallet-msg"></p><div data-gw="wallet-out"></div></div>';
   }
@@ -806,7 +805,7 @@
     var out = card.querySelector('[data-gw="wallet-out"]');
     return Promise.resolve().then(function () { return g('holdings'); }).then(function (d) {
       if (!out) return;
-      if (d && d.waitingForLock) { out.innerHTML = '<p class="gw-meta">Statuses start once the rules are locked on Solana devnet (the next data run).</p>'; return; }
+      if (d && d.waitingForLock) { out.innerHTML = '<p class="gw-meta">The sample wallet shows after the next data run.</p>'; return; }
       out.innerHTML = holdingsListHtml(d, true);
       wireWhy(out);
     }, function () { /* no sample yet */ });
@@ -839,7 +838,7 @@
     });
   }
 
-  function wire(rootEl, w) {
+  function wire(rootEl, w, part) {
     poller.last = w;
     var prev = rootEl.querySelector('[data-gw="preview"]');
     if (prev) {
@@ -853,8 +852,8 @@
       rm[i].addEventListener('click', function (ev) {
         ev.preventDefault();
         remove(this.getAttribute('data-gw-remove'));
-        rootEl.innerHTML = render(w);
-        wire(rootEl, w);
+        rootEl.innerHTML = render(w, part);
+        wire(rootEl, w, part);
       });
     }
     var form = rootEl.querySelector('form[data-gw="handoff"]');
@@ -874,9 +873,15 @@
     });
   }
 
-  function mount(rootEl, get) {
+  function mount(rootEl, get, opts) {
     if (!rootEl) return Promise.resolve();
     css();
+    var part = opts && opts.part;
+    if (part === 'wallet') {
+      rootEl.innerHTML = render(null, 'wallet');
+      wireHoldings(rootEl, typeof get === 'function' ? get : defaultGet);
+      return Promise.resolve();
+    }
     rootEl.innerHTML = '<div class="gw-card"><p class="gw-sub">Loading Guardian Watch…</p></div>';
     var load = typeof get === 'function'
       ? Promise.resolve().then(function () { return get('watch'); })
@@ -889,11 +894,11 @@
         return w;
       }, function () { return w; });
     }).then(function (w) {
-      rootEl.innerHTML = render(w);
-      if (w) wire(rootEl, w);
-      wireHoldings(rootEl, g);
+      rootEl.innerHTML = render(w, part);
+      if (w) wire(rootEl, w, part);
+      if (part !== 'alerts') wireHoldings(rootEl, g);
     }, function () {
-      rootEl.innerHTML = render(null);
+      rootEl.innerHTML = render(null, part);
     });
   }
 
