@@ -342,4 +342,9 @@ test('design D: the home carousel turns by itself and by hand, left and right', 
   assert.match(js, /toCard\(b\.hasAttribute\('data-step'\) \? idx\(\) \+ Number/);
   assert.match(js, /toCard\(idx\(\) \+ 1\)/);
   assert.match(js, /paused = Date\.now\(\);\n\s+toCard/);
+  // A sideways swipe that starts on a card's list must reach the carousel, not stop in the list.
+  const css = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
+  assert.match(css, /\.car>\.card>div:last-child\{[^}]*overflow-x:hidden[^}]*overscroll-behavior-x:auto;overscroll-behavior-y:contain/);
+  assert.doesNotMatch(css, /\.car>\.card>div:last-child\{[^}]*overscroll-behavior:contain/);
+  assert.match(html, /app\.js\?v=\d+/);
 });
