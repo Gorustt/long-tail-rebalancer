@@ -30,7 +30,7 @@ import { DEPLOYER_CONFIG_PATH, loadDeployerConfig } from '../intelligence/deploy
 import { TOKEN2022_CONFIG_PATH, loadToken2022Config } from '../intelligence/token2022';
 import { GUARD_CONFIG_PATH, loadGuardConfig } from '../intelligence/entry-guard';
 import { BOOKS_CONFIG_PATH, loadBooksConfig } from '../portfolio/strategy-books';
-import { BOOK_S_CONFIG_PATH, loadBookSConfig } from '../portfolio/scout-book';
+import { BOOK_S_PREV_CONFIG_PATH, loadBookSConfig } from '../portfolio/scout-book';
 import { REPORT_RULES_PATH, loadReportRules } from '../report/data-check';
 import { PRICE_GUARD_PATH, loadPriceGuardConfig } from '../portfolio/price-guard';
 import { FILL_RULE_PATH, loadFillRule } from '../portfolio/fill-rule';
@@ -115,7 +115,8 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Scout sc1 and book S bk2 (2026-12-06): no signal is logged and no paper
   // trade is made in book S until each exact config hash is recorded here.
   const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
-  const bs = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
+  // bk2.1 joins this list only once the owner approves its summary; until then book S runs on bk2.
+  const bs = loadBookSConfig(path.join(process.cwd(), BOOK_S_PREV_CONFIG_PATH));
   // Report data checks rp1 (2026-12-06): no closed trade is left out of a
   // book report until this exact config hash is recorded here.
   const rp = loadReportRules(path.join(process.cwd(), REPORT_RULES_PATH));

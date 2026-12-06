@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as path from 'path';
-import { BOOK_S_CONFIG_PATH, chainSRows, loadBookSConfig, pickSize, planBookS, summarizeS, verifySLog, type SInputs, type SRow } from '../src/portfolio/scout-book';
+import { BOOK_S_CONFIG_PATH, BOOK_S_PREV_CONFIG_PATH, chainSRows, loadBookSConfig, pickSize, planBookS, summarizeS, verifySLog, type SInputs, type SRow } from '../src/portfolio/scout-book';
 import { PORTFOLIO_CONFIG_PATH, loadPortfolioConfig } from '../src/portfolio/paper';
 import type { ScoutRow } from '../src/scout/scout';
 import type { Track } from '../src/portfolio/strategy-books';
 import { buildScoutReport } from '../scripts/book-s';
 import { SCOUT_CONFIG_PATH, loadScoutConfig } from '../src/scout/scout';
 
-const { cfg, sha256 } = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
+const { cfg, sha256 } = loadBookSConfig(path.join(process.cwd(), BOOK_S_PREV_CONFIG_PATH));
+const bk21 = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH)).cfg;
 const RULES = { version: cfg.version, hash: sha256 };
 const T0 = Date.parse('2026-12-07T12:00:00Z');
 const H = 3_600_000;
@@ -107,4 +108,56 @@ test('daily report: Scout per type, deployer hold-backs, book S beside A, B, C o
   assert.deepEqual(rep.booksABC?.today.map((b) => b.book), ['A']);
   assert.deepEqual(rep.booksABC?.sinceStart.map((b) => b.book), ['B', 'C']);
   assert.equal(rep.bookS.sinceStart.book, 'S');
+});
+
+// The first book S run of 6 Dec: 8 signals, sizes and sell-test losses as logged.
+const FIRST_RUN: [string, ScoutRow['type'], number, number][] = [
+  ['FEPE', 'realTraders', 100, 1.08], ['RIC', 'newPair', 50, 4.56], ['PIG-1', 'newPair', 100, 4.53], ['mihao', 'realTraders', 100, 1.14],
+  ['Pumpmas', 'newPair', 25, 4.58], ['CALLGUY', 'newPair', 100, 1.01], ['QAURA', 'realTraders', 100, 3.32], ['SI', 'newPair', 100, 1.87],
+];
+const firstRun = (): SInputs => {
+  const loss = (usd: number, l: number): [number, number | null][] => (usd === 100 ? [[100, l]] : usd === 50 ? [[100, 6], [50, l]] : [[100, 7], [50, 6], [25, l]]);
+  return inputs({
+    signals: FIRST_RUN.map(([m, t]) => sig(m, T0, t)),
+    quotes: Object.fromEntries(FIRST_RUN.map(([m]) => [m, { priceUsd: 1, poolUsd: 50_000 }])),
+    sizeTests: Object.fromEntries(FIRST_RUN.map(([m, , usd, l]) => [m, tests(...loss(usd, l))])),
+  });
+};
+
+test('bk2.1 config: 2 new buys a run, 6 open, $200 cash left; everything else as bk2', () => {
+  assert.equal(bk21.version, 'bk2.1');
+  assert.equal(bk21.maxOpen, 6);
+  assert.equal(bk21.entry.maxNewPerRun, 2);
+  assert.equal(bk21.entry.minCashAfterBuyUsd, 200);
+  assert.deepEqual(bk21.size, cfg.size);
+  assert.deepEqual(bk21.exit, cfg.exit);
+  assert.deepEqual(bk21.entry.signalTypes, cfg.entry.signalTypes);
+});
+
+test('first run of 6 Dec: bk2 buys all 8 ($675); bk2.1 buys the two $100 buys with the lowest loss', () => {
+  const old = planBookS([], {}, firstRun(), cfg).rows;
+  assert.equal(old.length, 8);
+  assert.equal(old.reduce((s, r) => s + r.usd, 0), 675);
+  const plan = planBookS([], {}, firstRun(), bk21);
+  assert.deepEqual(plan.rows.map((r) => [r.symbol, r.usd]), [['CALLGUY', 100], ['FEPE', 100]]);
+  assert.equal(plan.passed.filter((p) => /2 new buys this run/.test(p.why)).length, 6);
+});
+
+test('bk2.1 keeps the 8 bk2 positions (no sale), buys nothing while 6 or more are open, and keeps $200 cash', () => {
+  const rows = chainSRows([], planBookS([], {}, firstRun(), cfg).rows, RULES);
+  const later = { ...firstRun(), nowMs: T0 + 15 * 60_000, signals: [sig('new1', T0 + 15 * 60_000, 'retest')], sizeTests: { new1: tests([100, 1]) }, quotes: { ...firstRun().quotes, new1: { priceUsd: 1, poolUsd: 50_000 } } };
+  const plan = planBookS(rows, {}, later, bk21);
+  assert.equal(plan.rows.length, 0, 'no sell and no buy');
+  assert.match(plan.passed[0].why, /6 positions are open/);
+  // 4 open, $325 cash: a $100 buy would leave $225, a second one $125, under $200.
+  const four = chainSRows([], planBookS([], {}, { ...firstRun(), signals: firstRun().signals.slice(0, 4) }, cfg).rows, RULES);
+  const cashLeft = 1000 - four.reduce((s, r) => s + r.usd, 0);
+  assert.equal(cashLeft, 650);
+  const two = ['x1', 'x2'];
+  const inp = { ...later, signals: two.map((m) => sig(m, T0 + 15 * 60_000)), sizeTests: Object.fromEntries(two.map((m) => [m, tests([100, 1])])), quotes: { ...later.quotes, x1: { priceUsd: 1, poolUsd: 50_000 }, x2: { priceUsd: 1, poolUsd: 50_000 } } };
+  assert.equal(planBookS(four, {}, inp, bk21).rows.length, 2, '$650 - $200 leaves room for both');
+  const low = { ...bk21, entry: { ...bk21.entry, minCashAfterBuyUsd: 500 } };
+  const p2 = planBookS(four, {}, inp, low);
+  assert.equal(p2.rows.length, 1, '$650: one $100 buy leaves $550, a second would leave $450');
+  assert.match(p2.passed[0].why, /less than \$500 cash would be left/);
 });

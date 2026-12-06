@@ -16,7 +16,9 @@ import type { ScoutRow, SignalType } from '../scout/scout';
 import { splitBadPrices, type Excluded, type ReportRules } from '../report/data-check';
 import { cantFillWhy, type FillRule } from './fill-rule';
 
-export const BOOK_S_CONFIG_PATH = 'config/books-bk2.json';
+export const BOOK_S_CONFIG_PATH = 'config/books-bk2.1.json';
+/** bk2 stays in use until bk2.1 is locked on devnet. */
+export const BOOK_S_PREV_CONFIG_PATH = 'config/books-bk2.json';
 const GENESIS = '0'.repeat(64);
 
 export interface BookSConfig {
@@ -24,7 +26,8 @@ export interface BookSConfig {
   startUsd: number;
   maxOpen: number;
   costPctPerSide: number;
-  entry: { signalTypes: SignalType[]; maxSignalAgeMin: number };
+  /** bk2.1 adds maxNewPerRun and minCashAfterBuyUsd. */
+  entry: { signalTypes: SignalType[]; maxSignalAgeMin: number; maxNewPerRun?: number; minCashAfterBuyUsd?: number };
   size: { stakeUsd: number; sellTestSizesUsd: number[]; maxLossPct: number; maxTestAgeMin: number };
   exit: { stopLossPct: number; takeHalfPct: number; halfShare: number; trailingPct: number; poolDropPct: number; maxHoldHours: number; maxStaleHours: number };
   report: { rugHours: number; rugPriceShare: number; rugPoolShare: number; minClosed: number };
@@ -276,10 +279,19 @@ export function planBookS(rows: SRow[], trackIn: Record<string, Track>, inp: SIn
   }
 
   const passed: SPlan['passed'] = [];
-  for (const s of buyableSignals(rows, inp.signals, cfg, inp.nowMs)) {
+  const perRun = cfg.entry.maxNewPerRun;
+  const cashFloor = cfg.entry.minCashAfterBuyUsd ?? 0;
+  const cands = buyableSignals(rows, inp.signals, cfg, inp.nowMs).map((s) => ({ s, size: pickSize(inp.sizeTests[s.mint] ?? [], cfg) }));
+  // bk2.1: larger size first, then lower sell-test loss, then the older signal.
+  if (typeof perRun === 'number') {
+    const usd = (c: (typeof cands)[number]) => c.size.usd ?? -1;
+    const loss = (c: (typeof cands)[number]) => (c.size.usd !== null ? c.size.lossPct : Infinity);
+    cands.sort((a, b) => usd(b) - usd(a) || loss(a) - loss(b) || a.s.ts.localeCompare(b.s.ts));
+  }
+  let newBuys = 0;
+  for (const { s, size } of cands) {
     const skip = (why: string) => passed.push({ mint: s.mint, symbol: s.symbol, type: s.type, why });
     if (state.bought.has(s.mint)) continue;
-    const size = pickSize(inp.sizeTests[s.mint] ?? [], cfg);
     if (size.usd === null) {
       skip(size.why);
       continue;
@@ -288,8 +300,12 @@ export function planBookS(rows: SRow[], trackIn: Record<string, Track>, inp: SIn
       skip(`would buy, but ${cfg.maxOpen} positions are open`);
       continue;
     }
-    if (state.cash < size.usd) {
-      skip('would buy, but cash is too low');
+    if (typeof perRun === 'number' && newBuys >= perRun) {
+      skip(`would buy, but ${perRun} new buys this run already`);
+      continue;
+    }
+    if (state.cash - size.usd < cashFloor) {
+      skip(cashFloor > 0 ? `would buy, but less than $${cashFloor} cash would be left` : 'would buy, but cash is too low');
       continue;
     }
     const q = inp.quotes[s.mint];
@@ -308,6 +324,7 @@ export function planBookS(rows: SRow[], trackIn: Record<string, Track>, inp: SIn
     const p: SPosition = { mint: s.mint, symbol: s.symbol, pool: s.pool, entryAt: ts, entryPrice: price, entryPool: poolUsd, stake: size.usd, qty, halfDone: false, backUsd: 0 };
     state.open.push(p);
     track[sKey(p)] = newTrack(p);
+    newBuys += 1;
   }
   return { rows: out, track, closedRugs, passed };
 }
