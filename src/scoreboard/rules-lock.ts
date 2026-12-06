@@ -28,6 +28,7 @@ import { PORTFOLIO_CONFIG_PATH, loadPortfolioConfig } from '../portfolio/paper';
 import { INVESTIGATOR_CONFIG_PATH, loadInvestigatorConfig } from '../agent/investigator';
 import { DEPLOYER_CONFIG_PATH, loadDeployerConfig } from '../intelligence/deployers';
 import { TOKEN2022_CONFIG_PATH, loadToken2022Config } from '../intelligence/token2022';
+import { GUARD_CONFIG_PATH, loadGuardConfig } from '../intelligence/entry-guard';
 
 export interface LockEntry {
   version: string;
@@ -51,7 +52,7 @@ export function readRulesLock(stateDir: string): RulesLock {
   }
 }
 
-export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer', version: string, hash: string): string {
+export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer' | 'guard', version: string, hash: string): string {
   return `guardian-${kind}-rules|${version}:${hash}`;
 }
 
@@ -97,6 +98,9 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Deployer book dv1 (2026-12-05): no creator danger is applied until its
   // exact config hash is recorded here.
   const dv = loadDeployerConfig(path.join(process.cwd(), DEPLOYER_CONFIG_PATH));
+  // Entry guard g1-v1 (2026-12-06): nothing is applied until its exact
+  // config hash is recorded here.
+  const g1 = loadGuardConfig(path.join(process.cwd(), GUARD_CONFIG_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
@@ -109,6 +113,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: inv.cfg.version, hash: inv.sha256, memo: memoFor('investigator', inv.cfg.version, inv.sha256) },
     { version: t22.cfg.version, hash: t22.sha256, memo: memoFor('token2022', t22.cfg.version, t22.sha256) },
     { version: dv.cfg.version, hash: dv.sha256, memo: memoFor('deployer', dv.cfg.version, dv.sha256) },
+    { version: g1.cfg.version, hash: g1.sha256, memo: memoFor('guard', g1.cfg.version, g1.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   const changed = wanted.filter((w) => lock[w.version] && lock[w.version].hash !== w.hash);
