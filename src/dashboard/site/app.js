@@ -285,6 +285,7 @@
   function shown(t) {
     if (t.gone) return { v: 'Sold', cls: 'Sold' };
     if (t.watch && t.watch.level === 'EXIT') return { v: 'Get out', cls: 'Getout' };
+    if (t.held) return { v: 'Holding', cls: 'Enter' };
     return { v: t.v, cls: t.v === 'Not enough data' ? 'Nod' : t.v };
   }
   function tile(label, val, cls) { return '<div class="tile"><small>' + label + '</small><b class="mono' + (cls ? ' ' + cls : '') + '">' + val + '</b></div>'; }
@@ -304,7 +305,7 @@
     else if (t.watch && t.watch.level === 'EXIT') top = '<div class="gone">Watch says get out: ' + esc(minus(((t.watch.signals || [])[0] || {}).detail || '')) + '</div>';
     var ex = '';
     if (!top) {
-      if (t.held) ex = '<div class="exit"><b>I hold this now:</b> worth <b class="mono">' + dollars(t.held.valueUsd) + '</b> (<span class="' + (t.held.pnlPct < 0 ? 'dn' : 'up') + '">' + pct(t.held.pnlPct) + '</span>). I sell at the stop loss or when Watch says get out.</div>';
+      if (t.held) ex = '<div class="exit"><b>My position:</b> worth <b class="mono">' + dollars(t.held.valueUsd) + '</b> (<span class="' + (t.held.pnlPct < 0 ? 'dn' : 'up') + '">' + pct(t.held.pnlPct) + '</span>). I sell at the stop loss or when Watch says get out.</div>';
       else if (t.exit && t.exit.max > 0) ex = '<div class="exit"><b class="up">You can get out.</b> Sell up to about <b class="mono">' + dollars(t.exit.max) + '</b> with under 5% loss.</div>';
       else if (t.exit) ex = '<div class="exit bad"><b>Hard to get out:</b> every tested sell loses 5% or more.</div>';
     }
@@ -314,7 +315,7 @@
       var p = Math.round(100 * t.buys / (t.buys + t.sells));
       bs = '<div><div class="bs mono"><span>' + t.buys.toLocaleString('en-US') + ' buys</span><span>last hour</span><span>' + t.sells.toLocaleString('en-US') + ' sells</span></div><div class="bar"><i style="width:' + p + '%"></i></div></div>';
     }
-    return '<div class="ans' + (opt.flat ? ' flat' : '') + '">' + head + top + '<div class="big">' + esc(t.why) + '.</div>' + ex + tiles + hpills(t) + bs + ATT +
+    return '<div class="ans' + (opt.flat ? ' flat' : '') + '">' + head + top + (t.held && !top ? '<div class="big">I hold this now and no Watch alert says get out.</div>' + ex + '<div class="foot">As a new entry today: ' + esc(t.v) + '. ' + esc(t.why) + '.</div>' : '<div class="big">' + esc(t.why) + '.</div>' + ex) + tiles + hpills(t) + bs + ATT +
       (opt.noMore ? '' : '<button type="button" class="lnk" data-tok="' + esc(t.mint) + '">Full check, sources and receipt →</button>') + '</div>';
   }
 

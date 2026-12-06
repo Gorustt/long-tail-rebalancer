@@ -348,3 +348,11 @@ test('design D: the home carousel turns by itself and by hand, left and right', 
   assert.doesNotMatch(css, /\.car>\.card>div:last-child\{[^}]*overscroll-behavior:contain/);
   assert.match(html, /app\.js\?v=\d+/);
 });
+
+test('design D: a token Guardian holds shows the position first, not an entry verdict', () => {
+  const fs = require('fs') as typeof import('fs');
+  const js = fs.readFileSync(path.join(process.cwd(), 'src', 'dashboard', 'site', 'app.js'), 'utf8');
+  assert.match(js, /if \(t\.held\) return \{ v: 'Holding', cls: 'Enter' \};/);
+  assert.match(js, /I hold this now and no Watch alert says get out\./);
+  assert.match(js, /As a new entry today: /);
+});
