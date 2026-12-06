@@ -1,0 +1,47 @@
+{
+  "version": "bk2",
+  "comment": "Guardian book S (Scout) bk2: one extra paper book that buys only when Guardian Scout (sc1) logs a 'Looks good' signal for a token, next to the main practice book (pf3) and the strategy books A, B, C and their controls (bk1), which stay exactly as they are. Paper trades only: no swap is built, signed or sent, on mainnet or devnet. Prices from the CoinGecko API, the sell test from Jupiter quotes (quote only). Every buy and sell is a row in a hash-chained log whose tip is anchored on Solana devnet. Locked: the sha256 of this file is anchored on devnet before the first trade; a change ships as a NEW version with a changelog line. Under 30 closed trades the book reads too early to call.",
+  "changelog": [
+    "bk2 (2026-12-06): first version, written by the owner on 6 Dec: buy only on a Scout sc1 'Looks good' signal of any type, exits as the main book's pf3 (sell half at +50%, the rest on a 25% trailing stop from the highest price read since the buy, plus stop loss -40%, liquidity down 50% since the buy, Watch says get out, no sell route, no price for 2 hours, 24 hours held). Buy size = the smaller of the book size and the amount that sells back with under 5% loss: $100 when a $100 sell test loses under 5%, else $50, else $25, else no buy (sizes approved by the owner on 6 Dec; no size in between is guessed). $1,000 paper cash, at most 8 open, 1.5% cost each side, as book A. Round numbers set by the owner, not fitted to any outcome."
+  ],
+  "startUsd": 1000,
+  "maxOpen": 8,
+  "costPctPerSide": 1.5,
+  "entry": {
+    "comment": "Buys a token the first time a Scout sc1 'Looks good' signal of one of signalTypes for it is at most maxSignalAgeMin old at the run, at the CoinGecko price read in that run (the signal price if none). One buy per token for the life of the book.",
+    "signalTypes": [
+      "realTraders",
+      "retest",
+      "newPair"
+    ],
+    "maxSignalAgeMin": 20
+  },
+  "size": {
+    "comment": "Sell test: quote-only Jupiter sell of each size, largest first, back into SOL valued at the CoinGecko SOL price; a size counts when its quote has a route and loses under maxLossPct. A $100 result from the honeypot check (xc1) at most maxTestAgeMin old is used instead of a new quote.",
+    "stakeUsd": 100,
+    "sellTestSizesUsd": [
+      100,
+      50,
+      25
+    ],
+    "maxLossPct": 5,
+    "maxTestAgeMin": 30
+  },
+  "exit": {
+    "comment": "pf3 exits, checked every collector run (about 15 minutes), first match wins: Watch says get out on the token after the buy; the honeypot check turns 'no route'; no price read for maxStaleHours (sold at the last price read, marked stale); stop loss; liquidity down poolDropPct since the buy; half sold at takeHalfPct; after the half sale, the rest sold when price falls trailingPct from the highest price read since the buy; maxHoldHours held.",
+    "stopLossPct": -40,
+    "takeHalfPct": 50,
+    "halfShare": 0.5,
+    "trailingPct": 25,
+    "poolDropPct": -50,
+    "maxHoldHours": 24,
+    "maxStaleHours": 2
+  },
+  "report": {
+    "comment": "A closed trade is a rug when a price read during the first rugHours fell to rugPriceShare of the buy price or the pool fell to rugPoolShare of its money at the buy (reads every collector run, so a fast wick can be missed). Return = cash back after costs against the stake. Under minClosed closed trades a book reads too early to call.",
+    "rugHours": 6,
+    "rugPriceShare": 0.2,
+    "rugPoolShare": 0.3,
+    "minClosed": 30
+  }
+}

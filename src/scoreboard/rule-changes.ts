@@ -24,6 +24,8 @@ export interface RuleChangeDecision {
   to: string;
   /** The owner's reason, in their words. Null while it is still being checked: no row is written. */
   reason: string | null;
+  /** Optional context the owner allowed beside the reason, with its own label (e.g. "since radar first saw it"). */
+  context?: string | null;
   decidedAt: string;
 }
 
@@ -32,6 +34,7 @@ export interface RuleChangeRow {
   from: string;
   to: string;
   reason: string;
+  context?: string;
   decidedAt: string;
   /** When the new version was locked on devnet, and the lock tx. */
   lockedAt: string;
@@ -82,7 +85,10 @@ export function dueRuleChanges(decisions: RuleChangeDecision[], lock: RulesLock,
   for (const d of decisions) {
     const l = lock[d.to];
     if (!l || typeof d.reason !== 'string' || !d.reason.trim() || done.has(`${d.kind}|${d.from}|${d.to}`)) continue;
-    const base = { kind: d.kind, from: d.from, to: d.to, reason: d.reason, decidedAt: d.decidedAt, lockedAt: l.at, lockTx: l.tx, rulesHash: l.hash, prevHash: prev };
+    const base = {
+      kind: d.kind, from: d.from, to: d.to, reason: d.reason,
+      ...(typeof d.context === 'string' && d.context.trim() ? { context: d.context } : {}),
+      decidedAt: d.decidedAt, lockedAt: l.at, lockTx: l.tx, rulesHash: l.hash, prevHash: prev };
     const row = { ...base, hash: rowHash(base) };
     out.push(row);
     done.add(`${d.kind}|${d.from}|${d.to}`);
