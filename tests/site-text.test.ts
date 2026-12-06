@@ -308,9 +308,11 @@ test('design D: chat templates go after the first question, the carousel turns o
   // Carousel: 4.5 s auto-advance, 8 s pause after a touch.
   assert.match(app, /Date\.now\(\) - paused < 8000/);
   assert.match(app, /\}, 4500\);/);
-  // AI Chat and Radar pages don't scroll; only their boxes do. Attribution is pinned under the list.
+  // AI Chat doesn't scroll; only its box does. The Radar card fills the first screen with its tabs,
+  // header and attribution fixed and only the list scrolling; Guardian Scout sits below it (P0-12).
   assert.match(css, /#v-home\.on[^{]*\{[^}]*overflow:hidden/);
-  assert.match(css, /#v-radar\.on[^{]*\{[^}]*overflow:hidden/);
+  assert.match(css, /#rcard\{[^}]*height:calc\(100dvh[^}]*overflow:hidden/);
+  assert.match(html, /<\/div>\s*<div id="scout-root"/);
   assert.match(html, /id="rlist"><\/div><div class="rsrc">[^]*GeckoTerminal[^]*CoinGecko API/);
 });
 

@@ -106,3 +106,36 @@ test('vault: the Guardian wallet card, transfer sheet and history', () => {
   assert.match(h, /2m ago · Done/);
   assert.match(h, /Nothing here happened on Solana/);
 });
+
+test('vault: Paper buy size comes from the sell test (loss under 5%)', () => {
+  const sizes = [[100, 98.7], [1000, 888], [10000, 7000]];
+  assert.equal(V.lossAt(sizes, 100), 1.3);
+  assert.ok(V.lossAt(sizes, 500) > 1.3 && V.lossAt(sizes, 500) < 11.2, 'between the tested sizes, on a log scale');
+  assert.equal(V.lossAt([], 100), null);
+  assert.equal(V.sizeFromSellTest(sizes, [25, 50, 100, 250, 500], 5), 100, "$250 would lose about 5.2%");
+  assert.equal(V.sizeFromSellTest([[100, 90]], [25, 50, 100], 5), null, 'no size is safe when even $100 loses 10%');
+});
+
+test('vault: a paper buy debits USDC, holds the tokens, and a sell closes it', () => {
+  const MINT = 'So11111111111111111111111111111111111111112'.replace(/So1/, 'Ab1');
+  const a = V.newAccount(T0, seven);
+  const buy = V.applyPaperBuy(a, { side: 'buy', mint: MINT, outRaw: '1000000', decimals: 6, usd: 100, priceUsd: 0.1, impactPct: 0.4 }, 'DOG', T0);
+  assert.equal(buy.ok, true);
+  assert.equal(buy.acct.cash.USDC, 900);
+  const p = buy.acct.paper.pos[MINT];
+  assert.equal(p.raw, '985000', '1.5% cost taken from the tokens');
+  assert.equal(buy.trade.feeUsd, 1.5);
+  assert.equal(V.applyPaperBuy(buy.acct, { side: 'buy', mint: MINT, outRaw: '1', decimals: 6, usd: 5000 }, 'DOG', T0).ok, false, 'not enough USDC');
+  // It survives a save and load, and its value follows the snapshot price.
+  const back = V.parse(JSON.stringify(buy.acct), T0, seven);
+  assert.equal(back.paper.pos[MINT].raw, '985000');
+  const rows = V.paperRows(back, { [MINT]: 0.2 });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].valueUsd, 0.2, "0.985 tokens at $0.20, in cents");
+  assert.equal(V.applyPaperSell(back, { side: 'sell', mint: MINT, inRaw: '1', usd: 50 }, T0).ok, false, 'must sell the whole position');
+  const sell = V.applyPaperSell(back, { side: 'sell', mint: MINT, inRaw: '985000', usd: 120 }, T0);
+  assert.equal(sell.ok, true);
+  assert.equal(sell.acct.cash.USDC, 900 + 118.2);
+  assert.equal(sell.trade.pnlUsd, 18.2);
+  assert.equal(sell.acct.paper.pos[MINT], undefined);
+});

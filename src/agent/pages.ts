@@ -10,6 +10,7 @@
  * missing is null and the site shows "No data yet".
  */
 import { displayName } from '../server/display-name';
+import { buildScoutRadar } from './scout-radar';
 
 export const AGENT_PAGES_VERSION = 'ap1';
 const MIN = 60_000;
@@ -544,5 +545,6 @@ export function buildAgentPages(inp: Inputs): Record<string, unknown> {
     running,
     strategies: buildStrategies(inp),
     history: buildHistory(inp),
+    scout: buildScoutRadar(inp),
   });
 }

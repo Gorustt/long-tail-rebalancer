@@ -46,13 +46,13 @@ jobs:
           set -euo pipefail
           rm -rf _pages
           mkdir -p _pages
-          cp src/dashboard/site/index.html src/dashboard/site/exit.html src/dashboard/site/app.js src/dashboard/site/style.css src/dashboard/site/wallet.js src/dashboard/site/practice.js src/dashboard/site/position.js src/dashboard/site/vault.js src/dashboard/site/pnlcard.js src/dashboard/site/text.js src/dashboard/site/agent.js src/dashboard/site/agent.css _pages/
+          cp src/dashboard/site/index.html src/dashboard/site/exit.html src/dashboard/site/app.js src/dashboard/site/style.css src/dashboard/site/wallet.js src/dashboard/site/practice.js src/dashboard/site/position.js src/dashboard/site/vault.js src/dashboard/site/pnlcard.js src/dashboard/site/text.js src/dashboard/site/agent.js src/dashboard/site/agent.css src/dashboard/site/scout.js src/dashboard/site/scout.css _pages/
           touch _pages/.nojekyll
           # Cache-buster: Pages serves files with max-age=600, so after a deploy a returning
           # visitor could run a new app.js against an old text.js. Tie all four to this commit.
           v="${GITHUB_SHA:0:7}"
-          sed -i -E "s#(href|src)=\"(style\.css|agent\.css|text\.js|wallet\.js|practice\.js|position\.js|vault\.js|pnlcard\.js|agent\.js|app\.js)\"#\1=\"\2?v=${v}\"#g" _pages/index.html
-          for f in style.css agent.css text.js wallet.js practice.js position.js vault.js pnlcard.js agent.js app.js; do grep -q "$f?v=${v}" _pages/index.html || { echo "cache-buster missing for $f" >&2; exit 1; }; done
+          sed -i -E "s#(href|src)=\"(style\.css|agent\.css|scout\.css|scout\.js|text\.js|wallet\.js|practice\.js|position\.js|vault\.js|pnlcard\.js|agent\.js|app\.js)\"#\1=\"\2?v=${v}\"#g" _pages/index.html
+          for f in style.css agent.css scout.css scout.js text.js wallet.js practice.js position.js vault.js pnlcard.js agent.js app.js; do grep -q "$f?v=${v}" _pages/index.html || { echo "cache-buster missing for $f" >&2; exit 1; }; done
           # Public demo bridge (P0-8): the Worker's address, from the repo variable
           # GUARDIAN_API_URL (not a secret). Empty or malformed = no bridge.
           api="${GUARDIAN_API_URL:-}"
@@ -88,7 +88,7 @@ jobs:
           die() { echo "GUARD 1 FAIL: $*" >&2; exit 1; }
           test -d _pages && test ! -L _pages || die '_pages must be a real directory'
           {
-            printf '%s\n' 'f ./.nojekyll' 'f ./agent.css' 'f ./agent.js' 'f ./app.js' 'f ./exit.html' 'f ./index.html' 'f ./pnlcard.js' 'f ./position.js' 'f ./practice.js' 'f ./style.css' 'f ./text.js' 'f ./vault.js' 'f ./wallet.js'
+            printf '%s\n' 'f ./.nojekyll' 'f ./agent.css' 'f ./agent.js' 'f ./app.js' 'f ./exit.html' 'f ./index.html' 'f ./pnlcard.js' 'f ./position.js' 'f ./practice.js' 'f ./scout.css' 'f ./scout.js' 'f ./style.css' 'f ./text.js' 'f ./vault.js' 'f ./wallet.js'
             if [ -d _pages/snapshot ]; then
               printf '%s\n' 'd ./snapshot'
               for f in backtest config decisions flags meta prices radar; do printf 'f ./snapshot/%s.json\n' "$f"; done
@@ -97,7 +97,7 @@ jobs:
           } | LC_ALL=C sort > /tmp/expected.txt
           (cd _pages && find . -mindepth 1 -printf '%y %p\n' | LC_ALL=C sort) > /tmp/actual.txt
           diff -u /tmp/expected.txt /tmp/actual.txt || die 'artifact does not match the allowlist'
-          for f in index.html exit.html app.js agent.js agent.css style.css text.js wallet.js practice.js position.js vault.js pnlcard.js; do test -s "_pages/$f" || die "$f is empty"; done
+          for f in index.html exit.html app.js agent.js agent.css scout.js scout.css style.css text.js wallet.js practice.js position.js vault.js pnlcard.js; do test -s "_pages/$f" || die "$f is empty"; done
           echo 'GUARD 1 PASS'
 
       - name: Guard 2 — bundled snapshot is valid JSON with an export time

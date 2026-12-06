@@ -31,7 +31,7 @@
   try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { TZ = 'UTC'; }
   var TXT = window.GuardianText;
 
-  var S = { mode: null, base: null, meta: null, bridge: null, cache: {}, preset: store('preset') || 'balanced', view: 'home', rf: 'trend' };
+  var S = { mode: null, base: null, meta: null, bridge: null, cache: {}, preset: store('preset') || 'balanced', view: 'home', rf: 'trend', tw: 'h24' };
   if (PRESETS.indexOf(S.preset) < 0) S.preset = 'balanced';
   /* The model every view draws from, built once per load from the real files. */
   var D = { T: [], by: {}, feed: [], alerts: [], pf: null, act: null, raw: {} };
@@ -541,18 +541,115 @@
 
   /* ---------- radar ---------- */
   function verdictColor(c) { return c === 'Pass' || c === 'Enter' ? 'var(--g)' : c === 'Wait' ? 'var(--a)' : c === 'Nod' ? 'var(--s)' : 'var(--r)'; }
-  function trow(t) {
-    var sv = shown(t);
-    return '<button type="button" class="trow" data-tok="' + esc(t.mint) + '">' + avatar(t, 'timg ' + sv.cls) + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>' + (S.rf === 'trend' && isNum(t.rank) ? '#' + t.rank : '') + '</span></div>' +
+  function trow(t, rank) {
+    var sv = shown(t), rk = isNum(rank) ? rank : S.rf === 'trend' ? t.rank : null;
+    return '<button type="button" class="trow" data-tok="' + esc(t.mint) + '">' + avatar(t, 'timg ' + sv.cls) + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>' + (isNum(rk) ? '#' + rk : '') + '</span></div>' +
       '<div class="tsub"><span>' + age(t.age) + '</span><i></i><span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span>' + (isNum(t.chg) ? '<span class="' + (t.chg >= 0 ? 'up' : 'dn') + '">' + pct(t.chg) + '</span>' : '') + '</div>' +
       '<div class="meter" title="Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ', coloured by the verdict"><i style="width:' + (isNum(t.safety) ? Math.round(t.safety) : 0) + '%;background:' + verdictColor(sv.cls) + '"></i></div></div>' +
       '<div class="tr"><b class="mono">' + usd(t.mc) + '</b><small>' + (t.fdv ? 'FDV' : 'MC') + ' · Liq ' + usd(t.liq) + '</small><small>Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + '</small></div></button>';
   }
+  /* CoinGecko trending for one window (5m, 1h, 6h, 24h), as the collector last read it. */
+  function trendItems(w) {
+    var tr = D.raw.radar && D.raw.radar.trending, x = tr && tr[w];
+    return x && Array.isArray(x.items) ? x : null;
+  }
+  /* A trending token Guardian has not scored yet: CoinGecko's own numbers only, no verdict. */
+  function liteTok(it) {
+    var ageH = it.createdAt ? (Date.now() - Date.parse(it.createdAt)) / 3600000 : null;
+    return { mint: it.mint, sym: it.symbol || it.name, img: it.imageUrl, liq: it.reserveUsd, vol: it.volumeH24Usd, chg1h: it.chg1h, chg24h: it.chg24h, price: it.priceUsd, age: isNum(ageH) && ageH >= 0 ? ageH : null, rank: it.rank, lite: true };
+  }
+  function lrow(it, w) {
+    var t = liteTok(it), c = w === 'm5' || w === 'h1' ? t.chg1h : t.chg24h, cl = w === 'm5' || w === 'h1' ? '1h' : '24h';
+    return '<button type="button" class="trow" data-lite="' + esc(t.mint) + '">' + avatar(t, 'timg Nod') + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>#' + t.rank + '</span></div>' +
+      '<div class="tsub"><span>' + age(t.age) + '</span><i></i><span class="pill Nod">Not scored yet</span>' + (isNum(c) ? '<span class="' + (c >= 0 ? 'up' : 'dn') + '">' + pct(c) + ' ' + cl + '</span>' : '') + '</div></div>' +
+      '<div class="tr"><b class="mono">Liq ' + usd(t.liq) + '</b><small>Vol 24h ' + usd(t.vol) + '</small></div></button>';
+  }
   function radar() {
     var f = S.rf;
-    var list = D.T.filter(function (t) { return f === 'checked' ? true : f === 'trend' ? isNum(t.rank) : shown(t).v === f || (f === 'Avoid' && (t.v === 'Avoid' || shown(t).cls === 'Getout')); });
-    if (f !== 'trend') list = list.slice().sort(function (a, b) { return (b.mc || 0) - (a.mc || 0); });
-    $('rlist').innerHTML = list.length ? list.map(trow).join('') : '<div class="empty">No token here right now.</div>';
+    $('twin').hidden = f !== 'trend';
+    [].forEach.call($('twin').querySelectorAll('[data-w]'), function (b) { b.className = b.getAttribute('data-w') === S.tw ? 'on' : ''; });
+    if (f === 'trend') {
+      var tw = trendItems(S.tw);
+      if (!tw) { $('rlist').innerHTML = '<div class="empty">No data yet.</div>'; return; }
+      $('rlist').innerHTML = tw.items.length ? tw.items.slice().sort(function (a, b) { return a.rank - b.rank; }).map(function (it) { var t = D.by[it.mint]; return t ? trow(t, it.rank) : lrow(it, S.tw); }).join('') +
+        '<p class="foot rlist-n">CoinGecko trending, ' + ({ m5: '5m', h1: '1h', h6: '6h', h24: '24h' })[S.tw] + ' window, read ' + esc(ago(tw.fetchedAt)) + '.</p>' : '<div class="empty">No data yet.</div>';
+      return;
+    }
+    var list = D.T.filter(function (t) { return f === 'checked' ? true : shown(t).v === f || (f === 'Avoid' && (t.v === 'Avoid' || shown(t).cls === 'Getout')); });
+    list = list.slice().sort(function (a, b) { return (b.mc || 0) - (a.mc || 0); });
+    $('rlist').innerHTML = list.length ? list.map(function (t) { return trow(t); }).join('') : '<div class="empty">No token here right now.</div>';
+  }
+  function liteItem(m) {
+    var ws = ['h24', 'h6', 'h1', 'm5'];
+    for (var i = 0; i < ws.length; i++) { var x = trendItems(ws[i]); var it = x && x.items.filter(function (y) { return y.mint === m; })[0]; if (it) return it; }
+    return null;
+  }
+  function openLite(m, extra) {
+    var it = liteItem(m), t = it ? liteTok(it) : { mint: m, sym: extra && extra.symbol, lite: true };
+    sheet('<div class="row">' + avatar(t) + '<div class="grow"><div class="big">' + esc(nameOf(t)) + '</div><div class="foot mono">' + esc(short(m)) + (isNum(t.age) ? ' · ' + age(t.age) : '') + '</div></div><span class="pill Nod">Not scored yet</span></div>' +
+      (it ? '<div class="tiles">' + tile('Liquidity', usd(t.liq)) + tile('Vol 24h', usd(t.vol)) + tile('1h %', pct(t.chg1h), isNum(t.chg1h) ? (t.chg1h < 0 ? 'dn' : 'up') : '') + tile('24h %', pct(t.chg24h), isNum(t.chg24h) ? (t.chg24h < 0 ? 'dn' : 'up') : '') + '</div>' : '') +
+      (extra && extra.reason ? '<div class="card pad"><b>' + esc(extra.title || 'Why Scout flagged it') + '</b><p class="foot" style="margin:4px 0 0">' + esc(extra.reason) + '</p></div>' : '') +
+      '<div class="card pad"><p style="margin:0">Guardian hasn\'t scored this token yet, so there is no verdict and no honeypot check. It scores trending tokens on its radar, usually within 15 minutes.</p></div>' +
+      paperHtml(null) +
+      '<p class="foot" style="margin-top:10px">Data by CoinGecko API. Simulation only, not financial advice.</p>');
+  }
+
+  /* ---------- Paper buy (token sheet): Guardian wallet only, quote only, nothing signed ---------- */
+  var PB = { mint: null, amt: null, busy: false, done: null, err: '' };
+  var PB_SIZES = [25, 50, 100, 250, 500], PB_MAX_LOSS = 5;
+  function pbPlan(entry) {
+    var X = PS ? PS.EXIT : { takeHalfPct: 50, trailingPct: 25, stopLossPct: -40, maxHoldHours: 24 };
+    var line = 'Sell half at +' + X.takeHalfPct + '%, trail the rest ' + X.trailingPct + '% from its top, stop at ' + String(X.stopLossPct).replace('-', '−') + '%, out after ' + X.maxHoldHours + 'h.';
+    return isNum(entry) ? line + ' From your fill: half at ' + usd(entry * (1 + X.takeHalfPct / 100)) + ', stop at ' + usd(entry * (1 + X.stopLossPct / 100)) + '.' : line;
+  }
+  function paperHtml(t) {
+    var head = '<div class="card pad pb"><div class="pb-h"><b>Paper buy</b><small>Guardian wallet · practice money</small></div>';
+    var shut = function (why) { return head + '<p class="pb-why">' + esc(why) + '</p><button type="button" class="pbtn pri" disabled>Paper buy</button></div>'; };
+    if (!t) return shut('No honeypot check yet, so Guardian can\'t size a paper buy. Sizes come from its sell test.');
+    if (t.v === 'Avoid') return shut('Guardian blocks this token: ' + t.why + '. No paper buy.');
+    if (!t.exit) return shut('No honeypot check yet, so Guardian can\'t size a paper buy. Sizes come from its sell test.');
+    if (t.exit.none) return shut('The honeypot check found no route to sell it back. No paper buy.');
+    if (!V) return shut('The Guardian wallet isn\'t available on this page.');
+    var acct = V.load(), cash = acct.cash.USDC;
+    if (PB.mint !== t.mint) { PB.mint = t.mint; PB.done = null; PB.err = ''; PB.amt = V.sizeFromSellTest(t.exit.sizes, PB_SIZES, PB_MAX_LOSS) || PB_SIZES[0]; }
+    if (PB.done) {
+      var d = PB.done;
+      return '<div class="card pad pb pb-ok"><div class="pb-h"><b>Bought ' + dollars(d.usd) + ' of ' + esc(nameOf(t)) + '</b><small>paper</small></div>' +
+        '<div class="kv"><span>Tokens</span><b class="mono">' + esc(Number(d.tokens).toLocaleString('en-US', { maximumFractionDigits: 2 })) + '</b><span>Fill price</span><b class="mono">' + usd(d.fill) + '</b><span>Price impact</span><b class="mono">' + (isNum(d.impactPct) ? d.impactPct.toFixed(2) + '%' : '—') + '</b><span>Cost (1.5%)</span><b class="mono">' + usd(d.feeUsd) + '</b></div>' +
+        '<p class="pb-plan"><b>Exit plan (pf3).</b> ' + esc(pbPlan(d.fill)) + '</p>' +
+        '<button type="button" class="pbtn pri" data-go="watch" data-seg="g">See it in Wallet → Guardian</button><p class="foot pb-note">A live Jupiter quote, nothing signed or sent. Not counted in Guardian\'s own books.</p></div>';
+    }
+    var loss = V.lossAt(t.exit.sizes, PB.amt), ok = isNum(loss) && loss < PB_MAX_LOSS, rich = cash + 1e-9 >= PB.amt;
+    var best = V.sizeFromSellTest(t.exit.sizes, PB_SIZES, PB_MAX_LOSS);
+    var tested = t.exit.sizes.map(function (x) { return dollars(x[0]); }).join(' · ');
+    return head + '<div class="pb-bal">USDC balance <b class="mono">' + usd(cash) + '</b></div>' +
+      '<div class="pb-amts">' + PB_SIZES.map(function (a) { return '<button type="button" data-pb="amt" data-a="' + a + '" class="' + (a === PB.amt ? 'on' : '') + '"' + (PB.busy ? ' disabled' : '') + '>$' + a + '</button>'; }).join('') + '</div>' +
+      '<div class="kv"><span>Sell back now (est.)</span><b class="mono ' + (ok ? '' : 'dn') + '">' + (isNum(loss) ? '−' + loss.toFixed(1) + '%' : '—') + '</b><span>Size from the sell test</span><b class="mono">' + (best ? 'up to ' + dollars(best) : 'none under 5%') + '</b></div>' +
+      '<p class="pb-note2 ' + (ok ? 'good' : 'warn') + '">' + (ok ? 'You can get out: under ' + PB_MAX_LOSS + '% loss at this size.' : 'Too big to exit safely at this size. Pick a smaller amount.') + '</p>' +
+      '<p class="pb-plan"><b>Exit plan (pf3).</b> ' + esc(pbPlan(null)) + '</p>' +
+      (PB.err ? '<p class="vw-err" role="alert">' + esc(PB.err) + '</p>' : '') +
+      '<button type="button" class="pbtn pri" data-pb="go"' + (ok && rich && !PB.busy ? '' : ' disabled') + '>' + (PB.busy ? 'Getting a quote…' : !rich ? 'Not enough USDC' : 'Paper buy ' + dollars(PB.amt)) + '</button>' +
+      '<p class="foot pb-note">Loss estimated from the honeypot check at ' + esc(tested) + (t.exit.at ? ', ' + esc(ago(t.exit.at)) : '') + '. Fills at a live Jupiter quote with 1.5% cost; nothing signed or sent. Lands in Wallet → Guardian, never in Guardian\'s own books.</p></div>';
+  }
+  function pbClick(el) {
+    var k = el.getAttribute('data-pb');
+    if (k === 'amt') { PB.amt = Number(el.getAttribute('data-a')); PB.err = ''; openToken(PB.mint); return; }
+    if (k !== 'go' || PB.busy) return;
+    var t = D.by[PB.mint];
+    if (!t || !V) return;
+    if (!API) { PB.err = 'Paper buys need the live bridge, which is not set up on this page.'; openToken(t.mint); return; }
+    PB.busy = true; PB.err = ''; openToken(t.mint);
+    var mint = t.mint, amt = PB.amt;
+    fetch(API + '/api/quote?side=buy&mint=' + encodeURIComponent(mint) + '&usd=' + amt, { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); }).then(function (res) {
+      PB.busy = false;
+      if (!res.ok) { PB.err = quoteErr(res.j.error, nameOf(t)); return; }
+      var out = V.applyPaperBuy(V.load(), res.j, nameOf(t), new Date().toISOString());
+      if (!out.ok) { PB.err = out.error; return; }
+      V.save(out.acct); vaultDraw();
+      var tok = Number(res.j.outRaw) * (1 - V.FEE_BPS / 10000) / Math.pow(10, res.j.decimals);
+      PB.done = { usd: amt, tokens: tok, fill: tok > 0 ? amt / tok : null, impactPct: out.trade.impactPct, feeUsd: out.trade.feeUsd };
+      toast('Paper buy: ' + dollars(amt) + ' of ' + nameOf(t) + '. In Wallet → Guardian.');
+    }, function () { PB.busy = false; PB.err = quoteErr('', nameOf(t)); }).then(function () { if (PB.mint === mint && $('sheet').className.indexOf('on') >= 0) openToken(mint); });
   }
 
   /* ---------- token detail ---------- */
@@ -562,8 +659,8 @@
     var b = t.brief || {};
     var line = function (x) { return '<li>' + esc(minus(x.text || x)) + (x.source ? ' <span class="foot">' + esc(x.source) + '</span>' : '') + '</li>'; };
     var ex = t.exit && t.exit.sizes.length ? '<details><summary>Honeypot check</summary><div class="in mono">' + t.exit.sizes.map(function (s) { return dollars(s[0]) + ' → ' + dollars(s[1]); }).join(' · ') + '<div class="foot">Jupiter sell quotes, quote only, nothing signed' + (t.exit.at ? ', ' + ago(t.exit.at) : '') + '.</div></div></details>' : '';
-    sheet(tokenCard(t, { noMore: true }) +
-      '<div class="card"><details open><summary>Why ' + esc(shown(t).v) + '?</summary><div class="in">' + esc(t.why) + '. ' + (t.whyLong && t.whyLong !== t.why ? esc(cap(t.whyLong)) + '. ' : '') + 'Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ' · Upside ' + (isNum(t.up) ? Math.round(t.up) : '—') + ' (' + NAMES[S.preset] + ' needs ' + CFG[S.preset].safetyMin + ' and ' + CFG[S.preset].opportunityMin + ').' +
+    sheet(tokenCard(t, { noMore: true }) + paperHtml(t) +
+      '<div class="card"><details><summary>Why ' + esc(shown(t).v) + '?</summary><div class="in">' + esc(t.why) + '. ' + (t.whyLong && t.whyLong !== t.why ? esc(cap(t.whyLong)) + '. ' : '') + 'Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ' · Upside ' + (isNum(t.up) ? Math.round(t.up) : '—') + ' (' + NAMES[S.preset] + ' needs ' + CFG[S.preset].safetyMin + ' and ' + CFG[S.preset].opportunityMin + ').' +
       ((b.reds || []).length ? '<p><b>Red flags</b></p><ul>' + b.reds.map(line).join('') + '</ul>' : '') + ((b.greens || []).length ? '<p><b>Good signs</b></p><ul>' + b.greens.map(line).join('') + '</ul>' : '') + '</div></details>' + ex +
       ((b.watch || []).length ? '<details><summary>What Watch looks for</summary><div class="in"><ul>' + b.watch.map(line).join('') + '</ul></div></details>' : '') +
       '<details><summary>Every number and its source</summary><div class="in foot">Market numbers: CoinGecko API (onchain), read ' + esc(ago(t.at)) + '. Mint and freeze: CoinGecko token info and Solana RPC. Sell test: Jupiter quotes. Verdict: Guardian\'s locked rules. Contract: <span class="mono">' + esc(t.mint) + '</span></div></details></div>' +
@@ -592,6 +689,11 @@
   function agent() {
     // The Agent menu (Running · Strategies · History) lives in agent.js and reads snapshot/agent-pages.json.
     if (window.GuardianAgent) window.GuardianAgent.render(get, $('agent-root'));
+    // Guardian Scout under the Token Radar (scout.js), from the same file.
+    if (window.GuardianScout) window.GuardianScout.render(get, $('scout-root'), { open: function (m, sig) {
+      if (D.by[m]) { PB.mint = null; openToken(m); return; }
+      openLite(m, sig ? { reason: sig.reason, title: sig.detector === 'smartMoney' ? 'Why Smart Money flagged it' : 'Why Scout flagged it (' + sig.detectorName + ')', symbol: sig.symbol } : null);
+    } });
   }
   function vsHtml() {
     if (!D.pf) return '<p class="foot">Not readable right now.</p>';
@@ -730,7 +832,7 @@
   function solPrice() { return V && isNum(V.my.solPrice) ? V.my.solPrice : VT.sol; }
   function vaultDraw() {
     if (!V || !$('vault')) return;
-    $('vault').innerHTML = V.cardHtml(V.load(), solPrice());
+    $('vault').innerHTML = V.cardHtml(V.load(), solPrice(), paperPrices(), function (r) { var t = D.by && D.by[r.mint]; return t ? nameOf(t) : symOf(r.sym, r.mint); }, planNow);
     if (!VT.asked && API && !isNum(solPrice())) {
       VT.asked = true;
       fetchJSON(API + '/api/cg/onchain/simple/networks/solana/token_price/' + WSOL, 8000).then(function (j) {
@@ -797,8 +899,54 @@
       VT.busy = false; VT.error = 'Not confirmed in your wallet. Nothing moved.'; vtDraw();
     });
   }
+  /* Latest snapshot price per mint: the radar row, else the honeypot check, else the trending list. */
+  function paperPrices() {
+    var out = {}, R = D.raw || {};
+    ['m5', 'h1', 'h6', 'h24'].forEach(function (w) { var x = R.radar && R.radar.trending && R.radar.trending[w]; ((x && x.items) || []).forEach(function (it) { if (isNum(it.priceUsd)) out[it.mint] = it.priceUsd; }); });
+    var ex = (R.exitcheck && R.exitcheck.tokens) || {};
+    Object.keys(ex).forEach(function (m) { if (isNum(ex[m].priceUsd)) out[m] = ex[m].priceUsd; });
+    ((R.radar && R.radar.tokens) || []).forEach(function (t) { if (isNum(t.priceUsd)) out[t.mint] = t.priceUsd; });
+    return out;
+  }
+  /* What the pf3 plan says now about a paper position, from the snapshot price. Guardian doesn't sell it for you. */
+  function planNow(r) {
+    var X = PS ? PS.EXIT : { takeHalfPct: 50, stopLossPct: -40, maxHoldHours: 24 };
+    if (!isNum(r.pnlPct) || !r.live) return null;
+    if (r.pnlPct <= X.stopLossPct) return 'Plan says sell all: stop loss hit (' + pct(r.pnlPct) + ').';
+    if (r.pnlPct >= X.takeHalfPct) return 'Plan says sell half: up ' + pct(r.pnlPct) + '.';
+    if (Date.now() - Date.parse(r.at) > X.maxHoldHours * 3600000) return 'Plan says sell: held over ' + X.maxHoldHours + 'h.';
+    return null;
+  }
+  var PP = { mint: null, busy: false, err: '' };
+  function ppDraw() {
+    var r = V.paperRows(V.load(), paperPrices()).filter(function (x) { return x.mint === PP.mint; })[0];
+    if (!r) { closeSheet(); return; }
+    var t = D.by[r.mint] || { mint: r.mint, sym: r.sym }, now = planNow(r);
+    sheet('<div class="row">' + avatar(t) + '<div class="grow"><div class="big">' + esc(nameOf(t)) + '</div><div class="foot">Paper buy · ' + esc(ago(r.at)) + '</div></div><span class="pill Enter">Holding</span></div>' +
+      '<div class="tiles">' + tile('Value', usd(r.valueUsd)) + tile('Cost', usd(r.costUsd)) + tile('PNL', pct(r.pnlPct), isNum(r.pnlPct) ? (r.pnlPct < 0 ? 'dn' : r.pnlPct > 0 ? 'up' : '') : '') + tile('Price', usd(r.priceUsd)) + '</div>' +
+      '<div class="card pad"><p class="pb-plan" style="margin:0"><b>Exit plan (pf3).</b> ' + esc(pbPlan(r.entryPrice)) + '</p>' + (now ? '<p class="pb-note2 warn">' + esc(now) + '</p>' : '') +
+      (PP.err ? '<p class="vw-err" role="alert">' + esc(PP.err) + '</p>' : '') +
+      '<button type="button" class="pbtn pri" data-vt="ppsell"' + (PP.busy ? ' disabled' : '') + '>' + (PP.busy ? 'Getting a quote…' : 'Sell all (paper)') + '</button></div>' +
+      '<p class="foot" style="margin-top:10px">' + (r.live ? 'Value at the latest price Guardian read.' : 'No fresh price yet, so valued at your fill.') + ' Sells fill at a live Jupiter quote with 1.5% cost; nothing signed or sent. Guardian doesn\'t sell paper buys for you.</p>');
+  }
+  function ppSell() {
+    var r = V.load().paper.pos[PP.mint];
+    if (!r || PP.busy) return;
+    if (!API) { PP.err = 'Paper sells need the live bridge, which is not set up on this page.'; ppDraw(); return; }
+    PP.busy = true; PP.err = ''; ppDraw();
+    fetch(API + '/api/quote?side=sell&mint=' + encodeURIComponent(r.mint) + '&raw=' + r.raw, { cache: 'no-store' }).then(function (x) { return x.json().then(function (j) { return { ok: x.ok, j: j || {} }; }); }).then(function (res) {
+      PP.busy = false;
+      if (!res.ok) { PP.err = quoteErr(res.j.error, r.sym); ppDraw(); return; }
+      var out = V.applyPaperSell(V.load(), res.j, new Date().toISOString());
+      if (!out.ok) { PP.err = out.error; ppDraw(); return; }
+      V.save(out.acct); vaultDraw(); closeSheet();
+      toast('Paper sell: ' + usd(out.trade.usd) + ' back, ' + (out.trade.pnlUsd < 0 ? '−' : '+') + usd(Math.abs(out.trade.pnlUsd)) + '.');
+    }, function () { PP.busy = false; PP.err = quoteErr('', r.sym); ppDraw(); });
+  }
   function vtClick(el) {
     var k = el.getAttribute('data-vt');
+    if (k === 'pos') { PP.mint = el.getAttribute('data-mint'); PP.err = ''; ppDraw(); return; }
+    if (k === 'ppsell') { ppSell(); return; }
     if (k === 'copy') {
       var addr = V.load().address, ok = function () { toast('Guardian wallet address copied. Paper only: never send real funds to it.'); };
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(addr).then(ok, function () { toast(addr); }); else toast(addr);
@@ -904,6 +1052,10 @@
   function bind() {
     $('tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-v]'); if (b) go(b.getAttribute('data-v')); });
     $('ask').addEventListener('submit', function (e) { e.preventDefault(); var v = $('q').value; $('q').value = ''; ask(v); });
+    $('twin').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-w]'); if (!b) return;
+      S.tw = b.getAttribute('data-w'); radar(); $('rlist').scrollTop = 0;
+    });
     $('filters').addEventListener('click', function (e) {
       var b = e.target.closest('[data-f]'); if (!b) return;
       S.rf = b.getAttribute('data-f');
@@ -938,8 +1090,12 @@
       if (gp) { openGuardianPos(gp.getAttribute('data-gp')); return; }
       var q = e.target.closest('[data-q]');
       if (q) { e.preventDefault(); ask(q.getAttribute('data-q')); return; }
+      var pb = e.target.closest('[data-pb]');
+      if (pb) { e.preventDefault(); if (!pb.disabled) pbClick(pb); return; }
       var tk = e.target.closest('[data-tok]');
-      if (tk) { openToken(tk.getAttribute('data-tok')); return; }
+      if (tk) { PB.mint = null; openToken(tk.getAttribute('data-tok')); return; }
+      var lt = e.target.closest('[data-lite]');
+      if (lt) { openLite(lt.getAttribute('data-lite')); return; }
       var g2 = e.target.closest('[data-go]');
       if (g2) { if (g2.closest('#sheet')) closeSheet(); go(g2.getAttribute('data-go')); if (g2.getAttribute('data-seg')) seg(g2.getAttribute('data-seg')); return; }
       var inf = e.target.closest('[data-info]');
