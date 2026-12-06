@@ -138,6 +138,18 @@
       '.gwr input.gw-usd{flex:0 1 110px}',
       '.gwr .gw-btn{font:inherit;font-size:14px;font-weight:600;border:0;border-radius:10px;padding:9px 14px;background:var(--green,#4E9A2E);color:#fff;text-decoration:none;cursor:pointer}',
       '.gwr a{color:var(--green,#4E9A2E)}',
+      '.gwr .mw-addr{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:4px 0 12px}',
+      '.gwr .mw-addr .mono{font-size:16px;font-weight:700}',
+      '.gwr .mw-by{color:var(--gw-muted);font-size:12px}',
+      '.gwr .mw-addr .gw-why:last-child{margin-left:auto}',
+      '.gwr .mw-cash{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end}',
+      '.gwr .mw-cash small{display:block;color:var(--gw-muted);font-size:12px}',
+      '.gwr .mw-cash b{font-size:18px}',
+      '.gwr .mw-cash .gw-btn{grid-column:1/-1;min-height:44px;margin-top:6px}',
+      '.gwr .mw-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}',
+      '.gwr .mw-btns .gw-btn{flex:1 1 140px;min-height:44px;text-align:center;display:inline-flex;align-items:center;justify-content:center;color:#0D1311}',
+      '.gwr .gw-btn{color:#0D1311}',
+      '.gwr .gw-why{min-height:32px}',
       '.gwr .gw-foot{color:var(--gw-muted);font-size:12px;text-align:center;margin:8px 0 20px}',
       '@media (max-width:560px){.gwr .gw-grid{grid-template-columns:1fr 1fr}}',
       '#gw-toasts{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:9999;width:min(420px,calc(100vw - 32px));pointer-events:none;font-family:var(--sans,system-ui,sans-serif)}',
@@ -804,8 +816,16 @@
       if (x && x.address) info[x.address] = { mc: n(x.market_cap_usd) || n(x.fdv_usd), img: x.image_url || null };
     });
     var net = (a.networks || [])[0] || {};
+    // SOL and USDC (cash) for the Guardian wallet transfers; SOL's price comes with it.
+    var cash = { SOL: 0, USDC: 0, solPrice: null };
+    a.balances.forEach(function (b) {
+      var q = n(b && b.balance), v = n(b && b.value_usd);
+      if (q === null) return;
+      if (b.token_type === 'native') { cash.SOL = q; if (q > 0 && v !== null) cash.solPrice = Math.round((v / q) * 10000) / 10000; }
+      else if (b.address === 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v') cash.USDC = q;
+    });
     return {
-      address: address, at: net.last_updated_at || nowIso, live: true,
+      address: address, at: net.last_updated_at || nowIso, live: true, cash: cash,
       leftOut: { dust: dust, stable: stable, beyondMax: Math.max(0, rows.length - WALLET_MAX) },
       holdings: rows.slice(0, WALLET_MAX).map(function (b) {
         var i = info[b.address] || {};
@@ -822,7 +842,7 @@
   }
   function bridgeRead(apiBase, address) {
     var base = apiBase + '/api/cg/onchain';
-    return getJ(base + '/wallets/' + address + '/balances?networks=solana&per_page=50&token_type=non_native&value_usd_min=1').then(function (bal) {
+    return getJ(base + '/wallets/' + address + '/balances?networks=solana&per_page=50&value_usd_min=1').then(function (bal) {
       var first = walletFromBridge(address, bal, null, new Date().toISOString());
       if (!first) return Promise.reject(new Error('no balances'));
       var mints = first.holdings.map(function (h) { return h.mint; });
@@ -834,25 +854,48 @@
   function holdingsListHtml(d, sample, tap) {
     if (!d || !Array.isArray(d.holdings)) return '';
     var head = sample
-      ? '<p class="gw-sub">A real wallet Guardian read ' + esc(when(d.at)) + ': ' + esc(short(d.address, 4)) + ', a top trader of today’s #1 trending token.' + (tap ? ' Tap a token to see the position.' : '') + '</p>'
-      : '<p class="gw-sub">' + esc(short(d.address, 4)) + ', read ' + esc(when(d.at)) + '.' + (tap ? ' Tap a token to see the position.' : '') + '</p>';
+      ? '<p class="gw-sub"><b>Sample wallet</b>: a real wallet Guardian read ' + esc(when(d.at)) + ', ' + esc(short(d.address, 4)) + ', a top trader of today’s #1 trending token.' + (tap ? ' Tap a token to see the position.' : '') + '</p>'
+      : '<p class="gw-sub">Your tokens, read ' + esc(when(d.at)) + '.' + (tap ? ' Tap a token to see the position.' : '') + '</p>';
     var rows = d.holdings.length ? d.holdings.map(function (h, i) { return holdingRow(h, i, tap); }).join('') : '<p class="gw-note">No tokens to show here (stablecoins, SOL and tokens under $1 are left out).</p>';
     var lo = d.leftOut || {};
     var left = (lo.beyondMax || 0) > 0 ? '<p class="gw-meta">Showing the ' + d.holdings.length + ' biggest; ' + lo.beyondMax + ' smaller tokens left out.</p>' : '';
     return head + rows + left + '<p class="gw-meta">Every number from the CoinGecko API. Read only: nothing is signed or stored.</p>';
   }
   function holdingsShell() {
-    return '<div class="gw-card" data-gw="holdings"><h3>My wallet</h3>' +
-      '<p class="gw-sub">Paste a Solana wallet address to see the tokens it holds. Read only: no wallet connect, nothing signed.</p>' +
-      '<form data-gw="wallet-read"><input name="addr" autocomplete="off" spellcheck="false" placeholder="Solana wallet address" aria-label="Solana wallet address"><button class="gw-btn" type="submit">Check</button></form>' +
-      '<p class="gw-note" data-gw="wallet-msg"></p><div data-gw="wallet-out"></div></div>';
+    return '<div class="gw-card" data-gw="holdings"><div data-gw="connect"></div><p class="gw-note" data-gw="wallet-msg"></p><div data-gw="wallet-out"></div></div>';
+  }
+  /**
+   * The top of My wallet. V: the GuardianVault api (or null). Connected: address, Connected, Disconnect,
+   * SOL and USDC with paper moves, Send to Guardian. Not connected: Connect Phantom / Solflare, or on a phone
+   * without an extension, links that open Guardian inside the wallet's own browser.
+   */
+  function connectHtml(V, pageUrl) {
+    var m = V && V.my;
+    if (m && m.address) {
+      var cash = m.real ? V.myAvailable(m.real, V.load(), m.address) : null;
+      var state = m.live ? '<span class="gw-badge gw-hold">Connected</span>'
+        : '<span class="gw-badge gw-none">Saved</span> <button type="button" class="gw-why" data-mw="connect" data-w="' + esc(m.wallet) + '">Reconnect</button>';
+      return '<h3>My wallet</h3>' +
+        '<div class="mw-addr"><span class="mono">' + esc(short(m.address, 4)) + '</span> ' + state + '<span class="mw-by">' + esc(m.wallet) + '</span>' +
+        '<button type="button" class="gw-why" data-mw="disconnect">Disconnect</button></div>' +
+        '<div class="mw-cash"><div><small>SOL</small><b class="mono">' + (cash ? esc(V.amountText(cash.SOL, 'SOL').replace(' SOL', '')) : '—') + '</b></div>' +
+        '<div><small>USDC</small><b class="mono">' + (cash ? esc(V.amountText(cash.USDC, 'USDC').replace(' USDC', '')) : '—') + '</b></div>' +
+        '<button type="button" class="gw-btn" data-vt="deposit">Send to Guardian</button></div>' +
+        '<p class="gw-meta">' + (cash ? 'SOL and USDC include your paper moves with the Guardian wallet. ' : '') + 'Read only: Guardian has your address, never your seed phrase or private key.</p>';
+    }
+    var list = V ? V.wallets() : [];
+    var btns = list.length
+      ? '<div class="mw-btns">' + list.map(function (n) { return '<button type="button" class="gw-btn" data-mw="connect" data-w="' + esc(n) + '">Connect ' + esc(n) + '</button>'; }).join('') + '</div>'
+      : '<p class="gw-note">No Solana wallet found in this browser. On a phone, open Guardian inside your wallet app:</p><div class="mw-btns">' +
+        (V ? V.openInLinks(pageUrl || '').map(function (l) { return '<a class="gw-btn" href="' + esc(l.href) + '" rel="noopener">Open in ' + esc(l.name) + '</a>'; }).join('') : '') + '</div>';
+    return '<h3>My wallet</h3><p class="gw-sub">Connect your Solana wallet to see your tokens and move paper money to your Guardian wallet. Guardian only reads your address, and asks for a free signature to confirm a deposit. Never your seed phrase or private key.</p>' + btns;
   }
   function showSample(card, g, o) {
     var out = card.querySelector('[data-gw="wallet-out"]');
     return Promise.resolve().then(function () { return g('holdings'); }).then(function (d) {
-      if (!out) return;
+      if (!out || o.mine) return;
       if (d && d.waitingForLock) { out.innerHTML = '<p class="gw-meta">The sample wallet shows after the next data run.</p>'; return; }
-      var snap = function () { if (d) { o.shown = d; out.innerHTML = holdingsListHtml(d, true, !!o.open); } };
+      var snap = function () { if (d && !o.mine) { o.shown = d; out.innerHTML = holdingsListHtml(d, true, !!o.open); } };
       // With the bridge, the sample wallet is read live, so its tokens open with real balances.
       if (o.api && d && MINT_RE.test(String(d.address || ''))) {
         snap();
@@ -861,50 +904,53 @@
       snap();
     }, function () { /* no sample yet */ });
   }
+  function localRead(a) {
+    return fetch('/api/holdings?address=' + encodeURIComponent(a), { cache: 'no-store' }).then(function (r) {
+      return r.json().then(function (b) { if (!r.ok) throw new Error((b && b.message) || 'HTTP ' + r.status); return b; });
+    });
+  }
   function wireHoldings(rootEl, g, opts) {
     var card = rootEl.querySelector('[data-gw="holdings"]');
     if (!card) return;
-    var o = { api: opts && typeof opts.api === 'string' && /^https:\/\//.test(opts.api) ? opts.api : '', open: opts && typeof opts.open === 'function' ? opts.open : null, shown: null, mine: false };
-    var form = card.querySelector('form[data-gw="wallet-read"]');
+    var V = root.GuardianVault || null;
+    var o = { api: opts && typeof opts.api === 'string' && /^https:\/\//.test(opts.api) ? opts.api : '', open: opts && typeof opts.open === 'function' ? opts.open : null, shown: null, mine: false, readFor: null };
+    var con = card.querySelector('[data-gw="connect"]');
     var msg = card.querySelector('[data-gw="wallet-msg"]');
     var out = card.querySelector('[data-gw="wallet-out"]');
-    if (out) {
-      out.addEventListener('click', function (ev) {
-        var b = ev.target.closest ? ev.target.closest('button[data-gwp]') : null;
-        if (!b || !o.open || !o.shown) return;
-        var h = o.shown.holdings[Number(b.getAttribute('data-gwp'))];
-        if (h) o.open(h, o.shown.address);
-      });
-    }
-    if (!canReadLive()) showSample(card, g, o);
-    if (!form) return;
-    form.addEventListener('submit', function (ev) {
-      ev.preventDefault();
-      var a = String(form.elements.addr.value || '').trim();
-      if (!MINT_RE.test(a)) { msg.textContent = 'That does not look like a Solana wallet address.'; return; }
-      if (o.api && !canReadLive()) {
-        msg.textContent = 'Reading the wallet from CoinGecko…';
-        bridgeRead(o.api, a).then(function (d) {
-          o.mine = true; o.shown = d;
-          msg.textContent = '';
-          out.innerHTML = holdingsListHtml(d, false, !!o.open);
-        }, function () { msg.textContent = 'Could not read that wallet just now. Try again in a minute.'; });
-        return;
-      }
-      if (!canReadLive()) {
-        msg.textContent = 'Reading any wallet needs Guardian running with a CoinGecko key (one command, see the README). Below is a real wallet from the last data run.';
-        return;
-      }
-      msg.textContent = 'Reading the wallet from CoinGecko…';
-      fetch('/api/holdings?address=' + encodeURIComponent(a), { cache: 'no-store' }).then(function (r) {
-        return r.json().then(function (b) { return { ok: r.ok, b: b }; });
-      }).then(function (res) {
-        if (!res.ok) { msg.textContent = (res.b && res.b.message) || 'Could not read that wallet just now.'; return; }
-        msg.textContent = '';
-        o.mine = true; o.shown = res.b;
-        out.innerHTML = holdingsListHtml(res.b, false, !!o.open);
-      }, function () { msg.textContent = 'Could not read that wallet just now.'; });
+    out.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('button[data-gwp]') : null;
+      if (!b || !o.open || !o.shown) return;
+      var h = o.shown.holdings[Number(b.getAttribute('data-gwp'))];
+      if (h) o.open(h, o.shown.address);
     });
+    function readMine(a) {
+      o.mine = true; o.shown = null; out.innerHTML = '';
+      var live = canReadLive();
+      if (!live && !o.api) { msg.textContent = 'Reading a wallet needs the live bridge or Guardian running with a CoinGecko key (see the README).'; return; }
+      msg.textContent = 'Reading your wallet from CoinGecko…';
+      (live ? localRead(a) : bridgeRead(o.api, a)).then(function (d) {
+        if (!V || V.my.address !== a) return;
+        o.shown = d; msg.textContent = '';
+        out.innerHTML = holdingsListHtml(d, false, !!o.open);
+        if (d.cash) V.setReal(a, d.cash);
+      }, function () { if (V && V.my.address === a) msg.textContent = 'Could not read your wallet just now. Try again in a minute.'; });
+    }
+    function draw() {
+      con.innerHTML = connectHtml(V, typeof location !== 'undefined' ? location.href : '');
+      var a = V && V.my.address;
+      if (a) { if (o.readFor !== a) { o.readFor = a; readMine(a); } return; }
+      if (o.readFor || !o.shown) { o.readFor = null; o.mine = false; msg.textContent = ''; out.innerHTML = ''; if (!canReadLive()) showSample(card, g, o); }
+    }
+    con.addEventListener('click', function (ev) {
+      var b = ev.target.closest ? ev.target.closest('[data-mw]') : null;
+      if (!b || !V) return;
+      if (b.getAttribute('data-mw') === 'disconnect') { V.disconnect(); return; }
+      msg.textContent = 'Waiting for ' + b.getAttribute('data-w') + '…';
+      V.connect(b.getAttribute('data-w')).then(function () { msg.textContent = ''; }, function () { msg.textContent = 'The wallet did not connect. Nothing was shared.'; });
+    });
+    if (root.addEventListener) root.addEventListener('guardian:mywallet', draw);
+    draw();
+    if (V) V.trySilent();
   }
 
   function wire(rootEl, w, part) {
@@ -974,7 +1020,7 @@
   var api = {
     mount: mount, render: render, startAlerts: startAlerts, previewAlert: previewAlert,
     add: add, remove: remove, watchToken: watchToken, unwatchToken: remove, isWatched: isWatched, myTokens: myTokens,
-    handoffLink: handoffLink, esc: esc, planToasts: planToasts, bagState: bagState, recentAlertCount: recentAlertCount, toastHtml: toastHtml, evalMine: evalMine, updateMine: updateMine, holdingsListHtml: holdingsListHtml, walletFromBridge: walletFromBridge,
+    handoffLink: handoffLink, esc: esc, planToasts: planToasts, bagState: bagState, recentAlertCount: recentAlertCount, toastHtml: toastHtml, evalMine: evalMine, updateMine: updateMine, holdingsListHtml: holdingsListHtml, walletFromBridge: walletFromBridge, connectHtml: connectHtml,
     _reset: function () { memStore = {}; }
   };
   root.GuardianWallet = api;

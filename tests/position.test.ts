@@ -66,8 +66,8 @@ test('position: a real-wallet token adds up its buys and sells from CoinGecko wa
   assert.equal(loading.pnlUsd, null);
   assert.match(PS.sheetHtml(loading, {}), /Reading this wallet's trades in MSTR/);
   const trades = [
-    { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: M, volume_in_usd: '1000' } },
-    { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: M, volume_in_usd: '300.5' } },
+    { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: M, volume_in_usd: '1000', to_token_amount: '40000000', block_timestamp: '2026-12-06T02:57:00Z' } },
+    { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: M, volume_in_usd: '300.5', to_token_amount: '10000000', block_timestamp: '2026-12-05T22:10:00Z' } },
     { attributes: { kind: 'sell', from_token_address: M, to_token_address: 'SOL', volume_in_usd: '325' } },
     { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: 'OTHER', volume_in_usd: '99' } },
   ];
@@ -78,6 +78,8 @@ test('position: a real-wallet token adds up its buys and sells from CoinGecko wa
   assert.equal(p.investedUsd, 1300.5);
   assert.equal(p.soldUsd, 325);
   assert.equal(p.pnlUsd, 524.5, '1500 held + 325 sold - 1300.50 in');
+  assert.equal(p.entryPrice, 1300.5 / 50_000_000, 'average price paid on the buys');
+  assert.equal(p.since, '2026-12-05T22:10:00.000Z', 'held since the first buy');
   assert.equal(p.pnlPct, 40.33);
   const html = PS.sheetHtml(p, { open: true });
   assert.match(html, /\+\$524\.50/);

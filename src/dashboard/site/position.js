@@ -57,7 +57,7 @@
     return {
       book: 'guardian', mint: o.mint, sym: t.sym || o.symbol || null, name: t.name || null, img: t.img || null,
       mc: isNum(t.mc) ? t.mc : null, priceUsd: isNum(o.priceUsd) ? o.priceUsd : null, qty: qty, valueUsd: value,
-      pnlUsd: pnlUsd, pnlPct: isNum(o.pnlPct) ? o.pnlPct : null, investedUsd: stakeUsd, soldUsd: 0, buys: 1, sells: 0, since: o.entryAt || null
+      pnlUsd: pnlUsd, pnlPct: isNum(o.pnlPct) ? o.pnlPct : null, investedUsd: stakeUsd, soldUsd: 0, buys: 1, sells: 0, since: o.entryAt || null, entryPrice: o.entryPrice
     };
   }
 
@@ -80,15 +80,22 @@
       pnlUsd: null, pnlPct: null, investedUsd: null, soldUsd: null, buys: null, sells: null, partial: !!more, loading: trades === null || trades === undefined, error: trades === false
     };
     if (!Array.isArray(trades)) return p;
-    var inv = 0, sold = 0, b = 0, s = 0;
+    var inv = 0, sold = 0, b = 0, s = 0, got = 0, first = null;
     trades.forEach(function (t) {
       var a = t && t.attributes ? t.attributes : t;
       if (!a) return;
       var v = num(a.volume_in_usd);
-      if (a.to_token_address === h.mint) { b++; if (v !== null) inv += v; }
+      if (a.to_token_address === h.mint) {
+        b++; if (v !== null) inv += v;
+        var q = num(a.to_token_amount); if (q !== null && q > 0 && v !== null) got += q;
+        var ts = Date.parse(a.block_timestamp); if (isFinite(ts) && (first === null || ts < first)) first = ts;
+      }
       else if (a.from_token_address === h.mint) { s++; if (v !== null) sold += v; }
     });
     p.buys = b; p.sells = s; p.investedUsd = round2(inv); p.soldUsd = round2(sold);
+    // Entry: the average price paid on the buys read; held since the first of them.
+    p.entryPrice = got > 0 && inv > 0 ? inv / got : null;
+    p.since = first === null ? null : new Date(first).toISOString();
     if (p.valueUsd !== null) {
       p.pnlUsd = round2(p.valueUsd + sold - inv);
       p.pnlPct = inv > 0 ? Math.round(((p.valueUsd + sold - inv) / inv) * 10000) / 100 : null;
