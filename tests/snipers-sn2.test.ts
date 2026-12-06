@@ -22,7 +22,7 @@ const tr = (wallet: string, ts: string, amt: number, pool = 'BOND', to = MINT) =
 test('token trades page: trades and cursor', () => {
   const p = parseTokenTradesPage({ data: [tr('W1', '2026-12-05T00:32:00Z', 100)], meta: { next_cursor: 'abc' } });
   assert.equal(p.cursor, 'abc');
-  assert.deepEqual(p.trades[0], { wallet: 'W1', kind: 'buy', toToken: MINT, toAmount: 100, pool: 'BOND', ts: '2026-12-05T00:32:00Z' });
+  assert.deepEqual(p.trades[0], { wallet: 'W1', kind: 'buy', toToken: MINT, toAmount: 100, fromToken: null, fromAmount: null, pool: 'BOND', ts: '2026-12-05T00:32:00Z' });
   assert.equal(parseTokenTradesPage({ data: [], meta: { next_cursor: null } }).cursor, null);
 });
 
@@ -118,4 +118,23 @@ test('sn2 summary: median + n of both numbers per book', () => {
     A: { buys: 1, measured: 1, medianBoughtPct: 20, medianHeldPct: 2 },
     all: { buys: 3, measured: 2, medianBoughtPct: 50, medianHeldPct: 5 },
   });
+});
+
+test('sn2.1 counts bought at launch net per wallet: buys minus sells in the window, floored at 0', () => {
+  const sell = (wallet: string, ts: string, amt: number) => ({ attributes: { tx_from_address: wallet, kind: 'sell', from_token_address: MINT, from_token_amount: String(amt), to_token_address: 'SOL', to_token_amount: '1', pool_address: 'BOND', block_timestamp: ts } });
+  const { trades } = parseTokenTradesPage({
+    data: [
+      tr('DEV', '2026-12-05T00:31:58Z', 300),
+      sell('DEV', '2026-12-05T00:32:05Z', 290),
+      tr('A', '2026-12-05T00:32:01Z', 50),
+      tr('B', '2026-12-05T00:32:02Z', 40),
+      sell('B', '2026-12-05T00:32:09Z', 60),
+      sell('A', '2026-12-05T00:32:30Z', 50),
+    ],
+  });
+  const gross = boughtInWindow(trades, MINT, '2026-12-05T00:31:58Z', 15);
+  assert.deepEqual(gross, { DEV: 300, A: 50, B: 40 });
+  const net = boughtInWindow(trades, MINT, '2026-12-05T00:31:58Z', 15, true);
+  // DEV kept 10; A's sale is after the window so it still counts 50; B sold more than it bought: dropped.
+  assert.deepEqual(net, { DEV: 10, A: 50 });
 });

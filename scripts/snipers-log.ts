@@ -1,11 +1,11 @@
 /**
- * Snipers log sn2: one collector step, after the books.
+ * Snipers log sn2.1: one collector step, after the books.
  *
  *   COINGECKO_API_KEY=… node dist/scripts/snipers-log.js [--stateDir state] [--snapshot snapshot]
  *
  * For every paper buy made after sn2 was locked, in every book and baseline
  * (main book, A, B, C, S, Buy all control, Trending), records Snipers
- * bought at launch % and Snipers still held % (config/snipers-sn2.json).
+ * bought at launch % and Snipers still held % (config/snipers-sn2.1.json; bought at launch is net per wallet).
  * A measurement only: no rule and no book reads it. Also reads the day's
  * fear and greed value at most hourly, as market context
  * (snapshot/market-mood.json). Nothing is read or logged until sn2 is
@@ -86,7 +86,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   const nowIso = now.toISOString();
   if (!lockAt) {
     write(path.join(snapDir, 'snipers.json'), { version: cfg.version, configHash: sha256, lockedAt: null, generatedAt: nowIso, note: 'rules not locked on devnet yet' });
-    console.log('snipers log: sn1 not locked on devnet yet, nothing read');
+    console.log(`snipers log: ${cfg.version} not locked on devnet yet, nothing read`);
     return 0;
   }
   const client = new CoinGeckoClient();
@@ -126,11 +126,11 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     return 0;
   }
   const done = new Set(old.map((r) => buyKey({ book: r.book, ts: r.buyTs, mint: r.mint })));
-  // sn2 logs only buys made after it was locked (owner, 6 Dec 16:48 UTC).
+  // sn2 and later log only buys made after the version was locked (owner, 6 Dec 16:48 UTC).
   const lockMs = Date.parse(lockAt);
   const plan = planReads(buys.filter((b) => Date.parse(b.ts) >= lockMs), done, nowMs, cfg);
 
-  const launchFile = path.join(dir, 'launch-sn2.json');
+  const launchFile = path.join(dir, `launch-${cfg.version}.json`);
   const launchCache = readJson<Record<string, SnLaunch>>(launchFile) ?? {};
   const fresh: Sn2Row[] = [];
   const base = (b: BuyRef) => ({ ts: nowIso, rulesVersion: cfg.version, book: b.book, buyTs: b.ts, buyHash: b.buyHash, mint: b.mint, symbol: b.symbol });

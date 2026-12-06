@@ -7,6 +7,7 @@ import {
   GENESIS,
   SNIPERS_CONFIG_PATH,
   SNIPERS_SN1_PATH,
+  SNIPERS_SN2_PATH,
   appendSnLog,
   buyKey,
   buysFrom,
@@ -23,14 +24,19 @@ import {
 
 const now = Date.parse('2026-12-06T16:00:00Z');
 
-test('sn1 and sn2 configs load; sn2 reads 15 seconds and covers every book and baseline', () => {
+test('sn1, sn2 and sn2.1 configs load; sn2.1 reads 15 seconds net per wallet and covers every book and baseline', () => {
   const sn1 = loadSnipersConfig(path.join(process.cwd(), SNIPERS_SN1_PATH));
   assert.equal(sn1.cfg.version, 'sn1');
   assert.equal(sn1.cfg.launch?.windowSeconds, 60);
+  const sn2 = loadSnipersConfig(path.join(process.cwd(), SNIPERS_SN2_PATH));
+  assert.equal(sn2.cfg.version, 'sn2');
+  assert.equal(sn2.cfg.boughtNetPerWallet, undefined);
   const { cfg, sha256 } = loadSnipersConfig(path.join(process.cwd(), SNIPERS_CONFIG_PATH));
-  assert.equal(cfg.version, 'sn2');
+  assert.equal(cfg.version, 'sn2.1');
+  assert.equal(cfg.boughtNetPerWallet, true);
   assert.equal(sha256.length, 64);
   assert.notEqual(sha256, sn1.sha256);
+  assert.notEqual(sha256, sn2.sha256);
   assert.deepEqual(cfg.books, ['main', 'A', 'B', 'C', 'S', 'all', 'trending']);
   assert.equal(cfg.windowSeconds, 15);
 });
