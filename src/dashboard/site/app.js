@@ -235,7 +235,7 @@
         raw: x, mint: x.mint, sym: x.symbol || x.name, img: x.imageUrl, rank: isNum(x.trendingRank) && genMs - Date.parse(x.ts) <= 20 * 60000 ? x.trendingRank : null,
         mc: isNum(mc) ? mc : fdv, fdv: isNum(fdv), liq: x.liquidityUsd, chg: m.chg24h, age: ageH,
         holders: isNum(i.holdersCount) ? i.holdersCount : x.holders, top10: isNum(x.top10Pct) ? x.top10Pct : i.top10Pct,
-        dev: i.devHoldingPct, devAddr: i.devAddress, insiders: x.insidersPct, mintAuth: i.mintAuthority, freezeAuth: i.freezeAuthority,
+        dev: i.devHoldingPct, devAddr: i.devAddress, insiders: x.insidersPct, snipers: x.holderPills ? x.holderPills.snipersPct : null, snipersFloor: !!(x.holderPills && x.holderPills.snipersFloor), mintAuth: i.mintAuthority, freezeAuth: i.freezeAuthority,
         buys: m.buysH1, sells: m.sellsH1, safety: x.safety, up: x.opportunity,
         exit: exitInfo(ex[x.mint]), exitText: ex[x.mint] && ex[x.mint].text, watch: tg[x.mint] || null, gone: gone[x.mint] || null, held: open[x.mint] || null, brief: x.brief || null, at: x.ts
       };
@@ -294,6 +294,7 @@
     var lvl = function (x, lim) { return !isNum(x) ? '' : x > lim ? ' bad' : x > lim * 0.8 ? ' warn' : ' ok'; };
     var ds = isNum(t.dev) && t.dev === 0 && t.devAddr ? ' DS' : '';
     return '<div class="hpills"><span class="hp' + lvl(t.top10, 30) + '">Top 10 <b>' + p(t.top10) + '</b></span><span class="hp' + lvl(t.dev, 5) + '">Dev <b>' + p(t.dev) + ds + '</b></span>' +
+      '<span class="hp" title="Supply that wallets which bought in the launch\'s first 15 seconds still hold (top 40 holders, so at least this much)">Snipers <b>' + (isNum(t.snipers) && t.snipersFloor ? '≥ ' : '') + p(t.snipers) + '</b></span>' +
       '<span class="hp">Insiders <b>' + p(t.insiders) + '</b></span><span class="hp">Mint <b>' + (t.mintAuth === false ? 'revoked' : t.mintAuth === true ? 'not revoked' : '—') + '</b></span></div>';
   }
   function tokenCard(t, opt) {

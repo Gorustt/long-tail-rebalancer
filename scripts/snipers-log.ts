@@ -1,26 +1,23 @@
 /**
- * Snipers log sn1: one collector step, after the books.
+ * Snipers log sn2: one collector step, after the books.
  *
  *   COINGECKO_API_KEY=… node dist/scripts/snipers-log.js [--stateDir state] [--snapshot snapshot]
  *
- * For every paper buy in every book and baseline (main book, A, B, C, S,
- * Buy all control, Trending) records Snipers % at the time of the buy
- * (config/snipers-sn1.json). A measurement only: no rule and no book
- * reads it. Also reads the day's fear and greed value at most hourly, as
- * market context (snapshot/market-mood.json). Nothing is read or logged
- * until sn1 is locked on devnet. At most maxMintsPerRun tokens a run,
- * up to 3 CoinGecko calls each (pools, launch trades once per token,
- * top 40 holders) plus 1 hourly fear and greed read.
+ * For every paper buy made after sn2 was locked, in every book and baseline
+ * (main book, A, B, C, S, Buy all control, Trending), records Snipers
+ * bought at launch % and Snipers still held % (config/snipers-sn2.json).
+ * A measurement only: no rule and no book reads it. Also reads the day's
+ * fear and greed value at most hourly, as market context
+ * (snapshot/market-mood.json). Nothing is read or logged until sn2 is
+ * locked on devnet. At most maxMintsPerRun tokens a run: the launch is
+ * read once per token (3 to 8 CoinGecko calls, usually 4 or 5), then one
+ * top 40 holders read; plus 1 hourly fear and greed read.
  */
 import * as fs from 'fs';
 import * as path from 'path';
 import { Connection } from '@solana/web3.js';
 import { CoinGeckoClient } from '../src/coingecko/client';
 import { loadDevnetKeypair, sendMemo } from '../src/decision/memo';
-import { parseHolders40, pillsFor } from '../src/intelligence/holder-pills';
-import { parseTradeItems, toRangeMinute } from '../src/intelligence/fetch';
-import { launchFeatures, readLaunchCache, type LaunchFeatures } from '../src/intelligence/launch-trades';
-import { p4Dir } from '../src/intelligence/radar-p4';
 import { POOL_PROGRAM_HOLDER_EXCLUSIONS } from '../src/intelligence/safety';
 import { lockedAt, readRulesLock } from '../src/scoreboard/rules-lock';
 import {
@@ -31,16 +28,22 @@ import {
   buysFrom,
   chainRows,
   fearGreedFrom,
+  holdersWithAmounts,
   loadSnipersConfig,
+  measureSnipers,
   planReads,
   poolsFrom,
   readSnLog,
   snMemoText,
-  snSummary,
+  sn2Summary,
   verifyChain,
   type BuyRef,
-  type SnRow,
+  type Chained,
+  type Sn2Row,
+  type SnLaunch,
+  type SnipersMeasure,
 } from '../src/portfolio/snipers-log';
+import { readLaunch } from '../src/portfolio/snipers-read';
 
 function readJson<T>(file: string): T | null {
   try {
@@ -123,55 +126,47 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     return 0;
   }
   const done = new Set(old.map((r) => buyKey({ book: r.book, ts: r.buyTs, mint: r.mint })));
-  const plan = planReads(buys, done, nowMs, cfg);
+  // sn2 logs only buys made after it was locked (owner, 6 Dec 16:48 UTC).
+  const lockMs = Date.parse(lockAt);
+  const plan = planReads(buys.filter((b) => Date.parse(b.ts) >= lockMs), done, nowMs, cfg);
 
-  const launchFile = path.join(dir, 'launch.json');
-  const launchCache = readJson<Record<string, LaunchFeatures>>(launchFile) ?? {};
-  const radarLaunch = readLaunchCache(p4Dir(stateDir));
-  const fresh: Omit<SnRow, 'prevHash' | 'hash'>[] = [];
+  const launchFile = path.join(dir, 'launch-sn2.json');
+  const launchCache = readJson<Record<string, SnLaunch>>(launchFile) ?? {};
+  const fresh: Sn2Row[] = [];
   const base = (b: BuyRef) => ({ ts: nowIso, rulesVersion: cfg.version, book: b.book, buyTs: b.ts, buyHash: b.buyHash, mint: b.mint, symbol: b.symbol });
+  const empty = { snipersBoughtPct: null, snipersHeldPct: null, sniperWallets: null, snipersHolding: null };
 
   for (const b of plan.expired) {
-    fresh.push({ ...base(b), snipersPct: null, sniperWallets: null, snipersHolding: null, bundlersPct: null, launchPool: null, lagMinutes: null, late: true, why: `not read within ${cfg.giveUpHours}h of the buy`, fearGreed });
+    fresh.push({ ...base(b), ...empty, launchPool: null, launchAt: null, lagMinutes: null, late: true, why: `not read within ${cfg.giveUpHours}h of the buy`, fearGreed });
   }
 
   for (const r of plan.reads) {
     try {
-      calls += 1;
-      const pools = poolsFrom(await client.get(`/onchain/networks/solana/tokens/${r.mint}/pools`));
-      let launch: LaunchFeatures | undefined = launchCache[r.mint];
-      const fromRadar = radarLaunch[r.mint];
-      if (!launch && fromRadar && (!fromRadar.measured || fromRadar.sniperAddresses)) launch = fromRadar;
-      if (!launch && pools.oldest) {
-        const created = Date.parse(pools.oldest.createdAt);
-        const end = Math.min(created + cfg.launch.windowSeconds * 1000, nowMs);
-        calls += 1;
-        const page = parseTradeItems(
-          await client.get(`/onchain/networks/solana/pools/${pools.oldest.address}/trades/range`, { from: toRangeMinute(new Date(created).toISOString()), to: toRangeMinute(new Date(end).toISOString()) }),
-        );
-        launch = launchFeatures(page, pools.oldest.createdAt, pools.oldest.address, cfg.launch, nowIso);
+      let launch = launchCache[r.mint];
+      if (!launch) {
+        const got = await readLaunch(client, r.mint, cfg, nowIso);
+        calls += got.calls;
+        launch = got.launch;
         launchCache[r.mint] = launch;
       }
-      const exclude = new Set<string>([...POOL_PROGRAM_HOLDER_EXCLUSIONS, ...pools.addresses, ...r.buys.map((b) => b.pool).filter((p): p is string => !!p)]);
-      let why: string;
-      let pills = null;
-      if (!launch) why = 'oldest pool not found';
-      else if (!launch.measured) why = `launch not measured: ${launch.why}`;
-      else {
+      let m: SnipersMeasure | null = null;
+      if (launch.complete) {
         calls += 1;
-        const holders = parseHolders40(await client.get(`/onchain/networks/solana/tokens/${r.mint}/top_holders`, { holders: String(cfg.holders) }), exclude);
-        pills = pillsFor(launch, holders, nowIso);
-        why = `launch snipers in the top ${cfg.holders} holders now`;
+        const holders = holdersWithAmounts(await client.get(`/onchain/networks/solana/tokens/${r.mint}/top_holders`, { holders: String(cfg.holders) }));
+        const exclude = new Set<string>([...POOL_PROGRAM_HOLDER_EXCLUSIONS, ...[launch.launchPool, launch.migratedPool, ...r.buys.map((b) => b.pool)].filter((p): p is string => !!p)]);
+        m = measureSnipers(launch, holders, exclude);
       }
+      const why = !launch.complete ? `launch not measured: ${launch.why}` : m && m.heldPct === null ? 'supply unknown from the holder read' : launch.why;
       for (const b of r.buys) {
         const lag = Math.max(0, Math.round((nowMs - Date.parse(b.ts)) / 60_000));
         fresh.push({
           ...base(b),
-          snipersPct: pills?.snipersPct ?? null,
-          sniperWallets: launch?.measured ? (launch.sniperAddresses?.length ?? launch.sniperWallets) : null,
-          snipersHolding: pills?.snipersHolding ?? null,
-          bundlersPct: pills?.bundlersPct ?? null,
-          launchPool: launch?.pool ?? null,
+          snipersBoughtPct: m?.boughtPct ?? null,
+          snipersHeldPct: m?.heldPct ?? null,
+          sniperWallets: launch.complete ? Object.keys(launch.bought).length : null,
+          snipersHolding: m ? m.snipersHolding : null,
+          launchPool: launch.launchPool,
+          launchAt: launch.launchAt,
           lagMinutes: lag,
           late: lag > cfg.lateAfterMinutes,
           why,
@@ -216,18 +211,21 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     configHash: sha256,
     lockedAt: lockAt,
     generatedAt: nowIso,
-    note: 'Measurement only; no rule or book reads it. Reassessed after 30 rugs; under 30 it reads too early to call.',
+    note: 'Measurement only; no rule or book reads it. Snipers bought at launch % and still held % are assessed at about 30 rugs over all books and baselines; under 30 it reads too early to call. Still held % is a floor (top 40 holders).',
     rows: all.length,
-    measured: all.filter((r) => r.snipersPct !== null).length,
-    byBook: snSummary(all),
+    measured: all.filter((r) => 'snipersHeldPct' in r && r.snipersHeldPct !== null).length,
+    byBook: sn2Summary(all.filter((r): r is Sn2Row & Chained => r.rulesVersion === cfg.version)),
     fearGreed,
     tip,
     lastAnchor: lastAnchor ? { at: lastAnchor.anchoredAt, tx: lastAnchor.memoTx } : null,
-    recent: all.slice(-40).map((r) => ({ book: r.book, buyTs: r.buyTs, mint: r.mint, symbol: r.symbol, snipersPct: r.snipersPct, bundlersPct: r.bundlersPct, lagMinutes: r.lagMinutes, late: r.late, why: r.why })),
+    recent: all
+      .filter((r): r is Sn2Row & Chained => r.rulesVersion === cfg.version)
+      .slice(-40)
+      .map((r) => ({ book: r.book, buyTs: r.buyTs, mint: r.mint, symbol: r.symbol, snipersBoughtPct: r.snipersBoughtPct, snipersHeldPct: r.snipersHeldPct, lagMinutes: r.lagMinutes, late: r.late, why: r.why })),
   });
   const logged = new Set(all.map((r) => buyKey({ book: r.book, ts: r.buyTs, mint: r.mint })));
-  const waiting = buys.filter((b) => !logged.has(buyKey(b))).length;
-  console.log(`snipers log: ${calls} CoinGecko calls, ${added.length} row(s) added (${added.filter((r) => r.snipersPct !== null).length} with a value), ${waiting} buy(s) wait for the next run`);
+  const waiting = buys.filter((b) => Date.parse(b.ts) >= lockMs && !logged.has(buyKey(b))).length;
+  console.log(`snipers log: ${calls} CoinGecko calls, ${added.length} row(s) added (${added.filter((r) => r.snipersHeldPct !== null).length} with a value), ${waiting} buy(s) wait for the next run`);
   return 0;
 }
 

@@ -24,6 +24,10 @@ export interface Pills {
   snipersHolding: number | null;
   bundlersHolding: number | null;
   at: string;
+  /** Snipers log sn2 reading: snipersPct is a floor (top 40 holders), shown as ">= x%". */
+  snipersFloor?: boolean;
+  snipersBoughtPct?: number | null;
+  snipersMethod?: string;
 }
 
 const r1 = (x: number) => Math.round(x * 10) / 10;

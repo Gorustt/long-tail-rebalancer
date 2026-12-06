@@ -14,7 +14,7 @@
  * Exits 0 without sending when no devnet keypair is configured.
  */
 import { SM_CONFIG_PATH, loadSmConfig } from '../smartmoney/sm1';
-import { SNIPERS_CONFIG_PATH, loadSnipersConfig } from '../portfolio/snipers-log';
+import { SNIPERS_CONFIG_PATH, SNIPERS_SN1_PATH, loadSnipersConfig } from '../portfolio/snipers-log';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Connection } from '@solana/web3.js';
@@ -137,7 +137,9 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Smart Money sm1 (2026-12-06, owner approved 15:12 UTC): signal only; nothing is read or logged until this is locked.
   const sm = loadSmConfig(path.join(process.cwd(), SM_CONFIG_PATH));
   // Snipers log sn1 (2026-12-06, owner decision 15:57 UTC): a measurement only; nothing is read or logged until this is locked.
-  const sn = loadSnipersConfig(path.join(process.cwd(), SNIPERS_CONFIG_PATH));
+  const sn = loadSnipersConfig(path.join(process.cwd(), SNIPERS_SN1_PATH));
+  // Snipers log sn2 (2026-12-06, owner approved 16:52 UTC): launch pool reading, bought and still held %; only buys after this lock.
+  const sn2 = loadSnipersConfig(path.join(process.cwd(), SNIPERS_CONFIG_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
@@ -162,6 +164,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: ra.cfg.version, hash: ra.sha256, memo: memoFor('rug-alarm', ra.cfg.version, ra.sha256) },
     { version: sm.cfg.version, hash: sm.sha256, memo: memoFor('smart-money', sm.cfg.version, sm.sha256) },
     { version: sn.cfg.version, hash: sn.sha256, memo: memoFor('snipers', sn.cfg.version, sn.sha256) },
+    { version: sn2.cfg.version, hash: sn2.sha256, memo: memoFor('snipers', sn2.cfg.version, sn2.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   // Rule changes (owner decisions in config/rule-changes.json): a row once the new version is locked.
