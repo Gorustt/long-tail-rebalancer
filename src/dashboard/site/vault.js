@@ -263,8 +263,8 @@
     var inTok = rows.reduce(function (t, r) { return t + (isNum(r.valueUsd) ? r.valueUsd : 0); }, 0);
     var tot = isNum(cashTot) ? rd(cashTot + inTok, 2) : null;
     var nm = typeof symFn === 'function' ? symFn : function (r) { return r.sym || short(r.mint); };
-    var pos = rows.length ? '<div class="vw-pos"><div class="foot big-l">Your paper buys · ' + usd(rd(inTok, 2)) + ' in tokens</div>' + rows.map(function (r) {
-      return '<button type="button" class="trow" data-vt="pos" data-mint="' + esc(r.mint) + '"><span class="vw-ic">' + esc(String(nm(r)).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?') + '</span><div class="tmid"><div class="tsym">' + esc(nm(r)) + '</div><div class="tsub">Cost ' + usd(r.costUsd) + (r.live ? '' : ' · price at buy') + '</div>' + (typeof noteFn === 'function' && noteFn(r) ? '<div class="tsub vw-plan">' + esc(noteFn(r)) + '</div>' : '') + '</div>' +
+    var pos = rows.length ? '<div class="vw-pos"><div class="foot big-l">Manual paper buys · ' + usd(rd(inTok, 2)) + ' in tokens</div>' + rows.map(function (r) {
+      return '<button type="button" class="trow" data-vt="pos" data-mint="' + esc(r.mint) + '"><span class="vw-ic">' + esc(String(nm(r)).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?') + '</span><div class="tmid"><div class="tsym">' + esc(nm(r)) + ' <span class="vw-man">Manual</span></div><div class="tsub">Cost ' + usd(r.costUsd) + (r.live ? '' : ' · price at buy') + '</div>' + (typeof noteFn === 'function' && noteFn(r) ? '<div class="tsub vw-plan">' + esc(noteFn(r)) + '</div>' : '') + '</div>' +
         '<div class="tr"><b class="mono">' + usd(r.valueUsd) + '</b><small class="mono ' + (isNum(r.pnlPct) ? (r.pnlPct < 0 ? 'dn' : r.pnlPct > 0 ? 'up' : '') : '') + '">' + (isNum(r.pnlPct) ? (r.pnlPct > 0 ? '+' : r.pnlPct < 0 ? '−' : '') + Math.abs(r.pnlPct).toFixed(1) + '%' : '—') + '</small></div></button>';
     }).join('') + '</div>' : '';
     var row = function (asset, sub) {

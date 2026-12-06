@@ -642,14 +642,14 @@
     var mint = t.mint, amt = PB.amt;
     fetch(API + '/api/quote?side=buy&mint=' + encodeURIComponent(mint) + '&usd=' + amt, { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); }).then(function (res) {
       PB.busy = false;
-      if (!res.ok) { PB.err = quoteErr(res.j.error, nameOf(t)); return; }
+      if (!res.ok) { PB.err = quoteErr(res.j.error, nameOf(t), 'buy'); return; }
       var out = V.applyPaperBuy(V.load(), res.j, nameOf(t), new Date().toISOString());
       if (!out.ok) { PB.err = out.error; return; }
       V.save(out.acct); vaultDraw();
       var tok = Number(res.j.outRaw) * (1 - V.FEE_BPS / 10000) / Math.pow(10, res.j.decimals);
       PB.done = { usd: amt, tokens: tok, fill: tok > 0 ? amt / tok : null, impactPct: out.trade.impactPct, feeUsd: out.trade.feeUsd };
       toast('Paper buy: ' + dollars(amt) + ' of ' + nameOf(t) + '. In Wallet → Guardian.');
-    }, function () { PB.busy = false; PB.err = quoteErr('', nameOf(t)); }).then(function () { if (PB.mint === mint && $('sheet').className.indexOf('on') >= 0) openToken(mint); });
+    }, function () { PB.busy = false; PB.err = quoteErr('', nameOf(t), 'buy'); }).then(function () { if (PB.mint === mint && $('sheet').className.indexOf('on') >= 0) openToken(mint); });
   }
 
   /* ---------- token detail ---------- */
@@ -759,10 +759,15 @@
   /* ---------- Open position sheet (position.js): every sell here is simulated ---------- */
   var PS = window.GuardianPosition;
   var OP = { p: null, open: false, busy: null };
-  function quoteErr(code, sym) {
-    if (code === 'NO_ROUTE') return 'Jupiter found no route to sell ' + sym + ' right now.';
-    if (code === 'RATE_LIMITED') return 'Too many quotes this minute. Try again shortly.';
-    return 'No Jupiter quote right now. Try again shortly.';
+  function quoteErr(code, sym, side) {
+    var act = side === 'buy' ? 'buy' : 'sell';
+    if (code === 'NO_ROUTE') return 'No paper ' + act + ': Jupiter found no route to ' + act + ' ' + sym + ' right now.';
+    if (code === 'RATE_LIMITED' || code === 'QUOTA_BRAKE') return 'No paper ' + act + ': too many quotes this minute. Try again shortly.';
+    if (code === 'BAD_AMOUNT') return 'No paper ' + act + ': the amount is outside $1 to $1,000.';
+    if (code === 'BAD_MINT') return 'No paper ' + act + ': the token address was not readable.';
+    if (code === 'QUOTE_UNAVAILABLE' || code === 'UPSTREAM_UNAVAILABLE') return 'No paper ' + act + ': Jupiter did not answer. Try again shortly.';
+    if (code === 'ORIGIN_NOT_ALLOWED' || code === 'NOT_CONFIGURED') return 'No paper ' + act + ': the live bridge is not set up for this page.';
+    return 'No paper ' + act + ': no Jupiter quote right now' + (code ? ' (' + code + ')' : '') + '. Try again shortly.';
   }
   function opDraw() {
     if (!OP.p) return;
