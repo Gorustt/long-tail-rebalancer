@@ -310,7 +310,7 @@ export function agentFacts(pf, agent, activity) {
   if (g) {
     lines.push(`Practice money: ${usd(g.equityUsd)} now, started at ${usd(pf.startUsd)} (${pct(g.changePct)}), ${usd(pf.stakeUsd)} per trade`);
     lines.push(`Closed trades: ${g.closedCount || (g.closed || []).length} (under 30 is too early to call a win rate)`);
-    for (const o of (g.open || []).slice(0, 5)) lines.push(`Holding now: ${o.symbol} worth ${usd(o.valueUsd)} (${pct(o.pnlPct)}), bought ${o.entryAt}`);
+    for (const o of (g.open || []).slice(0, 10)) lines.push(`Holding now: ${o.symbol} worth ${usd(o.valueUsd)} (${pct(o.pnlPct)}), bought ${o.entryAt}`);
     for (const c of (g.closed || []).slice(-5)) lines.push(`Sold: ${c.symbol} at ${c.at}, ${c.pnlUsd < 0 ? '-' : '+'}${usd(Math.abs(c.pnlUsd))}, reason: ${c.reason}`);
     const t = pf.books.trending;
     if (t) lines.push(`Comparison book that buys every trending token: ${usd(t.equityUsd)} (${pct(t.changePct)})`);
