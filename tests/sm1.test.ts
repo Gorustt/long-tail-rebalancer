@@ -195,6 +195,8 @@ test('signal clusters: 2+ proven wallets in 2 hours; one wallet, old buys, unpro
   assert.equal(c.length, 1);
   assert.deepEqual(c[0].wallets, [W1, W2]);
   assert.equal(c[0].buyUsd, 600);
+  assert.deepEqual(c[0].byWallet.find((w) => w.wallet === W1), { wallet: W1, buyUsd: 400, buys: 2 });
+  assert.deepEqual(c[0].byWallet.find((w) => w.wallet === W2), { wallet: W2, buyUsd: 200, buys: 1 });
   assert.equal(findClusters([buy('a', W1, now - 3 * H), buy('c', W2, now - 30 * 60_000)], proven, new Map(), now, cfg).length, 0);
   assert.equal(findClusters([buy('a', W1, now - H), buy('c', W3, now - H)], proven, new Map(), now, cfg).length, 0);
   assert.equal(findClusters(trades, proven, new Map([[MINT, now - 23 * H]]), now, cfg).length, 0);
