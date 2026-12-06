@@ -109,5 +109,48 @@ test('practice: the card escapes names and shows the try button, positions and s
   const busy = P.html(b, P.valueOf(b, {}), null, 'sell:' + M + ':50');
   assert.match(busy, /Quoting…/);
   assert.match(busy, /disabled/);
-  assert.match(P.buyChips(M, 'QI', 60, null), /data-usd="100" data-sym="QI" disabled/, 'a buy bigger than cash is off');
+  assert.match(P.buyChips(M, 'QI', { ...P.newBook(NOW), cashUsd: 60 }, null, { state: 'on' }), /data-usd="100" data-sym="QI" disabled/, 'a buy bigger than cash is off');
+});
+
+test('practice brakes: max per trade, max open tokens, pause, and the daily loss limit with resume', () => {
+  let b = P.newBook(NOW);
+  assert.deepEqual(b.rails, { maxTradeUsd: 100, maxOpen: 5, dailyLossUsd: 100, paused: false, resumeDay: null });
+  assert.equal(P.checkBuy(b, M, 100, NOW, 0), null);
+  b = P.setRail(b, 'maxTradeUsd', 50);
+  assert.match(P.checkBuy(b, M, 100, NOW, 0), /Over your max per trade \(\$50\)/);
+  assert.equal(P.setRail(b, 'maxTradeUsd', 77), b, 'a value not offered is ignored');
+  b = P.setRail(b, 'maxOpen', 3);
+  for (const m of ['A', 'B', 'C']) b.pos[m.repeat(32)] = { mint: m.repeat(32), sym: m, raw: '1', dec: 0, costUsd: 1, boughtAt: NOW, lastPrice: 1, lastAt: NOW };
+  assert.match(P.checkBuy(b, M, 25, NOW, 0), /already hold 3 tokens/);
+  assert.equal(P.checkBuy(b, 'A'.repeat(32), 25, NOW, 0), null, 'adding to a token you hold is fine');
+  b = P.setRail(b, 'paused', true);
+  assert.equal(P.brakeState(b, NOW, 0), 'paused');
+  assert.match(P.checkBuy(b, 'A'.repeat(32), 25, NOW, 0), /^Paused/);
+  b = P.setRail(b, 'paused', false);
+  // Two losing sells today: -$60 and -$45 = -$105, over the $100 limit.
+  b.log = [
+    { at: '2026-12-06T05:00:00.000Z', side: 'sell', pnlUsd: -60 },
+    { at: '2026-12-06T06:00:00.000Z', side: 'sell', pnlUsd: -45 },
+    { at: '2026-12-05T06:00:00.000Z', side: 'sell', pnlUsd: -500 },
+  ];
+  assert.equal(P.pnlToday(b, NOW, 0), -105);
+  assert.equal(P.brakeState(b, NOW, 0), 'halted');
+  assert.match(P.checkBuy(b, 'A'.repeat(32), 25, NOW, 0), /Daily loss limit hit \(−\$105\.00 today, limit \$100\)/);
+  // In Jakarta (UTC+7) 05:00Z and 06:00Z are still 6 Dec; 5 Dec 06:00Z is 5 Dec 13:00.
+  assert.equal(P.pnlToday(b, NOW, 420), -105);
+  const resumed = P.setRail(b, 'resume', true, NOW, 0);
+  assert.equal(P.brakeState(resumed, NOW, 0), 'on');
+  assert.equal(P.brakeState(resumed, '2026-12-07T07:00:00.000Z', 0), 'on', 'a new day starts clean');
+  const blocked = P.logBlocked(b, M, 'QI', 25, 'Paused', NOW);
+  assert.equal(blocked.log[0].side, 'blocked');
+  const card = P.html(blocked, P.valueOf(blocked, {}), null, null, { state: 'halted', pnlToday: -105 });
+  assert.match(card, /Daily loss limit hit\. Buys are off until you resume\. <button type="button" class="lnk" data-pt="resume">Resume for today/);
+  assert.match(card, /Blocked: buy \$25\.00 of QI/);
+  assert.match(card, /sold today −\$105\.00/);
+  // Saved brakes survive a reload; odd values fall back to the defaults.
+  const back = P.parse(JSON.stringify({ ...P.newBook(NOW), rails: { maxTradeUsd: 25, maxOpen: 99, paused: true } }), NOW);
+  assert.deepEqual(back.rails, { maxTradeUsd: 25, maxOpen: 5, dailyLossUsd: 100, paused: true, resumeDay: null });
+  // Buy chips over the max per trade, or while paused, are off.
+  assert.match(P.buyChips(M, 'QI', P.setRail(P.newBook(NOW), 'maxTradeUsd', 50), null, { state: 'on' }), /data-usd="100" data-sym="QI" disabled/);
+  assert.match(P.buyChips(M, 'QI', P.newBook(NOW), null, { state: 'paused' }), /Paused in My portfolio/);
 });

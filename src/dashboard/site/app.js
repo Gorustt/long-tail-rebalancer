@@ -562,7 +562,7 @@
     var line = function (x) { return '<li>' + esc(minus(x.text || x)) + (x.source ? ' <span class="foot">' + esc(x.source) + '</span>' : '') + '</li>'; };
     var ex = t.exit && t.exit.sizes.length ? '<details><summary>Honeypot check</summary><div class="in mono">' + t.exit.sizes.map(function (s) { return dollars(s[0]) + ' → ' + dollars(s[1]); }).join(' · ') + '<div class="foot">Jupiter sell quotes, quote only, nothing signed' + (t.exit.at ? ', ' + ago(t.exit.at) : '') + '.</div></div></details>' : '';
     var pb = PB && pbook();
-    sheet(tokenCard(t, { noMore: true }) + (pb && API ? (shown(t).v === 'Avoid' || shown(t).v === 'Get out' ? '<p class="foot" style="margin:0 0 10px">Guardian says ' + esc(shown(t).v) + ', so practice buys of this token are off.</p>' : PB.buyChips(t.mint, nameOf(t), pb.cashUsd, P.busy)) : '') +
+    sheet(tokenCard(t, { noMore: true }) + (pb && API ? (shown(t).v === 'Avoid' || shown(t).v === 'Get out' ? '<p class="foot" style="margin:0 0 10px">Guardian says ' + esc(shown(t).v) + ', so practice buys of this token are off.</p>' : PB.buyChips(t.mint, nameOf(t), pb, P.busy, pctx(pb))) : '') +
       '<div class="card"><details open><summary>Why ' + esc(shown(t).v) + '?</summary><div class="in">' + esc(t.why) + '. ' + (t.whyLong && t.whyLong !== t.why ? esc(cap(t.whyLong)) + '. ' : '') + 'Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ' · Upside ' + (isNum(t.up) ? Math.round(t.up) : '—') + ' (' + NAMES[S.preset] + ' needs ' + CFG[S.preset].safetyMin + ' and ' + CFG[S.preset].opportunityMin + ').' +
       ((b.reds || []).length ? '<p><b>Red flags</b></p><ul>' + b.reds.map(line).join('') + '</ul>' : '') + ((b.greens || []).length ? '<p><b>Good signs</b></p><ul>' + b.greens.map(line).join('') + '</ul>' : '') + '</div></details>' + ex +
       ((b.watch || []).length ? '<details><summary>What Watch looks for</summary><div class="in"><ul>' + b.watch.map(line).join('') + '</ul></div></details>' : '') +
@@ -686,10 +686,12 @@
     }, function () { /* keep the last price */ });
   }
   function ptryList() { return D.T.map(function (t) { return { mint: t.mint, sym: nameOf(t), label: shown(t).v, rank: t.rank }; }); }
+  function poff() { return -new Date().getTimezoneOffset(); }
+  function pctx(b) { var now = new Date().toISOString(); return { state: PB.brakeState(b, now, poff()), pnlToday: PB.pnlToday(b, now, poff()) }; }
   function practice() {
     var el = $('practice-root'), b = pbook();
     if (!el || !b) return;
-    el.innerHTML = PB.html(b, PB.valueOf(b, pprices()), PB.pickTry(ptryList()), P.busy);
+    el.innerHTML = PB.html(b, PB.valueOf(b, pprices()), PB.pickTry(ptryList()), P.busy, pctx(b));
     pextra();
   }
   function quoteErr(code, side, sym) {
@@ -703,6 +705,12 @@
   function ptrade(btn) {
     var b = pbook(), kind = btn.getAttribute('data-pt');
     if (!b || P.busy) return;
+    if (kind === 'pause' || kind === 'resume') {
+      var nb = kind === 'pause' ? PB.setRail(b, 'paused', !(b.rails && b.rails.paused)) : PB.setRail(b, 'resume', true, new Date().toISOString(), poff());
+      psave(nb); practice();
+      toast(kind === 'resume' ? 'Buys are back on for today.' : nb.rails.paused ? 'Paused: My portfolio makes no buys until you resume. Sells still work.' : 'Buys are on again.');
+      return;
+    }
     if (kind === 'reset') {
       if (window.confirm('Start My portfolio over with $1,000? Your practice trades on this device are cleared.')) { psave(PB.newBook(new Date().toISOString())); practice(); toast('My portfolio starts over with $1,000.'); }
       return;
@@ -712,7 +720,8 @@
     if (side === 'buy') {
       var amt = Number(btn.getAttribute('data-usd'));
       sym = btn.getAttribute('data-sym') || short(mint);
-      if (amt > b.cashUsd) { toast('Not enough practice cash for that buy.'); return; }
+      var why = PB.checkBuy(b, mint, amt, new Date().toISOString(), poff());
+      if (why) { psave(PB.logBlocked(b, mint, sym, amt, why, new Date().toISOString())); practice(); toast('Blocked: ' + why); return; }
       qs = 'side=buy&mint=' + encodeURIComponent(mint) + '&usd=' + amt;
       P.busy = 'buy:' + mint + ':' + amt;
     } else {
@@ -851,6 +860,13 @@
       var box = d.querySelector('.in'), q = d.getAttribute('data-aiq');
       bridgeChat(q).then(function (b) { box.innerHTML = md(b.answer) + aiNote(b); }, function () { box.innerHTML = '<p class="foot">Live AI is busy right now. The card above is Guardian\'s own answer.</p>'; });
     }, true);
+    document.addEventListener('change', function (e) {
+      var r = e.target.closest && e.target.closest('[data-rail]');
+      var b = r && pbook();
+      if (!b) return;
+      psave(PB.setRail(b, r.getAttribute('data-rail'), Number(r.value)));
+      practice();
+    });
     addEventListener('resize', fit);
   }
   function exitTemplate() {
