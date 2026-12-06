@@ -243,3 +243,32 @@ test('wallet: My wallet rows are plain (no in/out advice) and escape names', () 
   assert.match(al, /Guardian Watch/);
   assert.ok(!al.includes('data-gw="holdings"'));
 });
+
+test('wallet: My wallet from the bridge keeps tokens over $1, drops SOL and stablecoins, adds MC, and rows tap open', () => {
+  const H = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'wallet.js')) as { walletFromBridge: (a: string, b: unknown, m: unknown, now: string) => any; holdingsListHtml: (d: unknown, sample: boolean, tap?: boolean) => string };
+  const A = '4xbeoxDPTUeiaAvt5afxNtLHPYqUW7Xb3X4sK8sMvCqQ';
+  const T1 = '67fexaAq6t4eLbSQQKPpz5RTJ6stwX2vhM2B7pTopump';
+  const T2 = '2668KYZnQVN8aPjCscNPc95xmbxBvZNmD7K9iXKfxshk';
+  const bal = { data: { attributes: { networks: [{ last_updated_at: '2026-12-06T07:21:30Z' }], balances: [
+    { address: '11111111111111111111111111111111', token_type: 'native', symbol: 'SOL', value_usd: '4906' },
+    { address: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', token_type: 'spl', symbol: 'USDC', value_usd: '500' },
+    { address: T2, token_type: 'spl', symbol: 'PQSB', name: 'Practical Quantum Safe Bitcoin', decimals: 6, balance: '36350131.065314', balance_raw: '36350131065314', price_usd: '0.0000312', value_usd: '1135.07' },
+    { address: T1, token_type: 'spl', symbol: 'MSTR', name: 'Musk Strategy', decimals: 6, balance: '59125561.845208', balance_raw: '59125561845208', price_usd: '0.0000306', value_usd: '1811.40' },
+    { address: 'DustDustDustDustDustDustDustDustDust1111111', token_type: 'spl', symbol: 'DUST', value_usd: '0.4' },
+  ] } } };
+  const multi = { data: [{ attributes: { address: T1, market_cap_usd: null, fdv_usd: '25904.9', image_url: 'https://assets.geckoterminal.com/x' } }, { attributes: { address: T2, market_cap_usd: '31000', fdv_usd: '40000', image_url: 'https://evil.example/x.png' } }] };
+  const d = H.walletFromBridge(A, bal, multi, '2026-12-06T07:30:00Z');
+  assert.deepEqual(d.holdings.map((h: any) => h.symbol), ['MSTR', 'PQSB'], 'biggest first; SOL, USDC and dust left out');
+  assert.deepEqual(d.leftOut, { dust: 1, stable: 1, beyondMax: 0 });
+  assert.equal(d.holdings[0].mc, 25904.9, 'FDV when CoinGecko has no MC');
+  assert.equal(d.holdings[1].mc, 31000);
+  assert.equal(d.holdings[0].balanceRaw, '59125561845208');
+  assert.equal(d.holdings[0].decimals, 6);
+  const html = H.holdingsListHtml(d, false, true);
+  assert.match(html, /<button type="button" class="gw-row gw-plain" data-gwp="0">/);
+  assert.match(html, /MC \$25\.9k/);
+  assert.match(html, /Tap a token to see the position/);
+  assert.ok(!html.includes('evil.example'), 'only CoinGecko logos');
+  assert.ok(!/<button/.test(H.holdingsListHtml(d, false)), 'rows are plain text when nothing can open them');
+  assert.equal(H.walletFromBridge(A, { data: {} }, null, 'x'), null);
+});

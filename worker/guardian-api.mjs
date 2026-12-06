@@ -8,6 +8,8 @@
  *   GET  /api/health      which parts are on, and the CoinGecko quota brake
  *   GET  /api/cg/<path>   read-only CoinGecko onchain calls, Solana only,
  *                         from an allowlist of the endpoints Guardian uses
+ *                         (My wallet reads a pasted wallet's balances and its
+ *                         trades in one token: read only, nothing signed)
  *   POST /api/chat        live AI chat, answered from Guardian's saved radar
  *   GET  /api/quote       a Jupiter quote for a practice buy or sell (USDC side),
  *                         quote only: no taker, no transaction, nothing signed
@@ -39,8 +41,12 @@ export const CG_ROUTES = [
   { re: new RegExp(`^${NET}/new_pools$`), heavy: true },
   { re: /^\/onchain\/search\/pools$/, heavy: false, search: true },
   { re: new RegExp(`^/onchain/simple/networks/solana/token_price/(${B58}(?:,${B58}){0,29})$`), heavy: false },
+  { re: new RegExp(`^${NET}/tokens/multi/(${B58}(?:,${B58}){0,29})$`), heavy: false },
+  // My wallet (read only): a wallet's Solana balances, and its trades in one token for the Open position sheet.
+  { re: new RegExp(`^/onchain/wallets/(${B58})/balances$`), heavy: false, wallet: true },
+  { re: new RegExp(`^${NET}/wallets/(${B58})/trades$`), heavy: true },
 ];
-const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 'currency', 'token', 'before_timestamp', 'holders', 'days', 'trade_volume_in_usd_greater_than', 'include_pnl_details', 'traders', 'sort']);
+const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 'currency', 'token', 'before_timestamp', 'holders', 'days', 'trade_volume_in_usd_greater_than', 'include_pnl_details', 'traders', 'sort', 'networks', 'per_page', 'token_type', 'value_usd_min']);
 
 /**
  * Check one /api/cg request. Returns the upstream path and query, or an
@@ -57,9 +63,11 @@ export function cgRoute(path, searchParams) {
     if (hit.search && k === 'network' && v === 'solana') { q.push([k, v]); continue; }
     if (hit.search && (k === 'query' || k === 'network')) return { error: 'BAD_QUERY' };
     if (!CG_PARAMS.has(k) || !/^[A-Za-z0-9_,.:-]{1,64}$/.test(v)) return { error: 'BAD_QUERY' };
+    if (k === 'networks' && v !== 'solana') return { error: 'BAD_QUERY' };
     q.push([k, v]);
   }
   if (hit.search && !(q.some(([k]) => k === 'query') && q.some(([k]) => k === 'network'))) return { error: 'BAD_QUERY' };
+  if (hit.wallet && !q.some(([k]) => k === 'networks')) return { error: 'BAD_QUERY' };
   q.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const qs = q.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
   return { path: p, query: qs, heavy: hit.heavy };

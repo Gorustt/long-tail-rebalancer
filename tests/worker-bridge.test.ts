@@ -42,6 +42,14 @@ test('cgRoute: allowlisted Solana onchain paths pass, others are refused', async
   assert.equal(cgRoute(`/onchain/networks/solana/pools/${MINT}/ohlcv/minute`, new URLSearchParams()).heavy, true);
   assert.equal(cgRoute('/onchain/networks/eth/trending_pools', new URLSearchParams()).error, 'NOT_ALLOWED');
   assert.equal(cgRoute('/onchain/wallets/abc/pnl', new URLSearchParams()).error, 'NOT_ALLOWED');
+  // My wallet: balances on Solana only, trades in one token, tokens multi for MC.
+  assert.equal(cgRoute(`/onchain/wallets/${MINT}/balances`, new URLSearchParams('networks=solana&per_page=50&token_type=non_native&value_usd_min=1')).query, 'networks=solana&per_page=50&token_type=non_native&value_usd_min=1');
+  assert.equal(cgRoute(`/onchain/wallets/${MINT}/balances`, new URLSearchParams('networks=eth')).error, 'BAD_QUERY');
+  assert.equal(cgRoute(`/onchain/wallets/${MINT}/balances`, new URLSearchParams()).error, 'BAD_QUERY', 'networks=solana is required');
+  assert.equal(cgRoute(`/onchain/wallets/${MINT}/pnl`, new URLSearchParams('networks=solana')).error, 'NOT_ALLOWED');
+  assert.equal(cgRoute(`/onchain/networks/solana/wallets/${MINT}/trades`, new URLSearchParams(`token=${MINT}&per_page=300`)).heavy, true);
+  assert.equal(cgRoute(`/onchain/networks/eth/wallets/${MINT}/trades`, new URLSearchParams()).error, 'NOT_ALLOWED');
+  assert.equal(cgRoute(`/onchain/networks/solana/tokens/multi/${MINT},${MINT}`, new URLSearchParams()).heavy, false);
   assert.equal(cgRoute('/coins/bitcoin', new URLSearchParams()).error, 'NOT_ALLOWED');
   assert.equal(cgRoute('/onchain/networks/solana/tokens/notamint/info', new URLSearchParams()).error, 'NOT_ALLOWED');
   assert.equal(cgRoute('/onchain/networks/solana/trending_pools', new URLSearchParams('x_cg_pro_api_key=abc')).error, 'BAD_QUERY');

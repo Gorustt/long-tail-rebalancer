@@ -34,7 +34,7 @@ test('position: a Guardian position shows invested, balance and PNL from the boo
   assert.match(h, /Balance \(197\.00K QI\)/);
   assert.match(h, /−\$3\.47/);
   assert.match(h, /−3\.47%/);
-  assert.match(h, /\$100\.00<\/span> \/ <span class="dn">\$0\.00/);
+  assert.match(h, /Invested \/ Sold<\/small><b class="mono">\$100\.00 \/ \$0\.00/);
   assert.match(h, /Share PNL/);
   assert.match(h, /data-ps="open"/);
   assert.match(h, /take profit/, 'Guardian positions show the exit plan');
@@ -56,4 +56,47 @@ test('position: sell sizes in raw units, and the simulated toast takes fees off'
   assert.equal(PS.sellText({ usd: 48.84, impactPct: 0.4 }, 50, 'QI'), 'Simulated: selling 50% of QI gets about $48.11 after $0.73 fees (price impact 0.4%). Nothing traded.');
   assert.equal(PS.sellText({ usd: 0 }, 50, 'QI'), null);
   assert.match(PS.shareText({ sym: 'QI', pnlPct: -3.47, pnlUsd: -3.47, investedUsd: 100 }), /^Guardian AI paper trade: QI −3\.47% \(−\$3\.47\) on \$100\.00 invested\. Simulation only/);
+});
+
+test('position: a real-wallet token adds up its buys and sells from CoinGecko wallet trades', () => {
+  const W = '4xbeoxDPTUeiaAvt5afxNtLHPYqUW7Xb3X4sK8sMvCqQ';
+  const h = { mint: M, symbol: 'MSTR', name: 'Musk Strategy', imageUrl: null, mc: 25_904, valueUsd: 1500, priceUsd: 0.0000254, balance: 59125561.845208, balanceRaw: '59125561845208', decimals: 6 };
+  const loading = PS.fromWallet(h, null);
+  assert.equal(loading.loading, true);
+  assert.equal(loading.pnlUsd, null);
+  assert.match(PS.sheetHtml(loading, {}), /Reading this wallet's trades in MSTR/);
+  const trades = [
+    { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: M, volume_in_usd: '1000' } },
+    { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: M, volume_in_usd: '300.5' } },
+    { attributes: { kind: 'sell', from_token_address: M, to_token_address: 'SOL', volume_in_usd: '325' } },
+    { attributes: { kind: 'buy', from_token_address: 'SOL', to_token_address: 'OTHER', volume_in_usd: '99' } },
+  ];
+  const p = PS.fromWallet(h, trades, true);
+  assert.equal(p.book, 'wallet');
+  assert.equal(p.buys, 2);
+  assert.equal(p.sells, 1);
+  assert.equal(p.investedUsd, 1300.5);
+  assert.equal(p.soldUsd, 325);
+  assert.equal(p.pnlUsd, 524.5, '1500 held + 325 sold - 1300.50 in');
+  assert.equal(p.pnlPct, 40.33);
+  const html = PS.sheetHtml(p, { open: true });
+  assert.match(html, /\+\$524\.50/);
+  assert.match(html, /Your real wallet, read only/);
+  assert.match(html, /latest 300 trades/);
+  assert.match(html, /your wallet stays as it is/);
+  assert.ok(!html.includes('take profit'), 'Guardian\'s exit plan is only on Guardian tokens');
+  // Came in by transfer: nothing invested, no PNL %.
+  const gift = PS.fromWallet(h, []);
+  assert.equal(gift.investedUsd, 0);
+  assert.equal(gift.pnlPct, null);
+  assert.match(PS.sheetHtml(gift, {}), /came in by transfer/);
+  assert.match(PS.sheetHtml(PS.fromWallet(h, false), {}), /Could not read this wallet's trades/);
+  assert.match(PS.shareText(p), /^MSTR PNL \+\$524\.50 \(\+40\.33%\)/);
+  // Exact raw shares of the balance for the simulated sell.
+  assert.equal(PS.sellRawOf('59125561845208', 25), '14781390461302');
+  assert.equal(PS.sellRawOf('59125561845208', 100), '59125561845208');
+  assert.equal(PS.sellRawOf('3', 25), null);
+  assert.equal(PS.sellRawOf('12x', 50), null);
+  assert.equal(PS.sellRawOf('100', 33), null);
+  void W;
 });
