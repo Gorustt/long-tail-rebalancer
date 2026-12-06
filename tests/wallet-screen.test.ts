@@ -224,15 +224,22 @@ test('pop-up: one small line, no buttons, no sell quote box', () => {
   assert.ok(!html.includes('<button') && !html.includes('Selling'));
 });
 
-test('wallet: holdings list shows the status, a Why? tap and escapes names', () => {
-  const H = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'wallet.js')) as { holdingsListHtml: (d: unknown, sample: boolean) => string };
+test('wallet: My wallet rows are plain (no in/out advice) and escape names', () => {
+  const H = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'wallet.js')) as { holdingsListHtml: (d: unknown, sample: boolean) => string; render: (w: unknown, part?: string) => string };
   const html = H.holdingsListHtml({
     at: '2026-12-05T18:00:00.000Z', address: MINT, leftOut: { beyondMax: 0 }, lockTx: 'abc',
     holdings: [{ mint: MINT, symbol: '<b>X</b>', valueUsd: 120, result: { status: 'TAKE_PROFIT', verdict: 'Take profit: you are well up and the run is losing steam.', reasons: [{ text: 'You are up 150% on your average buy price', call: 'GET /onchain/wallets/{address}/pnl' }], notChecked: [] } }],
   }, true);
-  assert.match(html, /Take profit/);
-  assert.match(html, /data-gw-why="0"/);
-  assert.match(html, /up 150%/);
+  assert.match(html, /\$120/);
+  assert.match(html, /data-gwp="0"/);
+  assert.ok(!/Take profit|Get out|Careful|data-gw-why|Sell on Jupiter/.test(html), 'no verdict, Why? or sell link on a wallet row');
   assert.ok(!html.includes('<b>X</b>'));
-  assert.match(html, /cluster=devnet/);
+  // My wallet holds only the wallet card; the Alerts page holds every Watch call.
+  const w = { rulesVersion: 'w1', chainOk: true, targets: [], alerts: [], anchors: [] };
+  const mine = H.render(w, 'wallet');
+  assert.match(mine, /data-gw="holdings"/);
+  assert.ok(!mine.includes('Guardian Watch'));
+  const al = H.render(w, 'alerts');
+  assert.match(al, /Guardian Watch/);
+  assert.ok(!al.includes('data-gw="holdings"'));
 });

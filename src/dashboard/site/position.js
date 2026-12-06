@@ -1,0 +1,116 @@
+/* Open position sheet: what you see when you tap a token in a wallet.
+ *
+ * MC, PNL ($ and %), balance, invested / sold, buys / sells, and two
+ * buttons: Share PNL and Sell position. Sell position offers 25%, 50% or
+ * 100%, priced from a live Jupiter quote through the Guardian bridge.
+ * Every sell here is SIMULATED: a quote only, no transaction is built,
+ * signed or sent, and nothing in the wallet changes.
+ *
+ * Pure functions are exported for the tests; app.js does the fetching
+ * and the clicks. Simulation only, not financial advice.
+ */
+(function (root) {
+  'use strict';
+
+  var COST_PCT = 1.5; // fees a side, the same as Guardian's practice book (config/portfolio.json)
+  var SELL_PCTS = [25, 50, 100];
+  // Guardian's locked exit rules (config/portfolio.json, pf1); a test keeps these equal to the config.
+  var EXIT = { takeProfitPct: 100, stopLossPct: -40, poolDropPct: -50, maxHoldHours: 24 };
+  var MAX_OPEN = 8;
+
+  function isNum(x) { return typeof x === 'number' && isFinite(x); }
+  function round2(n) { return Math.round(n * 100) / 100; }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function usd(v, cents) {
+    if (!isNum(v)) return '—';
+    var a = Math.abs(v), s = v < 0 ? '−$' : '$';
+    if (!cents && a >= 1e9) return s + (a / 1e9).toFixed(2) + 'B';
+    if (!cents && a >= 1e6) return s + (a / 1e6).toFixed(2) + 'M';
+    if (!cents && a >= 1e4) return s + (a / 1e3).toFixed(1) + 'K';
+    if (a >= 0.01 || a === 0) return s + a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return s + a.toPrecision(3);
+  }
+  function signed(v) { return isNum(v) ? (v > 0 ? '+' : '') + usd(v, true) : '—'; }
+  function pct(v) {
+    if (!isNum(v)) return '—';
+    var a = Math.abs(v);
+    return (v > 0 ? '+' : v < 0 ? '−' : '') + (a >= 100 ? Math.round(a).toLocaleString('en-US') : a.toFixed(2)) + '%';
+  }
+  function amount(n) {
+    if (!isNum(n)) return '—';
+    var a = Math.abs(n);
+    if (a >= 1e9) return (n / 1e9).toFixed(2) + 'B';
+    if (a >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (a >= 1e3) return (n / 1e3).toFixed(2) + 'K';
+    return a >= 1 ? n.toFixed(2) : n.toPrecision(3);
+  }
+
+  /** One of Guardian's open positions as the sheet shows it. */
+  function fromGuardian(o, stakeUsd, tok) {
+    if (!o || !isNum(o.entryPrice) || o.entryPrice <= 0 || !isNum(stakeUsd)) return null;
+    var t = tok || {};
+    var qty = (stakeUsd * (1 - COST_PCT / 100)) / o.entryPrice;
+    var value = isNum(o.valueUsd) ? o.valueUsd : null;
+    var pnlUsd = value === null ? null : round2(value - stakeUsd);
+    return {
+      book: 'guardian', mint: o.mint, sym: t.sym || o.symbol || null, name: t.name || null, img: t.img || null,
+      mc: isNum(t.mc) ? t.mc : null, priceUsd: isNum(o.priceUsd) ? o.priceUsd : null, qty: qty, valueUsd: value,
+      pnlUsd: pnlUsd, pnlPct: isNum(o.pnlPct) ? o.pnlPct : null, investedUsd: stakeUsd, soldUsd: 0, buys: 1, sells: 0, since: o.entryAt || null
+    };
+  }
+
+  /** Raw units to sell: pct of qty tokens, at dec decimals. A string, or null when nothing is left to sell. */
+  function sellRaw(qty, dec, pctSold) {
+    if (!isNum(qty) || qty <= 0 || !(Number.isInteger(dec) && dec >= 0 && dec <= 18) || SELL_PCTS.indexOf(pctSold) < 0) return null;
+    var units = Math.floor(qty * Math.pow(10, dec) * pctSold / 100);
+    if (!(units >= 1)) return null;
+    var s = BigInt(units).toString();
+    return s.length > 30 ? null : s;
+  }
+
+  /** The one-line toast for a simulated sell from a /api/quote answer. */
+  function sellText(q, pctSold, sym) {
+    if (!q || !isNum(q.usd) || q.usd <= 0) return null;
+    var fee = round2(q.usd * COST_PCT / 100), net = round2(q.usd - fee);
+    return 'Simulated: selling ' + pctSold + '% of ' + sym + ' gets about ' + usd(net, true) + ' after ' + usd(fee, true) + ' fees' +
+      (isNum(q.impactPct) ? ' (price impact ' + q.impactPct + '%)' : '') + '. Nothing traded.';
+  }
+
+  function shareText(p) {
+    return 'Guardian AI paper trade: ' + (p.sym || 'token') + ' ' + pct(p.pnlPct) + ' (' + signed(p.pnlUsd) + ') on ' + usd(p.investedUsd, true) +
+      ' invested. Simulation only, not financial advice.';
+  }
+
+  function exitPlan() {
+    return 'Guardian sells at +' + EXIT.takeProfitPct + '% (take profit), at ' + String(EXIT.stopLossPct).replace('-', '−') + '% (stop loss), if liquidity falls ' +
+      Math.abs(EXIT.poolDropPct) + '% or Watch says get out, and after ' + EXIT.maxHoldHours + ' h at most. Locked on Solana devnet.';
+  }
+
+  /**
+   * The sheet. opts: { avatar: html, busy: 'sell:<pct>' or null, open: true when the sell row is shown }.
+   */
+  function sheetHtml(p, opts) {
+    var o = opts || {};
+    var cls = function (v) { return isNum(v) ? (v < 0 ? 'dn' : v > 0 ? 'up' : '') : ''; };
+    var head = '<div class="op-hd"><b>Open position</b><span class="op-mc"><small>MC</small> <b class="mono">' + usd(p.mc) + '</b></span></div>';
+    var who = '<div class="op-who">' + (o.avatar || '') + '<div class="op-nm"><b>' + esc(p.sym || '—') + '</b>' + (p.name && p.name !== p.sym ? '<small>' + esc(p.name) + '</small>' : '') + '</div></div>';
+    var grid = '<div class="op-grid">' +
+      '<div><small>PNL</small><b class="mono ' + cls(p.pnlUsd) + '">' + signed(p.pnlUsd) + '</b> <span class="chg ' + cls(p.pnlPct) + '">' + pct(p.pnlPct) + '</span></div>' +
+      '<div><small>Balance (' + amount(p.qty) + ' ' + esc(p.sym || '') + ')</small><b class="mono">' + usd(p.valueUsd, true) + '</b></div>' +
+      '<div><small>Invested / Sold</small><b class="mono"><span class="up">' + usd(p.investedUsd, true) + '</span> / <span class="dn">' + usd(p.soldUsd, true) + '</span></b></div>' +
+      '<div><small>Buys / Sells</small><b class="mono">' + (isNum(p.buys) ? p.buys : '—') + ' / ' + (isNum(p.sells) ? p.sells : '—') + '</b></div></div>';
+    var plan = p.book === 'guardian' ? '<p class="op-plan">' + esc(exitPlan()) + '</p>' : '';
+    var sell = o.open ? '<div class="op-sell">' + SELL_PCTS.map(function (k) {
+      var b = o.busy === 'sell:' + k;
+      return '<button type="button" class="pbtn" data-ps="sell" data-pct="' + k + '"' + (o.busy ? ' disabled' : '') + '>' + (b ? 'Quoting…' : 'Sell ' + k + '%') + '</button>';
+    }).join('') + '</div><p class="op-note">Simulated sell: a live Jupiter quote with ' + COST_PCT + '% fees taken off. No transaction, nothing signed, the position stays.</p>' : '';
+    var acts = '<div class="op-acts"><button type="button" class="pbtn" data-ps="share">Share PNL</button><button type="button" class="pbtn op-red" data-ps="open" aria-expanded="' + (o.open ? 'true' : 'false') + '">Sell position</button></div>';
+    return '<div class="op" data-ps-mint="' + esc(p.mint) + '">' + head + who + grid + plan + acts + sell + '</div>';
+  }
+
+  var api = { COST_PCT: COST_PCT, EXIT: EXIT, MAX_OPEN: MAX_OPEN, SELL_PCTS: SELL_PCTS, fromGuardian: fromGuardian, sellRaw: sellRaw, sellText: sellText, shareText: shareText, exitPlan: exitPlan, sheetHtml: sheetHtml, esc: esc };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.GuardianPosition = api;
+})(typeof window !== 'undefined' ? window : this);

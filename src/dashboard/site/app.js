@@ -432,7 +432,7 @@
     if (!g) return '<p>' + L('My practice book isn\'t readable right now.', 'Buku latihanku belum bisa dibaca sekarang.') + '</p>';
     var n = g.closedCount || g.closed.length;
     return '<p class="lead">' + esc(L('My practice money is at ' + dollars(g.equityUsd) + ' (' + pct(g.changePct) + ' from ' + dollars(D.pf.startUsd) + ').', 'Uang latihanku sekarang ' + dollars(g.equityUsd) + ' (' + pct(g.changePct) + ' dari ' + dollars(D.pf.startUsd) + ').')) + '</p>' +
-      '<p>' + esc(L(n + ' of ' + MIN_N + ' closed trades so far, too early to call.', n + ' dari ' + MIN_N + ' trade selesai, masih terlalu awal untuk menilai.')) + '</p><button type="button" class="lnk" data-go="watch">' + L('Open Portfolio →', 'Buka Portfolio →') + '</button>';
+      '<p>' + esc(L(n + ' of ' + MIN_N + ' closed trades so far, too early to call.', n + ' dari ' + MIN_N + ' trade selesai, masih terlalu awal untuk menilai.')) + '</p><button type="button" class="lnk" data-go="watch">' + L('Open Wallet →', 'Buka Wallet →') + '</button>';
   }
   function bestAnswer(id) {
     var L = function (en, idn) { return id ? idn : en; };
@@ -453,7 +453,7 @@
   function exitHelp(id) {
     var L = function (en, idn) { return id ? idn : en; };
     var held = D.pf && D.pf.books.guardian.open;
-    return '<p class="lead">' + esc(L('Paste the token\'s contract address, or check your whole wallet in Portfolio.', 'Tempel contract address token-nya, atau cek seluruh wallet di Portfolio.')) + '</p>' +
+    return '<p class="lead">' + esc(L('Paste the token\'s contract address, or check your whole wallet in Wallet.', 'Tempel contract address token-nya, atau cek seluruh wallet di Wallet.')) + '</p>' +
       (held && held.length ? '<p>' + esc(L('I hold ' + held.map(function (o) { return symOf(o.symbol, o.mint); }).join(', ') + ' right now.', 'Sekarang aku pegang ' + held.map(function (o) { return symOf(o.symbol, o.mint); }).join(', ') + '.')) + '</p>' : '') +
       '<button type="button" class="lnk" data-go="watch" data-seg="me">' + L('Check my wallet →', 'Cek wallet-ku →') + '</button>';
   }
@@ -561,8 +561,7 @@
     var b = t.brief || {};
     var line = function (x) { return '<li>' + esc(minus(x.text || x)) + (x.source ? ' <span class="foot">' + esc(x.source) + '</span>' : '') + '</li>'; };
     var ex = t.exit && t.exit.sizes.length ? '<details><summary>Honeypot check</summary><div class="in mono">' + t.exit.sizes.map(function (s) { return dollars(s[0]) + ' → ' + dollars(s[1]); }).join(' · ') + '<div class="foot">Jupiter sell quotes, quote only, nothing signed' + (t.exit.at ? ', ' + ago(t.exit.at) : '') + '.</div></div></details>' : '';
-    var pb = PB && pbook();
-    sheet(tokenCard(t, { noMore: true }) + (pb && API ? (shown(t).v === 'Avoid' || shown(t).v === 'Get out' ? '<p class="foot" style="margin:0 0 10px">Guardian says ' + esc(shown(t).v) + ', so practice buys of this token are off.</p>' : PB.buyChips(t.mint, nameOf(t), pb, P.busy, pctx(pb))) : '') +
+    sheet(tokenCard(t, { noMore: true }) +
       '<div class="card"><details open><summary>Why ' + esc(shown(t).v) + '?</summary><div class="in">' + esc(t.why) + '. ' + (t.whyLong && t.whyLong !== t.why ? esc(cap(t.whyLong)) + '. ' : '') + 'Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ' · Upside ' + (isNum(t.up) ? Math.round(t.up) : '—') + ' (' + NAMES[S.preset] + ' needs ' + CFG[S.preset].safetyMin + ' and ' + CFG[S.preset].opportunityMin + ').' +
       ((b.reds || []).length ? '<p><b>Red flags</b></p><ul>' + b.reds.map(line).join('') + '</ul>' : '') + ((b.greens || []).length ? '<p><b>Good signs</b></p><ul>' + b.greens.map(line).join('') + '</ul>' : '') + '</div></details>' + ex +
       ((b.watch || []).length ? '<details><summary>What Watch looks for</summary><div class="in"><ul>' + b.watch.map(line).join('') + '</ul></div></details>' : '') +
@@ -621,7 +620,7 @@
     if (!D.pf) { $('tv').textContent = '—'; $('plist').innerHTML = '<div class="empty">My practice book isn\'t readable right now.</div>'; return; }
     var g = D.pf.books.guardian, start = D.pf.startUsd;
     $('tv').textContent = dollars(g.equityUsd);
-    $('tchg').innerHTML = '<span class="mono ' + (g.changePct < 0 ? 'dn' : 'up') + '">' + money(g.equityUsd - start) + '</span> <span class="chg ' + (g.changePct < 0 ? 'dn' : 'up') + '">' + pct(g.changePct) + '</span> <span class="foot">since the ' + dollars(start) + ' start</span>';
+    $('tchg').innerHTML = '<span class="mono ' + (g.changePct < 0 ? 'dn' : 'up') + '">' + money(g.equityUsd - start) + '</span> <span class="chg ' + (g.changePct < 0 ? 'dn' : 'up') + '">' + pct(g.changePct) + '</span> <span class="foot">since the ' + dollars(start) + ' start · cash ' + dollars(g.cashUsd) + '</span>';
     var ra = rugsAvoided();
     $('ps1').textContent = 'Rugs avoided ' + (isNum(ra) ? ra : '—');
     $('ps1').title = 'Tokens I refused that rugged within 6 hours, plus tokens I sold before they rugged';
@@ -639,7 +638,7 @@
     var lists = {
       pos: g.open.map(function (o) {
         var tk = D.by[o.mint] || { mint: o.mint, sym: o.symbol };
-        return '<div class="trow">' + avatar(tk, 'timg Enter') + '<div class="tmid"><div class="tsym">' + esc(symOf(o.symbol, o.mint)) + '</div><div class="tsub">Bought ' + when(o.entryAt) + '</div></div><div class="tr"><b class="mono">' + dollars(o.valueUsd) + '</b><small class="' + (o.pnlPct < 0 ? 'dn' : 'up') + '">' + pct(o.pnlPct) + '</small></div></div>';
+        return '<button type="button" class="trow" data-gp="' + esc(o.mint) + '">' + avatar(tk, 'timg') + '<div class="tmid"><div class="tsym">' + esc(D.by[o.mint] ? nameOf(tk) : symOf(o.symbol, o.mint)) + '</div><div class="tsub">MC ' + (isNum(tk.mc) ? usd(tk.mc) : '—') + '</div></div><div class="tr"><b class="mono">' + dollars(o.valueUsd) + '</b><small class="' + (o.pnlPct < 0 ? 'dn' : 'up') + '">' + pct(o.pnlPct) + '</small></div></button>';
       }).join('') || '<div class="empty">Nothing open.</div>',
       his: g.closed.map(function (c) {
         return '<div class="trow"><div class="tmid"><div class="tsym">' + esc(symOf(c.symbol, c.mint)) + '</div><div class="tsub">' + esc(goneText(c.reason)) + '</div></div><div class="tr"><b class="mono ' + (c.pnlUsd < 0 ? 'dn' : 'up') + '">' + money(c.pnlUsd) + '</b><small>' + hhmm(c.at) + '</small></div></div>';
@@ -649,100 +648,71 @@
     var showP = function (k) { [].forEach.call($('ptabs').children, function (b) { b.className = b.getAttribute('data-p') === k ? 'on' : ''; }); $('plist').innerHTML = lists[k]; };
     $('ptabs').onclick = function (e) { var b = e.target.closest('[data-p]'); if (b) showP(b.getAttribute('data-p')); };
     showP('pos');
+    $('glim').textContent = 'Guardian\'s limits: ' + dollars(D.pf.stakeUsd) + ' a trade, up to ' + (PS ? PS.MAX_OPEN : 8) + ' open, one buy per token. Tap a token to see the position.';
     $('alerts').innerHTML = D.alerts.map(alertRow).join('') || '<div class="empty">No Watch alert right now.</div>';
   }
   function seg(k) {
     [].forEach.call($('pseg').children, function (x) { x.className = x.getAttribute('data-s') === k ? 'on' : ''; });
     ['g', 'me', 'al'].forEach(function (z) { $('ps-' + z).hidden = z !== k; });
-    if (k === 'me') practice();
-    if (k === 'me' && !seg.mounted && window.GuardianWallet && typeof window.GuardianWallet.mount === 'function') { seg.mounted = true; window.GuardianWallet.mount($('watch-root'), get); }
+    var GW = window.GuardianWallet;
+    if (!GW || typeof GW.mount !== 'function') return;
+    seg.on = seg.on || {};
+    if (k === 'me' && !seg.on.me) { seg.on.me = true; GW.mount($('wallet-root'), get, { part: 'wallet' }); }
+    if (k === 'al' && !seg.on.al) { seg.on.al = true; GW.mount($('watch-root'), get, { part: 'alerts' }); }
   }
 
-  /* ---------- My portfolio: practice book on this device (practice.js) ---------- */
-  var PB = window.GuardianPractice;
-  var P = { book: null, busy: null, extra: {}, extraAt: 0 };
-  function pbook() {
-    if (!P.book && PB) P.book = PB.parse(store('practice') || '', new Date().toISOString());
-    return P.book;
-  }
-  function psave(b) { P.book = b; store('practice', JSON.stringify(b)); }
-  function pprices() {
-    var m = {};
-    D.T.forEach(function (t) { if (isNum(t.raw.priceUsd)) m[t.mint] = t.raw.priceUsd; });
-    Object.keys(P.extra).forEach(function (k) { if (!isNum(m[k])) m[k] = P.extra[k]; });
-    return m;
-  }
-  /* Held tokens that left the radar: one CoinGecko price read through the bridge, at most every 2 minutes. */
-  function pextra() {
-    var b = pbook();
-    if (!b || !API || Date.now() - P.extraAt < 120000) return;
-    var miss = Object.keys(b.pos).filter(function (k) { return !D.by[k]; }).slice(0, 30);
-    if (!miss.length) return;
-    P.extraAt = Date.now();
-    fetchJSON(API + '/api/cg/onchain/simple/networks/solana/token_price/' + miss.join(','), 8000).then(function (j) {
-      var tp = j && j.data && j.data.attributes && j.data.attributes.token_prices || {};
-      Object.keys(tp).forEach(function (k) { var v = Number(tp[k]); if (v > 0) P.extra[k] = v; });
-      practice();
-    }, function () { /* keep the last price */ });
-  }
-  function ptryList() { return D.T.map(function (t) { return { mint: t.mint, sym: nameOf(t), label: shown(t).v, rank: t.rank }; }); }
-  function poff() { return -new Date().getTimezoneOffset(); }
-  function pctx(b) { var now = new Date().toISOString(); return { state: PB.brakeState(b, now, poff()), pnlToday: PB.pnlToday(b, now, poff()) }; }
-  function practice() {
-    var el = $('practice-root'), b = pbook();
-    if (!el || !b) return;
-    el.innerHTML = PB.html(b, PB.valueOf(b, pprices()), PB.pickTry(ptryList()), P.busy, pctx(b));
-    pextra();
-  }
-  function quoteErr(code, side, sym) {
-    if (code === 'NO_ROUTE') return 'Jupiter found no route to ' + side + ' ' + sym + ' right now, so nothing was ' + (side === 'buy' ? 'bought' : 'sold') + '.';
+  /* ---------- Open position sheet (position.js): every sell here is simulated ---------- */
+  var PS = window.GuardianPosition;
+  var OP = { p: null, open: false, busy: null };
+  function quoteErr(code, sym) {
+    if (code === 'NO_ROUTE') return 'Jupiter found no route to sell ' + sym + ' right now.';
     if (code === 'RATE_LIMITED') return 'Too many quotes this minute. Try again shortly.';
-    return 'No Jupiter quote right now, so nothing was ' + (side === 'buy' ? 'bought' : 'sold') + '. Try again shortly.';
+    return 'No Jupiter quote right now. Try again shortly.';
   }
-  function pquote(qs) {
-    return fetch(API + '/api/quote?' + qs, { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); });
+  function opDraw() {
+    if (!OP.p) return;
+    var t = D.by[OP.p.mint] || { mint: OP.p.mint, sym: OP.p.sym, img: OP.p.img };
+    sheet(PS.sheetHtml(OP.p, { avatar: avatar(t, 'av'), open: OP.open, busy: OP.busy }) +
+      '<p class="foot" style="margin-top:10px">Data by CoinGecko API · quotes by Jupiter. Simulation only, not financial advice.</p>');
   }
-  function ptrade(btn) {
-    var b = pbook(), kind = btn.getAttribute('data-pt');
-    if (!b || P.busy) return;
-    if (kind === 'pause' || kind === 'resume') {
-      var nb = kind === 'pause' ? PB.setRail(b, 'paused', !(b.rails && b.rails.paused)) : PB.setRail(b, 'resume', true, new Date().toISOString(), poff());
-      psave(nb); practice();
-      toast(kind === 'resume' ? 'Buys are back on for today.' : nb.rails.paused ? 'Paused: My portfolio makes no buys until you resume. Sells still work.' : 'Buys are on again.');
-      return;
-    }
-    if (kind === 'reset') {
-      if (window.confirm('Start My portfolio over with $1,000? Your practice trades on this device are cleared.')) { psave(PB.newBook(new Date().toISOString())); practice(); toast('My portfolio starts over with $1,000.'); }
-      return;
-    }
-    if (!API) { toast('Practice trades need the live bridge, which is not set up here.'); return; }
-    var mint = btn.getAttribute('data-mint'), side = kind, qs, sym, pct = Number(btn.getAttribute('data-pct'));
-    if (side === 'buy') {
-      var amt = Number(btn.getAttribute('data-usd'));
-      sym = btn.getAttribute('data-sym') || short(mint);
-      var why = PB.checkBuy(b, mint, amt, new Date().toISOString(), poff());
-      if (why) { psave(PB.logBlocked(b, mint, sym, amt, why, new Date().toISOString())); practice(); toast('Blocked: ' + why); return; }
-      qs = 'side=buy&mint=' + encodeURIComponent(mint) + '&usd=' + amt;
-      P.busy = 'buy:' + mint + ':' + amt;
-    } else {
-      var pos = b.pos[mint], raw = pos && PB.sellRaw(pos.raw, pct);
-      if (!raw) return;
-      sym = pos.sym;
-      qs = 'side=sell&mint=' + encodeURIComponent(mint) + '&raw=' + raw;
-      P.busy = 'sell:' + mint + ':' + pct;
-    }
-    btn.textContent = 'Getting a Jupiter quote…';
-    practice();
-    pquote(qs).then(function (res) {
-      P.busy = null;
-      if (!res.ok) { toast(quoteErr(res.j.error, side, sym)); practice(); return; }
-      var out = side === 'buy' ? PB.applyBuy(pbook(), res.j, sym, new Date().toISOString()) : PB.applySell(pbook(), res.j, new Date().toISOString());
-      if (!out.ok) { toast(out.error); practice(); return; }
-      psave(out.book);
-      toast(PB.tradeText(out.trade));
-      if (side === 'buy') { closeSheet(); go('watch'); seg('me'); }
-      practice();
-    }, function () { P.busy = null; toast(quoteErr('', side, sym)); practice(); });
+  function openPos(p) {
+    if (!PS || !p) return;
+    OP.p = p; OP.open = false; OP.busy = null;
+    opDraw();
+  }
+  function openGuardianPos(mint) {
+    var g = D.pf && D.pf.books.guardian, o = g && g.open.filter(function (x) { return x.mint === mint; })[0];
+    if (!o) return;
+    var t = D.by[mint] || {};
+    openPos(PS.fromGuardian(o, D.pf.stakeUsd, { sym: t.sym ? nameOf(t) : symOf(o.symbol, o.mint), name: t.raw && t.raw.name, img: t.img, mc: t.mc }));
+  }
+  function opShare() {
+    var txt = PS.shareText(OP.p);
+    if (navigator.share) { navigator.share({ text: txt }).catch(function () { /* closed */ }); return; }
+    var done = function () { toast('PNL copied. Paste it anywhere.'); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, function () { toast(txt); });
+    else toast(txt);
+  }
+  /* Decimals from CoinGecko through the bridge, then a Jupiter sell quote: nothing is signed or sent. */
+  function opSell(pct) {
+    var p = OP.p;
+    if (!p || OP.busy) return;
+    if (!API) { toast('Simulated sells need the live bridge, which is not set up here.'); return; }
+    OP.busy = 'sell:' + pct; opDraw();
+    var stop = function (msg) { OP.busy = null; opDraw(); toast(msg); };
+    var dec = isNum(p.decimals) ? Promise.resolve(p.decimals) : fetchJSON(API + '/api/cg/onchain/networks/solana/tokens/' + p.mint, 8000).then(function (j) {
+      var d = j && j.data && j.data.attributes && j.data.attributes.decimals;
+      return Number.isInteger(d) ? d : null;
+    });
+    dec.then(function (d) {
+      var raw = PS.sellRaw(p.qty, d, pct);
+      if (!raw) return stop('Could not size this sell right now. Try again shortly.');
+      p.decimals = d;
+      return fetch(API + '/api/quote?side=sell&mint=' + encodeURIComponent(p.mint) + '&raw=' + raw, { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); }).then(function (res) {
+        if (!res.ok) return stop(quoteErr(res.j.error, p.sym));
+        stop(PS.sellText(res.j, pct, p.sym) || quoteErr('', p.sym));
+      });
+    }).catch(function () { stop(quoteErr('', p.sym)); });
   }
 
   /* ---------- header: status, more ---------- */
@@ -790,7 +760,7 @@
     var row = function (l, v) { return '<div class="mrow"><div>' + l + '</div><span class="v">' + v + '</span></div>'; };
     sheet('<h2>Settings</h2><div class="card">' + row('Market data', 'CoinGecko API (Analyst plan), key kept on the server') + row('Data as of', lc ? esc(when(lc)) : '—') + row('Live AI chat', br && br.chat ? 'On' : 'Off, answers use saved data') +
       row('Chat limit', '300 questions a day for everyone, 6 a minute') + row('Time zone', esc(TZ)) + '</div>' +
-      '<div class="card"><div class="mrow"><div>My strategy<small>changes the verdicts you see</small></div><span class="v">' + NAMES[S.preset] + '</span></div><button type="button" class="mrow" id="reset-local"><div>Clear this device\'s saved choices<small>strategy, notifications, watched tokens, My portfolio</small></div></button></div>' +
+      '<div class="card"><div class="mrow"><div>My strategy<small>changes the verdicts you see</small></div><span class="v">' + NAMES[S.preset] + '</span></div><button type="button" class="mrow" id="reset-local"><div>Clear this device\'s saved choices<small>strategy, notifications, watched tokens</small></div></button></div>' +
       '<p class="foot" style="margin-top:10px">Data by CoinGecko API. Simulation only, not financial advice.</p>');
   }
   function notifyTick() {
@@ -829,8 +799,16 @@
     $('scrim').addEventListener('click', closeSheet);
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
     document.addEventListener('click', function (e) {
-      var pt = e.target.closest('[data-pt]');
-      if (pt) { e.preventDefault(); if (!pt.disabled) ptrade(pt); return; }
+      var ps = e.target.closest('[data-ps]');
+      if (ps) {
+        e.preventDefault();
+        if (ps.disabled) return;
+        var k = ps.getAttribute('data-ps');
+        if (k === 'open') { OP.open = !OP.open; opDraw(); } else if (k === 'share') opShare(); else if (k === 'sell') opSell(Number(ps.getAttribute('data-pct')));
+        return;
+      }
+      var gp = e.target.closest('[data-gp]');
+      if (gp) { openGuardianPos(gp.getAttribute('data-gp')); return; }
       var q = e.target.closest('[data-q]');
       if (q) { e.preventDefault(); ask(q.getAttribute('data-q')); return; }
       var tk = e.target.closest('[data-tok]');
@@ -860,13 +838,6 @@
       var box = d.querySelector('.in'), q = d.getAttribute('data-aiq');
       bridgeChat(q).then(function (b) { box.innerHTML = md(b.answer) + aiNote(b); }, function () { box.innerHTML = '<p class="foot">Live AI is busy right now. The card above is Guardian\'s own answer.</p>'; });
     }, true);
-    document.addEventListener('change', function (e) {
-      var r = e.target.closest && e.target.closest('[data-rail]');
-      var b = r && pbook();
-      if (!b) return;
-      psave(PB.setRail(b, r.getAttribute('data-rail'), Number(r.value)));
-      practice();
-    });
     addEventListener('resize', fit);
   }
   function exitTemplate() {
@@ -877,7 +848,7 @@
     var s = $('cat-exit-t'); if (s) s.textContent = q;
   }
   function render() {
-    build(); header(); exitTemplate(); carousel(); radar(); agent(); portfolio(); practice(); notifyTick();
+    build(); header(); exitTemplate(); carousel(); radar(); agent(); portfolio(); notifyTick();
   }
   function load() {
     return Promise.all(FILES.map(function (f) { return get(f).then(function (j) { D.raw[f] = j; }, function () { D.raw[f] = null; }); })).then(render);
