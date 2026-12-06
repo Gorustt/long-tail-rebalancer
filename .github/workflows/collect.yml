@@ -252,7 +252,7 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
           rm -f "$KEYFILE"
 
-      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy, Holdings, Token-2022, deployer, entry-guard and strategy-books rules (once per version)
+      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy, Holdings, Token-2022, deployer, entry-guard and strategy-books rules (once per version), plus the rule change log
         if: steps.data.outputs.ok == 'true'
         env:
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
@@ -437,7 +437,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers signals holders books; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers signals holders books rule-changes; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"

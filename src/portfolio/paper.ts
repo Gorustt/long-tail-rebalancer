@@ -11,10 +11,10 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-/** pf2 (2026-12-05): no entry after a Watch get-out or a recent Guardian exit. */
-export const PORTFOLIO_CONFIG_PATH = 'config/portfolio-pf2.json';
-/** pf1 stays as written; it keeps running until pf2 is locked on devnet. */
-export const PORTFOLIO_PREV_CONFIG_PATH = 'config/portfolio.json';
+/** pf3 (2026-12-06): half sold at +50%, the rest on a 25% trailing stop; no +100% take profit. */
+export const PORTFOLIO_CONFIG_PATH = 'config/portfolio-pf3.json';
+/** pf2 stays as written; it keeps running until pf3 is locked on devnet. */
+export const PORTFOLIO_PREV_CONFIG_PATH = 'config/portfolio-pf2.json';
 export const GENESIS = '0'.repeat(64);
 
 export type BookName = 'guardian' | 'trending';
@@ -38,7 +38,19 @@ export interface PortfolioConfig {
     };
     trending: { trendingOnly: boolean };
   };
-  exit: { stopLossPct: number; takeProfitPct: number; poolDropPct: number; maxHoldHours: number; maxStaleHours: number };
+  exit: {
+    stopLossPct: number;
+    /** pf1, pf2: sell everything at this gain. pf3 has none. */
+    takeProfitPct?: number;
+    /** pf3: sell halfShare of the position once, at this gain. */
+    takeHalfPct?: number;
+    halfShare?: number;
+    /** pf3: after the half sale, sell the rest when the price falls this much from its high since the buy. */
+    trailingPct?: number;
+    poolDropPct: number;
+    maxHoldHours: number;
+    maxStaleHours: number;
+  };
 }
 
 export function loadPortfolioConfig(filePath: string): { cfg: PortfolioConfig; sha256: string } {
@@ -49,19 +61,20 @@ export function loadPortfolioConfig(filePath: string): { cfg: PortfolioConfig; s
 export interface TradeRow {
   ts: string;
   book: BookName;
-  kind: 'buy' | 'sell';
+  /** 'half' (pf3): part of a position sold, the rest stays open. A 'sell' closes the position. */
+  kind: 'buy' | 'half' | 'sell';
   mint: string;
   symbol: string | null;
   /** Market price read (before costs). */
   priceUsd: number;
-  /** Tokens bought, or sold (the whole position). */
+  /** Tokens bought, or sold (the half, or all that is left). */
   qty: number;
   /** Cash out for a buy (the stake), cash in for a sell (after costs). */
   usd: number;
   /** Pool money at the read, when known. */
   poolUsd: number | null;
   reason: string;
-  /** On a sell: profit after costs against the stake. */
+  /** On a sell: profit after costs against the stake, the half sale included. */
   pnlUsd?: number;
   stale?: boolean;
   rulesVersion: string;
@@ -137,6 +150,9 @@ export interface Position {
   qty: number;
   stake: number;
   entryPool: number | null;
+  /** pf3: cash already taken out by the half sale (0 before it). */
+  soldUsd: number;
+  halfSold: boolean;
 }
 
 export interface BookState {
@@ -156,7 +172,10 @@ export function replayBooks(rows: TradeRow[], cfg: PortfolioConfig): Record<Book
     if (r.kind === 'buy') {
       b.cash -= r.usd;
       b.bought.add(r.mint);
-      b.open.push({ mint: r.mint, symbol: r.symbol, entryAt: r.ts, entryPrice: r.priceUsd, qty: r.qty, stake: r.usd, entryPool: r.poolUsd });
+      b.open.push({ mint: r.mint, symbol: r.symbol, entryAt: r.ts, entryPrice: r.priceUsd, qty: r.qty, stake: r.usd, entryPool: r.poolUsd, soldUsd: 0, halfSold: false });
+    } else if (r.kind === 'half') {
+      b.cash += r.usd;
+      b.open = b.open.map((p) => (p.mint === r.mint ? { ...p, qty: p.qty - r.qty, soldUsd: p.soldUsd + r.usd, halfSold: true } : p));
     } else {
       b.cash += r.usd;
       b.open = b.open.filter((p) => p.mint !== r.mint);
@@ -196,12 +215,16 @@ export interface RunInputs {
   exitStatus: Record<string, string>;
   /** Last time each open position had a price (from the previous snapshot). */
   lastPriceAt: Record<string, string>;
+  /** pf3: highest price read since the buy, by peakKey (book|mint|entryAt). */
+  peaks?: Record<string, number>;
 }
+
+export const peakKey = (book: BookName, p: { mint: string; entryAt: string }): string => `${book}|${p.mint}|${p.entryAt}`;
 
 const sellUsd = (qty: number, price: number, costPct: number) => qty * price * (1 - costPct / 100);
 
 /** Exit reason for an open position, or null to keep it. First match wins. */
-export function exitReason(p: Position, q: Quote | undefined, inp: RunInputs, cfg: PortfolioConfig): { reason: string; stale?: boolean } | null {
+export function exitReason(p: Position, q: Quote | undefined, inp: RunInputs, cfg: PortfolioConfig, peak?: number): { reason: string; stale?: boolean; half?: boolean } | null {
   const x = cfg.exit;
   const heldH = (inp.nowMs - Date.parse(p.entryAt)) / 3_600_000;
   const alerts = (inp.watchExits[p.mint] ?? []).filter((t) => Date.parse(t) > Date.parse(p.entryAt));
@@ -217,7 +240,14 @@ export function exitReason(p: Position, q: Quote | undefined, inp: RunInputs, cf
   if (p.entryPool && q.poolUsd !== null && (q.poolUsd / p.entryPool - 1) * 100 <= x.poolDropPct) {
     return { reason: `Liquidity fell ${Math.round((q.poolUsd / p.entryPool - 1) * 100)}% since the buy` };
   }
-  if (chg >= x.takeProfitPct) return { reason: `Take profit: price +${Math.round(chg)}% since the buy` };
+  if (typeof x.takeProfitPct === 'number' && chg >= x.takeProfitPct) return { reason: `Take profit: price +${Math.round(chg)}% since the buy` };
+  if (typeof x.takeHalfPct === 'number' && !p.halfSold && chg >= x.takeHalfPct) return { reason: `Sold half: price +${Math.round(chg)}% since the buy`, half: true };
+  if (typeof x.trailingPct === 'number' && p.halfSold) {
+    const high = Math.max(peak ?? p.entryPrice, p.entryPrice);
+    if (q.priceUsd <= high * (1 - x.trailingPct / 100)) {
+      return { reason: `Trailing stop: price fell ${Math.round((1 - q.priceUsd / high) * 100)}% from its high (${chg >= 0 ? '+' : ''}${Math.round(chg)}% since the buy)` };
+    }
+  }
   if (heldH >= x.maxHoldHours) return { reason: `Time limit: held ${x.maxHoldHours} hours` };
   return null;
 }
@@ -272,13 +302,23 @@ export function planRun(rows: TradeRow[], inp: RunInputs, cfg: PortfolioConfig):
     const b = books[book];
     for (const p of b.open) {
       const q = quoteFor(p.mint);
-      const ex = exitReason(p, q, inp, cfg);
-      if (!ex) continue;
       const price = q?.priceUsd ?? null;
+      const stored = inp.peaks?.[peakKey(book, p)];
+      const peak = Math.max(stored ?? p.entryPrice, price ?? 0);
+      const ex = exitReason(p, q, inp, cfg, peak);
+      if (!ex) continue;
       // Stale: sold at the last price the log knows (the entry, if none since).
       const at = price ?? p.entryPrice;
+      if (ex.half) {
+        const qty = p.qty * (cfg.exit.halfShare ?? 0.5);
+        const usd = sellUsd(qty, at, cfg.costPctPerSide);
+        out.push({ ts, book, kind: 'half', mint: p.mint, symbol: p.symbol, priceUsd: at, qty, usd, poolUsd: q?.poolUsd ?? null, reason: ex.reason });
+        b.cash += usd;
+        b.open = b.open.map((o) => (o.mint === p.mint ? { ...o, qty: o.qty - qty, soldUsd: o.soldUsd + usd, halfSold: true } : o));
+        continue;
+      }
       const usd = sellUsd(p.qty, at, cfg.costPctPerSide);
-      out.push({ ts, book, kind: 'sell', mint: p.mint, symbol: p.symbol, priceUsd: at, qty: p.qty, usd, poolUsd: q?.poolUsd ?? null, reason: ex.reason, pnlUsd: usd - p.stake, ...(ex.stale ? { stale: true } : {}) });
+      out.push({ ts, book, kind: 'sell', mint: p.mint, symbol: p.symbol, priceUsd: at, qty: p.qty, usd, poolUsd: q?.poolUsd ?? null, reason: ex.reason, pnlUsd: usd + p.soldUsd - p.stake, ...(ex.stale ? { stale: true } : {}) });
       b.cash += usd;
       b.open = b.open.filter((o) => o.mint !== p.mint);
     }
@@ -294,7 +334,7 @@ export function planRun(rows: TradeRow[], inp: RunInputs, cfg: PortfolioConfig):
       out.push({ ts, book, kind: 'buy', mint: t.mint, symbol: t.symbol, priceUsd: price, qty, usd: cfg.stakeUsd, poolUsd: t.liquidityUsd, reason: why as string });
       b.cash -= cfg.stakeUsd;
       b.bought.add(t.mint);
-      b.open.push({ mint: t.mint, symbol: t.symbol, entryAt: ts, entryPrice: price, qty, stake: cfg.stakeUsd, entryPool: t.liquidityUsd });
+      b.open.push({ mint: t.mint, symbol: t.symbol, entryAt: ts, entryPrice: price, qty, stake: cfg.stakeUsd, entryPool: t.liquidityUsd, soldUsd: 0, halfSold: false });
     }
   }
   return out;
@@ -304,7 +344,8 @@ export interface BookView {
   cashUsd: number;
   equityUsd: number;
   changePct: number;
-  open: { mint: string; symbol: string | null; entryAt: string; entryPrice: number; priceUsd: number | null; valueUsd: number; pnlPct: number | null }[];
+  /** valueUsd is what is left (after the selling cost); soldUsd the cash a half sale already took out; pnlPct counts both. */
+  open: { mint: string; symbol: string | null; entryAt: string; entryPrice: number; priceUsd: number | null; valueUsd: number; soldUsd: number; qty: number; pnlPct: number | null }[];
   closed: { mint: string; symbol: string | null; at: string; reason: string; pnlUsd: number; pnlPct: number; stale?: boolean }[];
   closedCount: number;
   buys: number;
@@ -319,7 +360,7 @@ export function viewBooks(rows: TradeRow[], cfg: PortfolioConfig, priceOf: (mint
     const open = b.open.map((p) => {
       const price = priceOf(p.mint);
       const valueUsd = sellUsd(p.qty, price ?? p.entryPrice, cfg.costPctPerSide);
-      return { mint: p.mint, symbol: p.symbol, entryAt: p.entryAt, entryPrice: p.entryPrice, priceUsd: price, valueUsd, pnlPct: price === null ? null : (valueUsd / p.stake - 1) * 100 };
+      return { mint: p.mint, symbol: p.symbol, entryAt: p.entryAt, entryPrice: p.entryPrice, priceUsd: price, valueUsd, soldUsd: p.soldUsd, qty: p.qty, pnlPct: price === null ? null : ((valueUsd + p.soldUsd) / p.stake - 1) * 100 };
     });
     const equityUsd = b.cash + open.reduce((s, o) => s + o.valueUsd, 0);
     const closed = b.closed
@@ -430,9 +471,10 @@ export function afterExitSummary(state: Record<string, AfterExit>): {
 
 /** One Telegram message for this run's Guardian exits; `esc` makes names safe for Telegram HTML. */
 export function exitAlertText(rows: NewRow[], esc: (s: string | null) => string): string | null {
-  const g = rows.filter((r) => r.book === 'guardian' && r.kind === 'sell');
+  const g = rows.filter((r) => r.book === 'guardian' && (r.kind === 'sell' || r.kind === 'half'));
   if (!g.length) return null;
   const lines = g.map((r) => {
+    if (r.kind === 'half') return `• Guardian sold half of <b>${esc(r.symbol ?? r.mint.slice(0, 4))}</b>: ${esc(r.reason)}`;
     const pnl = r.pnlUsd !== undefined ? ` (${r.pnlUsd >= 0 ? '+' : '-'}$${Math.abs(r.pnlUsd).toFixed(0)})` : '';
     return `• Guardian exited <b>${esc(r.symbol ?? r.mint.slice(0, 4))}</b>${pnl}: ${esc(r.reason)}`;
   });
