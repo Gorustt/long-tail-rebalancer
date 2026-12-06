@@ -69,6 +69,19 @@ export function readChain(file: string): ChainedRecord<VerdictRecord>[] {
     .map((l) => JSON.parse(l) as ChainedRecord<VerdictRecord>);
 }
 
+interface Check30 {
+  episode: string;
+}
+
+export function readChain30(file: string): ChainedRecord<Check30>[] {
+  if (!fs.existsSync(file)) return [];
+  return fs
+    .readFileSync(file, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l) as ChainedRecord<Check30>);
+}
+
 /** Price-only replay of a pool flagged before the lock: the close of the last candle at or before flag + wait. */
 export function replayVerdict(ep: Episode, candles: FlagCandle[], cfg: StrategyConfig): { verdict: 'BUY NOW' | 'SKIP' | 'NOT ENOUGH DATA'; price: number | null; sec: number } {
   const sec = ep.flagSec + cfg.verdict.waitMin * 60;
@@ -179,6 +192,86 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   } else {
     console.log('strategy: verdict chain did not verify — nothing appended');
   }
+
+  // B's 30-minute check recorded for EVERY flag (owner 2026-12-06: "catat
+  // cek 30 menit B untuk setiap flag"). Data only: the s1-v2 verdict above
+  // stays the only verdict and nothing here changes it. Flags Guardian
+  // answered with Not enough data (a confidence under 50) get their own
+  // pool read at the same time; the others reuse the s1-v2 read.
+  const c30File = path.join(dir, 'checks30.jsonl');
+  const c30 = readChain30(c30File);
+  const c30ok = verifyChain(c30);
+  const c30Reads = readJson<Record<string, PoolRead>>(path.join(dir, 'checks30-flag-reads.json'), {});
+  const have30 = new Set(c30.map((c) => c.record.episode));
+  let c30calls = 0;
+  const c30Max = Number(arg(argv, '--maxCalls30') ?? 16);
+  const read30 = async (pool: string): Promise<PoolRead | null> => {
+    if (c30calls >= c30Max) return null;
+    c30calls += 1;
+    try {
+      const body = await (await getClient()).get(`/onchain/networks/solana/pools/${pool}`, {});
+      return parsePoolRead(body, cfg.verdict.checks.buysSellsWindow, new Date().toISOString());
+    } catch {
+      return null;
+    }
+  };
+  const lowLive = buildEpisodes(rows, cfg, 'low').filter((e) => e.flagSec >= lockSec);
+  const all30 = [...live.map((e) => ({ e, conf: 'gated' as const })), ...lowLive.map((e) => ({ e, conf: 'low' as const }))].sort((a, b) => a.e.flagSec - b.e.flagSec);
+  if (c30ok) {
+    for (const { e, conf } of all30) {
+      const key = `${conf}:${e.id}`;
+      if (have30.has(key)) continue;
+      const phase = phaseAt(e, nowSec, cfg);
+      const s1v = conf === 'gated' ? byEpisode.get(e.id) : undefined;
+      if (conf === 'gated' && !s1v) continue; // waits for the s1-v2 record, then reuses its read
+      if (conf === 'low') {
+        if (phase === 'wait') {
+          if (e.flagLiquidity === null && !c30Reads[key] && nowSec - e.flagSec <= 20 * 60) {
+            const r = await read30(e.pool);
+            if (r) c30Reads[key] = r;
+          }
+          continue;
+        }
+        if (phase === 'missed' && !c30Reads[key]) continue; // flagged before this record started
+      }
+      const flagRead = conf === 'low' ? (c30Reads[key] ?? null) : (s1v?.flagRead ?? null);
+      const flagLiq = conf === 'low' ? (e.flagLiquidity ?? (flagRead && Date.parse(flagRead.at) / 1000 - e.flagSec <= 20 * 60 ? flagRead.liquidityUsd : null)) : (s1v?.flagLiquidity ?? null);
+      let read: PoolRead | null = null;
+      let result: string;
+      let checks: unknown[] = [];
+      if (conf === 'gated') {
+        read = s1v?.read ?? null;
+        result = s1v?.verdict ?? 'MISSED';
+        checks = s1v?.checks ?? [];
+      } else if (phase === 'missed') {
+        result = 'MISSED';
+      } else {
+        read = e.blockedSec !== null ? null : await read30(e.pool);
+        if (e.blockedSec === null && !read) continue; // retried next cycle inside the grace window
+        const d = decide(e, flagLiq, read, cfg);
+        result = d.verdict;
+        checks = d.checks;
+      }
+      const record = {
+        episode: key, confidence: conf, pool: e.pool, mint: e.mint, symbol: e.symbol, presets: e.presets,
+        flagAt: new Date(e.flagSec * 1000).toISOString(), flagPrice: e.flagPrice, flagLiquidity: flagLiq,
+        checkAt: read?.at ?? nowIso, read, result, checks, s1Verdict: s1v?.verdict ?? null,
+        note: conf === 'low' ? 'Record only: Guardian answered Not enough data for this flag, so s1-v2 gives no verdict; the same checks are run on the same read for the record.' : 'Copy of the s1-v2 verdict and its read.',
+        rules: { version: cfg.version, sha256 },
+        source: 'GET /onchain/networks/solana/pools/{pool} (CoinGecko API): base_token_price_usd, reserve_in_usd, transactions.m30',
+      };
+      const prev = c30.length ? c30[c30.length - 1].hash : GENESIS;
+      const row = { n: c30.length + 1, prevHash: prev, hash: chainHash(prev, record), record };
+      fs.appendFileSync(c30File, JSON.stringify(row) + '\n');
+      c30.push(row as ChainedRecord<Check30>);
+      have30.add(key);
+    }
+  } else {
+    console.log('strategy: 30-minute check record did not verify — nothing appended');
+  }
+  for (const k of Object.keys(c30Reads)) if (nowSec - Date.parse(c30Reads[k].at) / 1000 > 2 * 86400) delete c30Reads[k];
+  fs.writeFileSync(path.join(dir, 'checks30-flag-reads.json'), JSON.stringify(c30Reads) + '\n');
+  console.log(`strategy: 30-minute check record ${c30.length} rows (${c30calls} extra CoinGecko calls)`);
 
   // Top traders: context for tokens still waiting or bought, hourly at most.
   const dayAgo = nowSec - cfg.verdict.episodeHours * 3600;

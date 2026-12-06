@@ -1,0 +1,63 @@
+{
+  "version": "bk1",
+  "comment": "Guardian strategy books bk1: three extra paper books that forward-test strategies A Real Volume, B Confirmed Momentum and C Early Runner, next to the main practice book (pf2), which stays exactly as it is. Two control books (buy every radar token, buy every trending token) use the same exits so the three strategies are compared like for like. Paper trades only: no swap is built, signed or sent, on mainnet or devnet. Prices and pool money come from the CoinGecko API, the sell test from Jupiter quotes (xc1). Every buy and sell is a row in a hash-chained log whose tip is anchored on Solana devnet. Locked: the sha256 of this file is anchored on devnet before the first trade; a change ships as a NEW version with a changelog line. Under 30 closed trades a book reads too early to call.",
+  "changelog": [
+    "bk1 (2026-12-06): first version, written by the owner on 6 Dec after the stage 1 backtest on stored candles (A 11 trades, B 3, C 3, all under 30, so no strategy was tuned to a result). Entry rules as in that backtest. Changes the owner asked for before the forward test: B gets a -40% stop loss like the other exits; C buys $50; all three books exit the same way: sell half at +50%, the rest on a 25% trailing stop from the highest price read since the buy, plus the main book's other exits (stop loss -40%, liquidity down 50% since the buy, Watch says get out, no sell route, no price for 2 hours, 24 hours held). The main book's +100% take profit is replaced by the half sale and the trailing stop. Round numbers set by the owner, not fitted to any outcome."
+  ],
+  "startUsd": 1000,
+  "maxOpen": 8,
+  "costPctPerSide": 1.5,
+  "common": {
+    "comment": "Every strategy book: both confidences at least minConfidence (else Guardian answers Not enough data), Safety at least minSafety and no measured danger on the radar row this run (mint or freeze authority on, LP not burned, top holder over 30%, a Token-2022 trap or a dev with a rug history), a Real Volume read (rv1) at most realVolumeMaxAgeMin old whose label is in realVolumeLabels, and a sell test that is not 'no route'. One buy per token per book.",
+    "minConfidence": 50,
+    "minSafety": 50,
+    "realVolumeMaxAgeMin": 60,
+    "realVolumeLabels": ["Mostly real", "Mixed"],
+    "skipExitStatus": ["NO_ROUTE"]
+  },
+  "books": {
+    "A": {
+      "name": "Real Volume",
+      "stakeUsd": 100,
+      "realVolumeLabels": ["Mostly real"],
+      "minAgeHours": 24,
+      "sellTest": { "sizeUsd": 1000, "maxLossPct": 5, "maxAgeMin": 60 }
+    },
+    "B": {
+      "name": "Confirmed Momentum",
+      "stakeUsd": 100,
+      "strategyVerdict": "BUY NOW",
+      "comment": "Buys a token whose Strategy s1-v2 30-minute check said BUY NOW (price at or above the flag price, liquidity not down more than 10%, buys at least sells over 30 minutes), while that verdict is still valid (s1-v2 buyValidMin), if the common rules pass on this run's radar row."
+    },
+    "C": {
+      "name": "Early Runner",
+      "stakeUsd": 50,
+      "realVolumeLabels": ["Mostly real"],
+      "maxAgeHours": 24,
+      "buysRising": { "comment": "Buys in the last hour (primary pool) above the same token's previous radar read, taken at most maxGapMin earlier.", "maxGapMin": 45 }
+    }
+  },
+  "controls": {
+    "comment": "Baselines, not strategies: $100 into every radar token the first time it shows with a price, and into every token the first time it is on CoinGecko trending. No cash or open-position limit. Same exits and costs as the strategy books.",
+    "stakeUsd": 100,
+    "buyAll": true,
+    "trending": true
+  },
+  "exit": {
+    "comment": "Checked every collector run (about 15 minutes), first match wins: Watch says get out on the token after the buy; the sell test turns 'no route'; no price read for maxStaleHours (sold at the last price read, marked stale); stop loss; liquidity down poolDropPct since the buy; half sold at takeHalfPct; after the half sale, the rest sold when price falls trailingPct from the highest price read since the buy; maxHoldHours held.",
+    "stopLossPct": -40,
+    "takeHalfPct": 50,
+    "halfShare": 0.5,
+    "trailingPct": 25,
+    "poolDropPct": -50,
+    "maxHoldHours": 24,
+    "maxStaleHours": 2
+  },
+  "report": {
+    "comment": "A closed trade is a rug when a price read during the first rugHours fell to rugPriceShare of the buy price or the pool fell to rugPoolShare of its money at the buy (reads every collector run, so a fast wick can be missed). Return = cash back after costs against the stake. Under minClosed closed trades a book reads too early to call.",
+    "rugHours": 6,
+    "rugPriceShare": 0.2,
+    "rugPoolShare": 0.3,
+    "minClosed": 30
+  }
+}

@@ -76,6 +76,14 @@ export interface SnapshotRow {
   imageUrl?: string;
   /** Primary-pool market pulse, display only. Omitted when none. */
   market?: MarketPulse;
+  /**
+   * Danger signals the Safety scorer measured this cycle (e.g.
+   * mintAuthorityActive, topHolderPctOver30); [] when none. Omitted when
+   * Safety was not scored (rows before 2026-12-06 have no field). Later
+   * layers (Token-2022 scan, deployer book, entry guard) are recorded per
+   * cycle in state/books/checks.
+   */
+  dangers?: string[];
 }
 
 export function snapshotRowsForRun(run: RadarRun, runId: string): SnapshotRow[] {
@@ -110,6 +118,7 @@ export function snapshotRowFor(t: ScoredToken, ts: string, runId: string): Snaps
     scoring: t.scoring ?? 'full',
     imageUrl: t.imageUrl ?? undefined,
     market: t.market ?? undefined,
+    dangers: t.safety ? [...(t.safety.dangers ?? [])] : undefined,
   };
 }
 
