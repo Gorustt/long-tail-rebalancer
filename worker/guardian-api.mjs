@@ -187,7 +187,7 @@ export const SYSTEM_PROMPT =
   'locked on Solana devnet, and records each decision on devnet.\n' +
   'Answer ONLY from the facts given below the line FACTS. Every number you state must come from them. If a fact is not ' +
   'there, say it is not available; never invent a price, score or result.\n' +
-  'The verdict lines in the facts are Guardian\'s own; state them exactly (Pass, Wait, Avoid, Not enough data) and never ' +
+  'The verdict lines in the facts are Guardian\'s own; state them exactly (Entry OK, Wait, Avoid, Not enough data) and never ' +
   'compare scores against thresholds yourself. Always give Safety together with its confidence. Safety is a screening ' +
   'signal, not a guarantee. Never write "is safe" or "is not safe". Never recommend buying or selling.\n' +
   'When the question names no token, answer it in plain words and name no token from the facts, unless it asks about ' +
@@ -228,7 +228,7 @@ export function verdictWord(t, preset) {
   if (t.lowConfidence) return 'Not enough data';
   const p = t.presets && t.presets[preset];
   if (!p) return 'Not enough data';
-  return p.verdict === 'pass' ? 'Pass' : 'Wait';
+  return p.verdict === 'pass' ? 'Entry OK' : 'Wait';
 }
 
 /** The facts the AI may use for one radar token: Guardian's own saved numbers only. */
