@@ -561,7 +561,8 @@
     var b = t.brief || {};
     var line = function (x) { return '<li>' + esc(minus(x.text || x)) + (x.source ? ' <span class="foot">' + esc(x.source) + '</span>' : '') + '</li>'; };
     var ex = t.exit && t.exit.sizes.length ? '<details><summary>Honeypot check</summary><div class="in mono">' + t.exit.sizes.map(function (s) { return dollars(s[0]) + ' → ' + dollars(s[1]); }).join(' · ') + '<div class="foot">Jupiter sell quotes, quote only, nothing signed' + (t.exit.at ? ', ' + ago(t.exit.at) : '') + '.</div></div></details>' : '';
-    sheet(tokenCard(t, { noMore: true }) +
+    var pb = PB && pbook();
+    sheet(tokenCard(t, { noMore: true }) + (pb && API ? (shown(t).v === 'Avoid' || shown(t).v === 'Get out' ? '<p class="foot" style="margin:0 0 10px">Guardian says ' + esc(shown(t).v) + ', so practice buys of this token are off.</p>' : PB.buyChips(t.mint, nameOf(t), pb.cashUsd, P.busy)) : '') +
       '<div class="card"><details open><summary>Why ' + esc(shown(t).v) + '?</summary><div class="in">' + esc(t.why) + '. ' + (t.whyLong && t.whyLong !== t.why ? esc(cap(t.whyLong)) + '. ' : '') + 'Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ' · Upside ' + (isNum(t.up) ? Math.round(t.up) : '—') + ' (' + NAMES[S.preset] + ' needs ' + CFG[S.preset].safetyMin + ' and ' + CFG[S.preset].opportunityMin + ').' +
       ((b.reds || []).length ? '<p><b>Red flags</b></p><ul>' + b.reds.map(line).join('') + '</ul>' : '') + ((b.greens || []).length ? '<p><b>Good signs</b></p><ul>' + b.greens.map(line).join('') + '</ul>' : '') + '</div></details>' + ex +
       ((b.watch || []).length ? '<details><summary>What Watch looks for</summary><div class="in"><ul>' + b.watch.map(line).join('') + '</ul></div></details>' : '') +
@@ -653,7 +654,86 @@
   function seg(k) {
     [].forEach.call($('pseg').children, function (x) { x.className = x.getAttribute('data-s') === k ? 'on' : ''; });
     ['g', 'me', 'al'].forEach(function (z) { $('ps-' + z).hidden = z !== k; });
+    if (k === 'me') practice();
     if (k === 'me' && !seg.mounted && window.GuardianWallet && typeof window.GuardianWallet.mount === 'function') { seg.mounted = true; window.GuardianWallet.mount($('watch-root'), get); }
+  }
+
+  /* ---------- My portfolio: practice book on this device (practice.js) ---------- */
+  var PB = window.GuardianPractice;
+  var P = { book: null, busy: null, extra: {}, extraAt: 0 };
+  function pbook() {
+    if (!P.book && PB) P.book = PB.parse(store('practice') || '', new Date().toISOString());
+    return P.book;
+  }
+  function psave(b) { P.book = b; store('practice', JSON.stringify(b)); }
+  function pprices() {
+    var m = {};
+    D.T.forEach(function (t) { if (isNum(t.raw.priceUsd)) m[t.mint] = t.raw.priceUsd; });
+    Object.keys(P.extra).forEach(function (k) { if (!isNum(m[k])) m[k] = P.extra[k]; });
+    return m;
+  }
+  /* Held tokens that left the radar: one CoinGecko price read through the bridge, at most every 2 minutes. */
+  function pextra() {
+    var b = pbook();
+    if (!b || !API || Date.now() - P.extraAt < 120000) return;
+    var miss = Object.keys(b.pos).filter(function (k) { return !D.by[k]; }).slice(0, 30);
+    if (!miss.length) return;
+    P.extraAt = Date.now();
+    fetchJSON(API + '/api/cg/onchain/simple/networks/solana/token_price/' + miss.join(','), 8000).then(function (j) {
+      var tp = j && j.data && j.data.attributes && j.data.attributes.token_prices || {};
+      Object.keys(tp).forEach(function (k) { var v = Number(tp[k]); if (v > 0) P.extra[k] = v; });
+      practice();
+    }, function () { /* keep the last price */ });
+  }
+  function ptryList() { return D.T.map(function (t) { return { mint: t.mint, sym: nameOf(t), label: shown(t).v, rank: t.rank }; }); }
+  function practice() {
+    var el = $('practice-root'), b = pbook();
+    if (!el || !b) return;
+    el.innerHTML = PB.html(b, PB.valueOf(b, pprices()), PB.pickTry(ptryList()), P.busy);
+    pextra();
+  }
+  function quoteErr(code, side, sym) {
+    if (code === 'NO_ROUTE') return 'Jupiter found no route to ' + side + ' ' + sym + ' right now, so nothing was ' + (side === 'buy' ? 'bought' : 'sold') + '.';
+    if (code === 'RATE_LIMITED') return 'Too many quotes this minute. Try again shortly.';
+    return 'No Jupiter quote right now, so nothing was ' + (side === 'buy' ? 'bought' : 'sold') + '. Try again shortly.';
+  }
+  function pquote(qs) {
+    return fetch(API + '/api/quote?' + qs, { cache: 'no-store' }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j || {} }; }); });
+  }
+  function ptrade(btn) {
+    var b = pbook(), kind = btn.getAttribute('data-pt');
+    if (!b || P.busy) return;
+    if (kind === 'reset') {
+      if (window.confirm('Start My portfolio over with $1,000? Your practice trades on this device are cleared.')) { psave(PB.newBook(new Date().toISOString())); practice(); toast('My portfolio starts over with $1,000.'); }
+      return;
+    }
+    if (!API) { toast('Practice trades need the live bridge, which is not set up here.'); return; }
+    var mint = btn.getAttribute('data-mint'), side = kind, qs, sym, pct = Number(btn.getAttribute('data-pct'));
+    if (side === 'buy') {
+      var amt = Number(btn.getAttribute('data-usd'));
+      sym = btn.getAttribute('data-sym') || short(mint);
+      if (amt > b.cashUsd) { toast('Not enough practice cash for that buy.'); return; }
+      qs = 'side=buy&mint=' + encodeURIComponent(mint) + '&usd=' + amt;
+      P.busy = 'buy:' + mint + ':' + amt;
+    } else {
+      var pos = b.pos[mint], raw = pos && PB.sellRaw(pos.raw, pct);
+      if (!raw) return;
+      sym = pos.sym;
+      qs = 'side=sell&mint=' + encodeURIComponent(mint) + '&raw=' + raw;
+      P.busy = 'sell:' + mint + ':' + pct;
+    }
+    btn.textContent = 'Getting a Jupiter quote…';
+    practice();
+    pquote(qs).then(function (res) {
+      P.busy = null;
+      if (!res.ok) { toast(quoteErr(res.j.error, side, sym)); practice(); return; }
+      var out = side === 'buy' ? PB.applyBuy(pbook(), res.j, sym, new Date().toISOString()) : PB.applySell(pbook(), res.j, new Date().toISOString());
+      if (!out.ok) { toast(out.error); practice(); return; }
+      psave(out.book);
+      toast(PB.tradeText(out.trade));
+      if (side === 'buy') { closeSheet(); go('watch'); seg('me'); }
+      practice();
+    }, function () { P.busy = null; toast(quoteErr('', side, sym)); practice(); });
   }
 
   /* ---------- header: status, more ---------- */
@@ -701,7 +781,7 @@
     var row = function (l, v) { return '<div class="mrow"><div>' + l + '</div><span class="v">' + v + '</span></div>'; };
     sheet('<h2>Settings</h2><div class="card">' + row('Market data', 'CoinGecko API (Analyst plan), key kept on the server') + row('Data as of', lc ? esc(when(lc)) : '—') + row('Live AI chat', br && br.chat ? 'On' : 'Off, answers use saved data') +
       row('Chat limit', '300 questions a day for everyone, 6 a minute') + row('Time zone', esc(TZ)) + '</div>' +
-      '<div class="card"><div class="mrow"><div>My strategy<small>changes the verdicts you see</small></div><span class="v">' + NAMES[S.preset] + '</span></div><button type="button" class="mrow" id="reset-local"><div>Clear this device\'s saved choices<small>strategy, notifications, watched tokens</small></div></button></div>' +
+      '<div class="card"><div class="mrow"><div>My strategy<small>changes the verdicts you see</small></div><span class="v">' + NAMES[S.preset] + '</span></div><button type="button" class="mrow" id="reset-local"><div>Clear this device\'s saved choices<small>strategy, notifications, watched tokens, My portfolio</small></div></button></div>' +
       '<p class="foot" style="margin-top:10px">Data by CoinGecko API. Simulation only, not financial advice.</p>');
   }
   function notifyTick() {
@@ -740,6 +820,8 @@
     $('scrim').addEventListener('click', closeSheet);
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeSheet(); });
     document.addEventListener('click', function (e) {
+      var pt = e.target.closest('[data-pt]');
+      if (pt) { e.preventDefault(); if (!pt.disabled) ptrade(pt); return; }
       var q = e.target.closest('[data-q]');
       if (q) { e.preventDefault(); ask(q.getAttribute('data-q')); return; }
       var tk = e.target.closest('[data-tok]');
@@ -779,7 +861,7 @@
     var s = $('cat-exit-t'); if (s) s.textContent = q;
   }
   function render() {
-    build(); header(); exitTemplate(); carousel(); radar(); agent(); portfolio(); notifyTick();
+    build(); header(); exitTemplate(); carousel(); radar(); agent(); portfolio(); practice(); notifyTick();
   }
   function load() {
     return Promise.all(FILES.map(function (f) { return get(f).then(function (j) { D.raw[f] = j; }, function () { D.raw[f] = null; }); })).then(render);

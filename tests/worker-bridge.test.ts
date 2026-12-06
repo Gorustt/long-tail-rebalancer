@@ -201,3 +201,49 @@ test('worker: the AI is given what Guardian did, held and sold, and always answe
   assert.match(w.SYSTEM_PROMPT, /Never say Guardian does not trade/);
   assert.match(w.SYSTEM_PROMPT, /words crypto traders already use: .*take profit, stop loss, rug/);
 });
+
+test('worker /api/quote: practice buy and sell quotes from Jupiter, quote only, with price impact vs CoinGecko', async () => {
+  const w = await W();
+  w._resetForTests();
+  const { quoteRoute, quoteFill, USDC_MINT } = w;
+  const sp = (s: string) => new URLSearchParams(s);
+  assert.deepEqual(quoteRoute(sp(`side=buy&mint=${MINT}&usd=100`)), { side: 'buy', mint: MINT, inputMint: USDC_MINT, outputMint: MINT, amount: '100000000' });
+  assert.equal(quoteRoute(sp(`side=sell&mint=${MINT}&raw=492500000000`)).amount, '492500000000');
+  assert.equal(quoteRoute(sp(`side=buy&mint=${MINT}&usd=5000`)).error, 'BAD_AMOUNT');
+  assert.equal(quoteRoute(sp(`side=sell&mint=${MINT}&raw=1.5`)).error, 'BAD_AMOUNT');
+  assert.equal(quoteRoute(sp(`side=buy&mint=${USDC_MINT}&usd=10`)).error, 'BAD_MINT');
+  assert.equal(quoteRoute(sp(`side=swap&mint=${MINT}&usd=10`)).error, 'BAD_SIDE');
+  const buy = quoteFill(quoteRoute(sp(`side=buy&mint=${MINT}&usd=100`)), { outAmount: '995000000000', router: 'metis' }, { decimals: 6, priceUsd: 0.0001 });
+  assert.equal(buy.tokens, 995000);
+  assert.equal(buy.impactPct, 0.5);
+  const sell = quoteFill(quoteRoute(sp(`side=sell&mint=${MINT}&raw=1000000000000`)), { outAmount: '97000000' }, { decimals: 6, priceUsd: 0.0001 });
+  assert.equal(sell.usd, 97);
+  assert.equal(sell.impactPct, 3);
+  assert.equal(quoteFill(quoteRoute(sp(`side=buy&mint=${MINT}&usd=100`)), { outAmount: '0', errorCode: 1 }, null).error, 'NO_ROUTE');
+  const noPrice = quoteFill(quoteRoute(sp(`side=buy&mint=${MINT}&usd=100`)), { outAmount: '5' }, null);
+  assert.equal(noPrice.impactPct, null);
+  assert.equal(noPrice.decimals, null);
+
+  // End to end: no key goes to Jupiter, the CoinGecko key only to CoinGecko, nothing is signed.
+  const m = mockFetch((url) => {
+    if (url.startsWith('https://api.jup.ag/swap/v2/order?')) return new Response(JSON.stringify({ outAmount: '995000000000', router: 'metis', transaction: null }), { status: 200 });
+    if (url.includes('/onchain/networks/solana/tokens/')) return new Response(JSON.stringify({ data: { attributes: { decimals: 6, price_usd: '0.0001' } } }), { status: 200 });
+    if (url.endsWith('/key')) return keyAnswer(10);
+    return new Response('{}', { status: 404 });
+  });
+  try {
+    const res = await w.default.fetch(new Request(`https://w.example/api/quote?side=buy&mint=${MINT}&usd=100`, { headers: { origin: ORIGIN } }), ENV, {});
+    assert.equal(res.status, 200);
+    const j = await res.json();
+    assert.equal(j.outRaw, '995000000000');
+    assert.equal(j.impactPct, 0.5);
+    assert.match(j.source, /quote only, nothing signed/);
+    const jup = m.calls.find((c) => c.url.startsWith('https://api.jup.ag/'))!;
+    assert.ok(!jup.url.includes('taker='), 'no taker: no transaction can be built');
+    assert.ok(!JSON.stringify(jup.init || {}).includes(FAKE_CG), 'the CoinGecko key never goes to Jupiter');
+    const bad = await w.default.fetch(new Request(`https://w.example/api/quote?side=buy&mint=${MINT}&usd=0`, { headers: { origin: ORIGIN } }), ENV, {});
+    assert.equal(bad.status, 400);
+  } finally {
+    m.restore();
+  }
+});
