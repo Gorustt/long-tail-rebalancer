@@ -132,6 +132,9 @@ test('vault: a paper buy debits USDC, holds the tokens, and a sell closes it', (
   const rows = V.paperRows(back, { [MINT]: 0.2 });
   assert.equal(rows.length, 1);
   assert.equal(rows[0].valueUsd, 0.2, "0.985 tokens at $0.20, in cents");
+  const old = V.paperRows(back, { [MINT]: 0.2, _at: Date.parse(T0) - 600000 })[0];
+  assert.equal(old.live, false, 'a price read before the buy does not move the position');
+  assert.equal(old.valueUsd, 100, 'shown at the buy price');
   assert.equal(V.applyPaperSell(back, { side: 'sell', mint: MINT, inRaw: '1', usd: 50 }, T0).ok, false, 'must sell the whole position');
   const sell = V.applyPaperSell(back, { side: 'sell', mint: MINT, inRaw: '985000', usd: 120 }, T0);
   assert.equal(sell.ok, true);

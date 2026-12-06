@@ -911,6 +911,8 @@
     var ex = (R.exitcheck && R.exitcheck.tokens) || {};
     Object.keys(ex).forEach(function (m) { if (isNum(ex[m].priceUsd)) out[m] = ex[m].priceUsd; });
     ((R.radar && R.radar.tokens) || []).forEach(function (t) { if (isNum(t.priceUsd)) out[t.mint] = t.priceUsd; });
+    var at = Date.parse((R.radar && R.radar.generatedAt) || '');
+    if (isNum(at)) out._at = at;
     return out;
   }
   /* What the pf3 plan says now about a paper position, from the snapshot price. Guardian doesn't sell it for you. */
