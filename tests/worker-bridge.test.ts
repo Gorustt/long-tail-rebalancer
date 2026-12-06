@@ -186,6 +186,9 @@ test('worker: the AI is given what Guardian did, held and sold, and always answe
   assert.match(a, /Holding now: QI/);
   assert.match(a, /Sold: POIS .* reason: Guardian Watch said get out/);
   assert.match(a, /too early to call/);
+  // Every open position reaches the AI, not only the first five (FEPE was the sixth and went missing).
+  const six = { ...pf, books: { ...pf.books, guardian: { ...pf.books.guardian, open: ['A', 'B', 'C', 'D', 'E', 'FEPE'].map((s) => ({ mint: s, symbol: s, valueUsd: 90, pnlPct: -10, entryAt: '2026-12-06T05:42:00Z' })) } } };
+  assert.match(w.agentFacts(six, null, null), /Holding now: FEPE/);
   const p = w.positionFacts(MINT, pf, { targets: [{ mint: MINT, level: 'EXIT', signals: [{ detail: 'Price -27% in 5 min' }] }] }, { tokens: { [MINT]: { sizes: [{ usd: 100, route: 'x', lossPct: 1.2 }, { usd: 10000, route: null }] } } });
   assert.match(p, /already sold it .* no longer holds it/);
   assert.match(p, /Watch level: get out/);
