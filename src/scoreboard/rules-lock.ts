@@ -13,6 +13,7 @@
  *
  * Exits 0 without sending when no devnet keypair is configured.
  */
+import { SM_CONFIG_PATH, loadSmConfig } from '../smartmoney/sm1';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Connection } from '@solana/web3.js';
@@ -60,7 +61,7 @@ export function readRulesLock(stateDir: string): RulesLock {
   }
 }
 
-export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer' | 'guard' | 'books' | 'scout' | 'book-s' | 'report' | 'price-guard' | 'fill' | 'rug-alarm', version: string, hash: string): string {
+export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer' | 'guard' | 'books' | 'scout' | 'book-s' | 'report' | 'price-guard' | 'fill' | 'rug-alarm' | 'smart-money', version: string, hash: string): string {
   return `guardian-${kind}-rules|${version}:${hash}`;
 }
 
@@ -132,6 +133,8 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   const fl = loadFillRule(path.join(process.cwd(), FILL_RULE_PATH));
   // Rug alarm ra1 (2026-12-06, owner approved): no book sells on an alarm until this is locked.
   const ra = loadRugAlarmConfig(path.join(process.cwd(), RUG_ALARM_PATH));
+  // Smart Money sm1 (2026-12-06, owner approved 15:12 UTC): signal only; nothing is read or logged until this is locked.
+  const sm = loadSmConfig(path.join(process.cwd(), SM_CONFIG_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
@@ -154,6 +157,7 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: pg.cfg.version, hash: pg.sha256, memo: memoFor('price-guard', pg.cfg.version, pg.sha256) },
     { version: fl.cfg.version, hash: fl.sha256, memo: memoFor('fill', fl.cfg.version, fl.sha256) },
     { version: ra.cfg.version, hash: ra.sha256, memo: memoFor('rug-alarm', ra.cfg.version, ra.sha256) },
+    { version: sm.cfg.version, hash: sm.sha256, memo: memoFor('smart-money', sm.cfg.version, sm.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   // Rule changes (owner decisions in config/rule-changes.json): a row once the new version is locked.
