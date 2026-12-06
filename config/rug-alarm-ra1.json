@@ -1,0 +1,15 @@
+{
+  "version": "ra1",
+  "comment": "Guardian rug alarm ra1: every collector run (about 15 minutes) it reads the pool of every open paper position in every book (main Guardian and Trending, A, B, C, All, Trending control, S) and raises an alarm when liquidity is being pulled. A book sells a position on an alarm raised after its buy, first, before its other exit rules. Liquidity-removal events are only tracked on pumpswap pools (CoinGecko returns no liquidity events for pump.fun, Raydium, Raydium LaunchLab, Meteora, Meteora DBC or stonkfun pools); other pools are guarded by the old rug rule (liquidity crash: each book's exit at liquidity down 50% since the buy, read every run from CoinGecko's total reserve over all of the token's pools, any DEX) and by the locked-liquidity check here, which works on every DEX where CoinGecko gives a locked share. Reads every collector run, so a pull faster than one run can be missed. Data: CoinGecko API pools/multi (dex, reserve_in_usd, locked_liquidity_percentage) and pools/{pool}/liquidity_events (kind remove, pumpswap only). Locked: the sha256 of this file is anchored on devnet before any book uses an alarm; a change ships as a NEW version with a changelog line.",
+  "changelog": [
+    "ra1 (2026-12-06): first version, approved by the owner on 6 Dec. Alarm when (1) liquidity removed since the last read is at least minRemoveSharePct of the pool (removed USD over the pool's reserve now plus the removed USD), pumpswap pools only; or (2) the locked liquidity share fell at least minLockedDropPts points since the last read (both reads given). Applies to all books as a rule of its own, like pg1 and fl1, so the book configs stay as locked. Backtest 4 to 6 Dec on the 235 pools the books traded: removes of $1 to $26 on 4 pumpswap pools, no trade would have changed. Round numbers set by the owner, not fitted to any outcome."
+  ],
+  "eventDexes": ["pumpswap"],
+  "minRemoveSharePct": 20,
+  "minLockedDropPts": 10,
+  "maxEventReads": 100,
+  "maxPoolBatches": 10,
+  "spacingMs": 250,
+  "alarmKeepHours": 48,
+  "bookOrder": ["guardian", "A", "B", "C", "S", "trending", "all"]
+}

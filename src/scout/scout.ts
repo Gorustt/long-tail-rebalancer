@@ -19,7 +19,9 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const SCOUT_CONFIG_PATH = 'config/scout-sc1.json';
+/** sc2 takes over once it is locked on devnet; until then sc1 runs. */
+export const SCOUT_CONFIG_PATH = 'config/scout-sc2.json';
+export const SCOUT_PREV_CONFIG_PATH = 'config/scout-sc1.json';
 export const GENESIS = '0'.repeat(64);
 
 export type SignalType = 'realTraders' | 'retest' | 'newPair';
@@ -50,8 +52,18 @@ export interface ScoutConfig {
       maxLiquidityDropPct: number;
       liquidityAtPeakMaxGapMin: number;
     };
-    newPair: { name: string; maxAgeHours: number; minTx24h: number; minBuyers24h: number; maxTop10Pct: number };
+    newPair: {
+      name: string;
+      maxAgeHours: number;
+      minTx24h: number;
+      minBuyers24h: number;
+      maxTop10Pct: number;
+      /** sc2: deployer checked = mint and freeze authority both 'no' in CoinGecko token info. sc1: deployer book read. */
+      deployerCheck?: 'mintFreezeRevoked';
+    };
   };
+  /** sc2: holders left out of the top 10 besides the pool and LP-labeled ones. */
+  top10?: { excludeAddresses: Record<string, string>; excludeOwnerPrograms: Record<string, string> };
   repeat: { sameSignalHours: number };
   grade: { afterHours: number; upPct: number; crashPct: number; maxLateHours: number; rugPriceShare: number; rugPoolShare: number; minGraded: number };
 }
@@ -59,6 +71,13 @@ export interface ScoutConfig {
 export function loadScoutConfig(filePath: string): { cfg: ScoutConfig; sha256: string } {
   const raw = fs.readFileSync(filePath);
   return { cfg: JSON.parse(raw.toString('utf8')) as ScoutConfig, sha256: crypto.createHash('sha256').update(raw).digest('hex') };
+}
+
+/** The Scout version that runs: sc2 once locked (or when sc1 is not), else sc1. */
+export function pickScoutConfig(lockedAtFn: (version: string, hash: string) => string | null, cwd = process.cwd()): { cfg: ScoutConfig; sha256: string } {
+  const next = loadScoutConfig(path.join(cwd, SCOUT_CONFIG_PATH));
+  const prev = loadScoutConfig(path.join(cwd, SCOUT_PREV_CONFIG_PATH));
+  return lockedAtFn(next.cfg.version, next.sha256) || !lockedAtFn(prev.cfg.version, prev.sha256) ? next : prev;
 }
 
 /* ---------------- inputs ---------------- */
@@ -98,6 +117,22 @@ export interface Candles {
 export interface HolderRead {
   at: string;
   top10Pct: number | null;
+  /** Scout version the read was made for (a new version reads again). */
+  v?: string;
+  /** sc2: holders left out of the top 10 (pool, LP, burn, program-owned). */
+  excluded?: number;
+  /** sc2: the holder owner read failed, so program-owned holders were kept in (stricter). */
+  ownersUnread?: boolean;
+  /** sc2: CoinGecko token info, 'yes' | 'no' | null (not given). */
+  mintAuthority?: string | null;
+  freezeAuthority?: string | null;
+}
+
+/** sc2 exclusions: fixed addresses, and the account owner of each holder (null = not read). */
+export interface Top10Exclusions {
+  addresses: Set<string>;
+  programs: Set<string>;
+  ownerOf: Record<string, string | null> | null;
 }
 
 export interface Verdict {
@@ -158,24 +193,48 @@ const POOL_LABEL = /\b(lp|pool|amm|raydium|meteora|orca|pump\.?fun|pumpswap|bond
 /**
  * Top 10 share from GET /onchain/networks/solana/tokens/{mint}/top_holders,
  * leaving out the radar pool address and holders CoinGecko labels as a pool
- * or launchpad account. A pool account with no label counts as a holder, so
- * the figure can only come out higher (stricter), never lower.
+ * or launchpad account. sc2 also leaves out burn and authority addresses and
+ * holders whose account belongs to a bonding-curve, AMM or locker program.
+ * A pool account that is not caught counts as a holder, so the figure can
+ * only come out higher (stricter), never lower.
  */
-export function top10FromHolders(body: unknown, pool: string | null, at: string): HolderRead {
+export function top10FromHolders(body: unknown, pool: string | null, at: string, ex?: Top10Exclusions): HolderRead {
   const raw = (body as { data?: { attributes?: { holders?: unknown } } })?.data?.attributes?.holders;
-  if (!Array.isArray(raw) || raw.length === 0) return { at, top10Pct: null };
+  const extra = ex ? { excluded: 0, ownersUnread: ex.ownerOf === null } : {};
+  if (!Array.isArray(raw) || raw.length === 0) return { at, top10Pct: null, ...extra };
   const kept: number[] = [];
+  let excluded = 0;
   for (const h of raw) {
     const r = h as { address?: unknown; label?: unknown; percentage?: unknown };
     const pct = num(r.percentage);
     if (pct === null) continue;
-    if (typeof r.address === 'string' && pool && r.address === pool) continue;
-    if (typeof r.label === 'string' && POOL_LABEL.test(r.label)) continue;
+    const addr = typeof r.address === 'string' ? r.address : null;
+    const skip =
+      (addr !== null && pool !== null && addr === pool) ||
+      (typeof r.label === 'string' && POOL_LABEL.test(r.label)) ||
+      (!!ex && addr !== null && (ex.addresses.has(addr) || (!!ex.ownerOf && !!ex.ownerOf[addr] && ex.programs.has(ex.ownerOf[addr] as string))));
+    if (skip) {
+      excluded += 1;
+      continue;
+    }
     kept.push(pct);
   }
-  if (!kept.length) return { at, top10Pct: null };
+  if (!kept.length) return { at, top10Pct: null, ...extra, ...(ex ? { excluded } : {}) };
   kept.sort((a, b) => b - a);
-  return { at, top10Pct: r2(kept.slice(0, 10).reduce((s, x) => s + x, 0)) };
+  return { at, top10Pct: r2(kept.slice(0, 10).reduce((s, x) => s + x, 0)), ...extra, ...(ex ? { excluded } : {}) };
+}
+
+/** Holder addresses from a top_holders body (for the owner read). */
+export function holderAddresses(body: unknown): string[] {
+  const raw = (body as { data?: { attributes?: { holders?: unknown } } })?.data?.attributes?.holders;
+  return Array.isArray(raw) ? raw.map((h) => (h as { address?: unknown }).address).filter((a): a is string => typeof a === 'string') : [];
+}
+
+/** Mint and freeze authority from GET /onchain/networks/solana/tokens/{mint}/info. */
+export function authoritiesFromInfo(body: unknown): { mintAuthority: string | null; freezeAuthority: string | null } {
+  const a = (body as { data?: { attributes?: { mint_authority?: unknown; freeze_authority?: unknown } } })?.data?.attributes;
+  const v = (x: unknown) => (typeof x === 'string' && x ? x.toLowerCase() : null);
+  return { mintAuthority: v(a?.mint_authority), freezeAuthority: v(a?.freeze_authority) };
 }
 
 /* ---------------- detectors ---------------- */
@@ -308,7 +367,7 @@ export function newPair(t: ScoutRadarRow, pool: PoolRead | undefined, holders: H
   if (!t22 || t22.unchecked) return out(noData(T, 'Token-2022 scan'));
   if ((t22.traps ?? []).length > 0 || (t.dangers ?? []).some((d) => d.startsWith('t22:'))) return out(no(T, `Token-2022 trap: ${(t22.traps ?? [])[0] ?? 'see scan'}`));
   if ((t.dangers ?? []).includes('dev:rug-history') || (t.devBook && (t.devBook.rugs ?? 0) > 0)) return out(no(T, "creator wallet's earlier token rugged"));
-  const devChecked = !!t.devBook;
+  const byAuth = c.deployerCheck === 'mintFreezeRevoked';
   if (!pool || pool.buysH24 === null || pool.sellsH24 === null || pool.buyersH24 === null) return out(noData(T, 'trades 24h'));
   const tx = pool.buysH24 + pool.sellsH24;
   const facts: Verdict['facts'] = { ageHours: r2(t.ageHours), tx24h: tx, buyersH24: pool.buyersH24 };
@@ -317,11 +376,17 @@ export function newPair(t: ScoutRadarRow, pool: PoolRead | undefined, holders: H
   if (!holders || holders.top10Pct === null) return out(noData(T, 'top 10 holders', facts), { needsHolders: true });
   facts.top10Pct = holders.top10Pct;
   if (holders.top10Pct >= c.maxTop10Pct) return out(no(T, `top 10 hold ${holders.top10Pct.toFixed(1)}%, needs under ${c.maxTop10Pct}%`, facts));
-  if (!devChecked) return out(no(T, 'deployer not checked', facts), { onlyDeployer: true });
+  if (byAuth) {
+    const m = holders.mintAuthority ?? null;
+    const f = holders.freezeAuthority ?? null;
+    if (m === 'yes') return out(no(T, 'mint authority not revoked', facts));
+    if (f === 'yes') return out(no(T, 'freeze authority not revoked', facts));
+    if (m !== 'no' || f !== 'no') return out(no(T, 'deployer not checked', facts), { onlyDeployer: true });
+  } else if (!t.devBook) return out(no(T, 'deployer not checked', facts), { onlyDeployer: true });
   return out({
     type: T,
     ok: true,
-    why: `${t.ageHours.toFixed(1)}h old, no Token-2022 trap, clean creator wallet, ${tx} trades from ${pool.buyersH24} buyers, top 10 ${holders.top10Pct.toFixed(1)}%`,
+    why: `${t.ageHours.toFixed(1)}h old, no Token-2022 trap, ${byAuth ? 'mint and freeze revoked' : 'clean creator wallet'}, ${tx} trades from ${pool.buyersH24} buyers, top 10 ${holders.top10Pct.toFixed(1)}%`,
     facts,
   });
 }

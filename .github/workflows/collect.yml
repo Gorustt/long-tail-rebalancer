@@ -334,6 +334,12 @@ jobs:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: timeout 3m node dist/scripts/exit-check.js --radar snapshot/radar.json --stateDir state --out snapshot/exitcheck.json || echo "exit check failed (retried next run)"
 
+      - name: Rug alarm ra1 (pumpswap liquidity removes and locked-liquidity drops on open positions; read only, after the rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: timeout 3m node dist/scripts/rug-alarm.js --stateDir state --snapshot snapshot || echo "rug alarm step failed (retried next run)"
+
       - name: Practice portfolio pf1 (paper trades by locked rules; log tip anchored on devnet hourly)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -379,10 +385,11 @@ jobs:
           timeout 3m node dist/scripts/books.js --stateDir state --snapshot snapshot --out snapshot/books.json || echo "books step failed (retried next run)"
           rm -f "$KEYFILE"
 
-      - name: Scout sc1 (Real traders, Retest, New pair; logs Looks good signals, grades them at 6h; after the rules lock)
+      - name: Scout sc1/sc2 (Real traders, Retest, New pair; logs Looks good signals, grades them at 6h; sc2 once locked)
         if: steps.data.outputs.ok == 'true'
         env:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          SOLANA_MAINNET_RPC_URL: ${{ secrets.SOLANA_MAINNET_RPC_URL }}
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
           SOLANA_RPC_URL: https://api.devnet.solana.com
         run: |
