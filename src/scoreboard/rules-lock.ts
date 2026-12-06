@@ -30,6 +30,8 @@ import { DEPLOYER_CONFIG_PATH, loadDeployerConfig } from '../intelligence/deploy
 import { TOKEN2022_CONFIG_PATH, loadToken2022Config } from '../intelligence/token2022';
 import { GUARD_CONFIG_PATH, loadGuardConfig } from '../intelligence/entry-guard';
 import { BOOKS_CONFIG_PATH, loadBooksConfig } from '../portfolio/strategy-books';
+import { BOOK_S_CONFIG_PATH, loadBookSConfig } from '../portfolio/scout-book';
+import { SCOUT_CONFIG_PATH, loadScoutConfig } from '../scout/scout';
 import { RULE_CHANGES_CONFIG_PATH, readRuleChangeDecisions, writeRuleChanges } from './rule-changes';
 
 export interface LockEntry {
@@ -54,7 +56,7 @@ export function readRulesLock(stateDir: string): RulesLock {
   }
 }
 
-export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer' | 'guard' | 'books', version: string, hash: string): string {
+export function memoFor(kind: 'real-volume' | 'scoreboard' | 'discovery' | 'radar' | 'strategy' | 'holdings' | 'exit-check' | 'portfolio' | 'investigator' | 'token2022' | 'deployer' | 'guard' | 'books' | 'scout' | 'book-s', version: string, hash: string): string {
   return `guardian-${kind}-rules|${version}:${hash}`;
 }
 
@@ -107,6 +109,10 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
   // Strategy books bk1 (2026-12-06): no paper trade in books A, B, C or the
   // two controls until its exact config hash is recorded here.
   const bk = loadBooksConfig(path.join(process.cwd(), BOOKS_CONFIG_PATH));
+  // Scout sc1 and book S bk2 (2026-12-06): no signal is logged and no paper
+  // trade is made in book S until each exact config hash is recorded here.
+  const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
+  const bs = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
   const wanted = [
     { version: rv.config.version, hash: rv.hash, memo: memoFor('real-volume', rv.config.version, rv.hash) },
     { version: sb.config.version, hash: sb.hash, memo: memoFor('scoreboard', sb.config.version, sb.hash) },
@@ -121,6 +127,8 @@ async function main(argv: string[] = process.argv.slice(2)): Promise<number> {
     { version: dv.cfg.version, hash: dv.sha256, memo: memoFor('deployer', dv.cfg.version, dv.sha256) },
     { version: g1.cfg.version, hash: g1.sha256, memo: memoFor('guard', g1.cfg.version, g1.sha256) },
     { version: bk.cfg.version, hash: bk.sha256, memo: memoFor('books', bk.cfg.version, bk.sha256) },
+    { version: sc.cfg.version, hash: sc.sha256, memo: memoFor('scout', sc.cfg.version, sc.sha256) },
+    { version: bs.cfg.version, hash: bs.sha256, memo: memoFor('book-s', bs.cfg.version, bs.sha256) },
   ];
   const lock = readRulesLock(stateDir);
   // Rule changes (owner decisions in config/rule-changes.json): a row once the new version is locked.

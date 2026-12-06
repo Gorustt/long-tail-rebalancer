@@ -40,9 +40,17 @@ test('rule changes: written once, appended, never rewritten; a tampered row brea
   assert.equal(writeRuleChanges(dir, [d({ to: 'pf3', from: 'pf9' })], lock), 0, 'a broken chain writes nothing');
 });
 
-test('rule changes config: pf2 to pf3 is recorded, its reason held until the owner confirms the figures', () => {
+test('rule changes config: pf2 to pf3 carries the buy-based reason; radar figures only as labelled context', () => {
   const all = readRuleChangeDecisions(path.join(process.cwd(), RULE_CHANGES_CONFIG_PATH));
   const pf3 = all.find((x) => x.to === 'pf3');
   assert.equal(pf3?.from, 'pf2');
   assert.equal(pf3?.kind, 'portfolio');
+  assert.match(pf3?.reason ?? '', /03:33 WIB.*−8%.*−40% stop loss.*Retest/);
+  assert.doesNotMatch(pf3?.reason ?? '', /123/);
+  assert.match(pf3?.context ?? '', /^Since radar first saw it \(not since the buy\)/);
+  const lock = { pf3: { version: 'pf3', hash: 'h', memo: 'm', tx: 't', at: '2026-12-06T12:30:54Z' } };
+  const rows = dueRuleChanges(all, lock, []);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].context, pf3?.context);
+  assert.equal(verifyRuleChanges(rows), true);
 });

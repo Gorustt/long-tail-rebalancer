@@ -14,8 +14,8 @@
 
   var COST_PCT = 1.5; // fees a side, the same as Guardian's practice book (config/portfolio.json)
   var SELL_PCTS = [25, 50, 100];
-  // Guardian's locked exit rules (config/portfolio.json, pf1); a test keeps these equal to the config.
-  var EXIT = { takeProfitPct: 100, stopLossPct: -40, poolDropPct: -50, maxHoldHours: 24 };
+  // Guardian's locked exit rules (config/portfolio-pf3.json, pf3); a test keeps these equal to the config.
+  var EXIT = { takeHalfPct: 50, halfShare: 0.5, trailingPct: 25, stopLossPct: -40, poolDropPct: -50, maxHoldHours: 24 };
   var MAX_OPEN = 8;
 
   function isNum(x) { return typeof x === 'number' && isFinite(x); }
@@ -51,13 +51,15 @@
   function fromGuardian(o, stakeUsd, tok) {
     if (!o || !isNum(o.entryPrice) || o.entryPrice <= 0 || !isNum(stakeUsd)) return null;
     var t = tok || {};
-    var qty = (stakeUsd * (1 - COST_PCT / 100)) / o.entryPrice;
+    // After the half sale the book carries what is left (qty) and the cash the half took out (soldUsd).
+    var sold = isNum(o.soldUsd) && o.soldUsd > 0 ? o.soldUsd : 0;
+    var qty = isNum(o.qty) && o.qty > 0 ? o.qty : (stakeUsd * (1 - COST_PCT / 100)) / o.entryPrice;
     var value = isNum(o.valueUsd) ? o.valueUsd : null;
-    var pnlUsd = value === null ? null : round2(value - stakeUsd);
+    var pnlUsd = value === null ? null : round2(value + sold - stakeUsd);
     return {
       book: 'guardian', mint: o.mint, sym: t.sym || o.symbol || null, name: t.name || null, img: t.img || null,
       mc: isNum(t.mc) ? t.mc : null, priceUsd: isNum(o.priceUsd) ? o.priceUsd : null, qty: qty, valueUsd: value,
-      pnlUsd: pnlUsd, pnlPct: isNum(o.pnlPct) ? o.pnlPct : null, investedUsd: stakeUsd, soldUsd: 0, buys: 1, sells: 0, since: o.entryAt || null, entryPrice: o.entryPrice
+      pnlUsd: pnlUsd, pnlPct: isNum(o.pnlPct) ? o.pnlPct : null, investedUsd: stakeUsd, soldUsd: round2(sold), buys: 1, sells: sold > 0 ? 1 : 0, since: o.entryAt || null, entryPrice: o.entryPrice
     };
   }
 
@@ -137,8 +139,9 @@
   }
 
   function exitPlan() {
-    return 'Guardian sells at +' + EXIT.takeProfitPct + '% (take profit), at ' + String(EXIT.stopLossPct).replace('-', '−') + '% (stop loss), if liquidity falls ' +
-      Math.abs(EXIT.poolDropPct) + '% or Watch says get out, and after ' + EXIT.maxHoldHours + ' h at most. Locked on Solana devnet.';
+    return 'Guardian sells half at +' + EXIT.takeHalfPct + '% and the rest on a ' + EXIT.trailingPct + '% trailing stop from the high. It sells all at ' +
+      String(EXIT.stopLossPct).replace('-', '−') + '% (stop loss), if liquidity falls ' + Math.abs(EXIT.poolDropPct) + '% or Watch says get out, and after ' +
+      EXIT.maxHoldHours + ' h at most. Locked on Solana devnet (pf3).';
   }
 
   /**

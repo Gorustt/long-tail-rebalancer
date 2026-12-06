@@ -329,12 +329,12 @@ export function entryCheck(book: StrategyBook, t: BookRadarRow, inp: BookInputs,
 const sellUsd = (qty: number, price: number, costPct: number): number => qty * price * (1 - costPct / 100);
 
 export function exitFor(
-  p: BookPosition,
+  p: Pick<BookPosition, 'mint' | 'entryAt' | 'entryPrice' | 'entryPool' | 'halfDone'>,
   price: number | null,
   pool: number | null,
   tr: Track,
-  inp: BookInputs,
-  cfg: BooksConfig,
+  inp: Pick<BookInputs, 'nowMs' | 'watchExits' | 'sellTests'>,
+  cfg: Pick<BooksConfig, 'exit'>,
 ): { part: 'half' | 'close'; reason: string; stale?: boolean } | null {
   const x = cfg.exit;
   const heldH = (inp.nowMs - Date.parse(p.entryAt)) / 3_600_000;
@@ -360,7 +360,7 @@ export function exitFor(
 }
 
 /** Rug in the first rugHours, from the tracked lows; null while that window is still open. */
-export function rugOf(tr: Track | undefined, nowMs: number, cfg: BooksConfig): boolean | null {
+export function rugOf(tr: Track | undefined, nowMs: number, cfg: Pick<BooksConfig, 'report'>): boolean | null {
   const r = cfg.report;
   if (!tr) return null;
   const hit = tr.low <= tr.entryPrice * r.rugPriceShare || (tr.entryPool !== null && tr.entryPool > 0 && tr.poolLow !== null && tr.poolLow <= tr.entryPool * r.rugPoolShare);
@@ -369,7 +369,7 @@ export function rugOf(tr: Track | undefined, nowMs: number, cfg: BooksConfig): b
 }
 
 /** Next reads for one position (open, or sold and still inside its rug window). */
-export function nextTrack(prev: Track, price: number | null, pool: number | null, nowMs: number, cfg: BooksConfig): Track {
+export function nextTrack(prev: Track, price: number | null, pool: number | null, nowMs: number, cfg: Pick<BooksConfig, 'report'>): Track {
   const inRugWindow = nowMs - Date.parse(prev.entryAt) <= cfg.report.rugHours * 3_600_000;
   const t: Track = {
     ...prev,
@@ -411,7 +411,7 @@ export interface RunPlan {
   closedRugs: Record<string, boolean>;
 }
 
-export const newTrack = (p: BookPosition): Track => ({
+export const newTrack = (p: Pick<BookPosition, 'entryAt' | 'entryPrice' | 'entryPool'>): Track => ({
   entryAt: p.entryAt, entryPrice: p.entryPrice, entryPool: p.entryPool, peak: p.entryPrice, low: p.entryPrice, poolLow: p.entryPool, lastPriceAt: p.entryAt,
 });
 

@@ -1,0 +1,110 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as path from 'path';
+import { BOOK_S_CONFIG_PATH, chainSRows, loadBookSConfig, pickSize, planBookS, summarizeS, verifySLog, type SInputs, type SRow } from '../src/portfolio/scout-book';
+import { PORTFOLIO_CONFIG_PATH, loadPortfolioConfig } from '../src/portfolio/paper';
+import type { ScoutRow } from '../src/scout/scout';
+import type { Track } from '../src/portfolio/strategy-books';
+import { buildScoutReport } from '../scripts/book-s';
+import { SCOUT_CONFIG_PATH, loadScoutConfig } from '../src/scout/scout';
+
+const { cfg, sha256 } = loadBookSConfig(path.join(process.cwd(), BOOK_S_CONFIG_PATH));
+const RULES = { version: cfg.version, hash: sha256 };
+const T0 = Date.parse('2026-12-07T12:00:00Z');
+const H = 3_600_000;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const sig = (mint: string, ms = T0, type: ScoutRow['type'] = 'retest'): ScoutRow => ({
+  ts: iso(ms), kind: 'signal', type, mint, symbol: mint, pool: `pool${mint}`, priceUsd: 1, liquidityUsd: 50_000, reason: 'Looks good',
+  rulesVersion: 'sc1', rulesHash: 'h', prevHash: '0', hash: `sig-${mint}-${ms}`,
+});
+const tests = (...xs: [number, number | null, boolean?][]) => xs.map(([usd, lossPct, route = true]) => ({ usd, route, lossPct }));
+
+const inputs = (over: Partial<SInputs> = {}): SInputs => ({
+  nowMs: T0,
+  signals: [sig('a')],
+  quotes: { a: { priceUsd: 1, poolUsd: 50_000 } },
+  watchExits: {},
+  sellTests: {},
+  sizeTests: { a: tests([100, 2]) },
+  ...over,
+});
+
+function run(rows: SRow[], track: Record<string, Track>, inp: SInputs) {
+  const plan = planBookS(rows, track, inp, cfg);
+  return { plan, all: [...rows, ...chainSRows(rows, plan.rows, RULES)] };
+}
+
+test('bk2 config: $1,000, $100 → $50 → $25 under 5% loss, exits identical to the main book pf3', () => {
+  assert.equal(cfg.version, 'bk2');
+  assert.equal(cfg.startUsd, 1000);
+  assert.deepEqual(cfg.size.sellTestSizesUsd, [100, 50, 25]);
+  assert.equal(cfg.size.maxLossPct, 5);
+  const pf3 = loadPortfolioConfig(path.join(process.cwd(), PORTFOLIO_CONFIG_PATH)).cfg;
+  assert.equal(pf3.version, 'pf3');
+  for (const k of ['stopLossPct', 'takeHalfPct', 'halfShare', 'trailingPct', 'poolDropPct', 'maxHoldHours', 'maxStaleHours'] as const) {
+    assert.equal(cfg.exit[k], (pf3.exit as Record<string, unknown>)[k], k);
+  }
+});
+
+test('size: the largest of $100, $50, $25 that sells back with under 5% loss; never a size in between', () => {
+  assert.deepEqual(pickSize(tests([100, 3]), cfg), { usd: 100, lossPct: 3 });
+  assert.deepEqual(pickSize(tests([100, 6], [50, 4.9]), cfg), { usd: 50, lossPct: 4.9 });
+  assert.deepEqual(pickSize(tests([100, 9], [50, 5], [25, 4]), cfg), { usd: 25, lossPct: 4 });
+  const none = pickSize(tests([100, 9], [50, 7], [25, 5]), cfg);
+  assert.equal(none.usd, null);
+  assert.match((none as { why: string }).why, /\$25 loses 5\.0%/);
+  assert.equal((pickSize(tests([100, 9]), cfg) as { next?: number }).next, 50, 'asks for the $50 test next');
+  assert.equal((pickSize([], cfg) as { next?: number }).next, 100);
+  assert.deepEqual(pickSize(tests([100, null, false], [50, 2]), cfg), { usd: 50, lossPct: 2 });
+});
+
+test('buys only on a fresh Looks good, once per token, at the tested size', () => {
+  let r = run([], {}, inputs({ signals: [sig('a'), sig('b'), sig('c', T0 - 30 * 60_000)], quotes: { a: { priceUsd: 1, poolUsd: 5e4 }, b: { priceUsd: 2, poolUsd: 5e4 }, c: { priceUsd: 1, poolUsd: 5e4 } }, sizeTests: { a: tests([100, 2]), b: tests([100, 8], [50, 3]), c: tests([100, 1]) } }));
+  const buys = r.plan.rows.filter((x) => x.kind === 'buy');
+  assert.deepEqual(buys.map((x) => [x.mint, x.usd]), [['a', 100], ['b', 50]], 'c: signal older than 20 minutes');
+  assert.match(buys[0].reason, /Scout Retest Looks good; \$100 sells back with 2\.0% loss/);
+  assert.equal(buys[0].signalHash, 'sig-a-' + T0);
+  r = run(r.all, r.plan.track, inputs({ nowMs: T0 + 10 * 60_000, signals: [sig('a', T0 + 10 * 60_000, 'realTraders')] }));
+  assert.equal(r.plan.rows.filter((x) => x.kind === 'buy').length, 0, 'one buy per token');
+  const skip = run([], {}, inputs({ sizeTests: { a: tests([100, 9], [50, 8], [25, 6]) } }));
+  assert.equal(skip.plan.rows.length, 0);
+  assert.match(skip.plan.passed[0].why, /sell test/);
+});
+
+test('pf3 exits: half at +50%, the rest on a 25% trailing stop; return counts both sells', () => {
+  let r = run([], {}, inputs());
+  const at = (ms: number, price: number) => inputs({ nowMs: ms, signals: [], quotes: { a: { priceUsd: price, poolUsd: 50_000 } } });
+  r = run(r.all, r.plan.track, at(T0 + H, 1.6));
+  assert.equal(r.plan.rows[0].part, 'half');
+  r = run(r.all, r.plan.track, at(T0 + 2 * H, 2.0));
+  assert.equal(r.plan.rows.length, 0);
+  r = run(r.all, r.plan.track, at(T0 + 3 * H, 1.45));
+  const close = r.plan.rows[0];
+  assert.equal(close.part, 'close');
+  assert.match(close.reason, /Trailing stop/);
+  assert.ok(Math.abs((close.returnPct ?? 0) - 47.97) < 0.1, String(close.returnPct));
+  assert.equal(verifySLog(r.all), true);
+  const s = summarizeS(r.all, cfg, 0, T0 + 4 * H);
+  assert.equal(s.closed, 1);
+  assert.equal(s.tooEarly, true);
+});
+
+test('daily report: Scout per type, deployer hold-backs, book S beside A, B, C only', () => {
+  const sc = loadScoutConfig(path.join(process.cwd(), SCOUT_CONFIG_PATH));
+  const rep = buildScoutReport(
+    [sig('a')],
+    [],
+    { '2026-12-07': ['x', 'y'], '2026-12-06': ['x'] },
+    { today: { books: [{ book: 'A' }, { book: 'trending' }] }, sinceStart: [{ book: 'B' }, { book: 'all' }, { book: 'C' }] },
+    { cfg: sc.cfg, sha256: sc.sha256, lockAt: null },
+    { cfg, sha256, lockAt: null },
+    {},
+    T0,
+  );
+  assert.equal(rep.scout.today.find((x) => x.type === 'retest')?.signals, 1);
+  assert.deepEqual([rep.heldOnlyByDeployer.today, rep.heldOnlyByDeployer.sinceStart], [2, 2]);
+  assert.deepEqual(rep.booksABC?.today.map((b) => b.book), ['A']);
+  assert.deepEqual(rep.booksABC?.sinceStart.map((b) => b.book), ['B', 'C']);
+  assert.equal(rep.bookS.sinceStart.book, 'S');
+});

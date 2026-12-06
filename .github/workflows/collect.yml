@@ -252,7 +252,7 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
           rm -f "$KEYFILE"
 
-      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy, Holdings, Token-2022, deployer, entry-guard and strategy-books rules (once per version), plus the rule change log
+      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy, Holdings, Token-2022, deployer, entry-guard, strategy-books, Scout and book S rules (once per version), plus the rule change log
         if: steps.data.outputs.ok == 'true'
         env:
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
@@ -379,6 +379,34 @@ jobs:
           timeout 3m node dist/scripts/books.js --stateDir state --snapshot snapshot --out snapshot/books.json || echo "books step failed (retried next run)"
           rm -f "$KEYFILE"
 
+      - name: Scout sc1 (Real traders, Retest, New pair; logs Looks good signals, grades them at 6h; after the rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -uo pipefail
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-scout.json"
+          umask 077
+          if [ -n "$DEVNET_KEYPAIR_JSON" ]; then printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"; export DEVNET_KEYPAIR_PATH="$KEYFILE"; fi
+          timeout 4m node dist/scripts/scout.js --stateDir state --snapshot snapshot --out snapshot/scout.json || echo "scout step failed (retried next run)"
+          rm -f "$KEYFILE"
+
+      - name: Book S bk2 (buys only on Scout Looks good, pf3 exits; paper only, after the rules lock) and the daily Scout report
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
+          SOLANA_RPC_URL: https://api.devnet.solana.com
+        run: |
+          set -uo pipefail
+          KEYFILE="$RUNNER_TEMP/devnet-keypair-book-s.json"
+          umask 077
+          if [ -n "$DEVNET_KEYPAIR_JSON" ]; then printf '%s' "$DEVNET_KEYPAIR_JSON" > "$KEYFILE"; export DEVNET_KEYPAIR_PATH="$KEYFILE"; fi
+          timeout 3m node dist/scripts/book-s.js --stateDir state --snapshot snapshot --out snapshot/book-s.json || echo "book S step failed (retried next run)"
+          rm -f "$KEYFILE"
+
       - name: Holdings status (Wallet screen; hourly, only after the devnet rules lock)
         if: steps.data.outputs.ok == 'true'
         env:
@@ -437,7 +465,7 @@ jobs:
           # Allowlist only: the radar's data logs and the PUBLIC watch
           # (demo bag), never anything else. Private watch state lives in
           # $RUNNER_TEMP and the encrypted cache, never here.
-          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers signals holders books rule-changes; do
+          for d in flags outcomes universe snapshots flag-anchors decision-records history discovery watch real-volume scoreboard runs flag-candles strategy holdings explain exit-check portfolio agent deployers signals holders books rule-changes scout books-s; do
             if [ -d "state/$d" ]; then
               rm -rf "_data/state/$d"
               cp -a "state/$d" "_data/state/$d"

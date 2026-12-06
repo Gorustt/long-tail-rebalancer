@@ -8,14 +8,14 @@ const PS = require(path.join(process.cwd(), 'src', 'dashboard', 'site', 'positio
 const M = '8TiMkgvsrat9tM2esko8zVTt99LZLpefUM4SnZaziXaQ';
 
 test('position: the exit plan, fees and limits match the locked portfolio config', () => {
-  const cfg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'portfolio.json'), 'utf8'));
+  const cfg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'config', 'portfolio-pf3.json'), 'utf8'));
+  assert.equal(cfg.version, 'pf3');
   assert.equal(PS.COST_PCT, cfg.costPctPerSide);
   assert.equal(PS.MAX_OPEN, cfg.maxOpen);
-  assert.equal(PS.EXIT.takeProfitPct, cfg.exit.takeProfitPct);
-  assert.equal(PS.EXIT.stopLossPct, cfg.exit.stopLossPct);
-  assert.equal(PS.EXIT.poolDropPct, cfg.exit.poolDropPct);
-  assert.equal(PS.EXIT.maxHoldHours, cfg.exit.maxHoldHours);
-  assert.match(PS.exitPlan(), /\+100% \(take profit\), at −40% \(stop loss\), if liquidity falls 50%/);
+  for (const k of ['takeHalfPct', 'halfShare', 'trailingPct', 'stopLossPct', 'poolDropPct', 'maxHoldHours']) assert.equal(PS.EXIT[k], cfg.exit[k], k);
+  assert.equal(PS.EXIT.takeProfitPct, undefined, 'the +100% take profit was dropped in pf3');
+  assert.match(PS.exitPlan(), /sells half at \+50% and the rest on a 25% trailing stop from the high\. It sells all at −40% \(stop loss\), if liquidity falls 50%/);
+  assert.doesNotMatch(PS.exitPlan(), /100%/);
 });
 
 test('position: a Guardian position shows invested, balance and PNL from the book', () => {
@@ -28,6 +28,12 @@ test('position: a Guardian position shows invested, balance and PNL from the boo
   assert.equal(p.sells, 0);
   assert.equal(p.pnlUsd, -3.47);
   assert.equal(PS.fromGuardian({ ...o, entryPrice: 0 }, 100, null), null);
+  // After the half sale: what is left plus the cash the half took out.
+  const half = PS.fromGuardian({ ...o, priceUsd: 0.0008, qty: 98500, valueUsd: 77.62, soldUsd: 82.73, pnlPct: 60.35 }, 100, null);
+  assert.equal(half.qty, 98500);
+  assert.equal(half.soldUsd, 82.73);
+  assert.equal(half.sells, 1);
+  assert.equal(half.pnlUsd, 60.35);
   const h = PS.sheetHtml(p, { avatar: '<span class="av">QI</span>' });
   assert.match(h, /Open position/);
   assert.match(h, /\$3\.32M/);
@@ -37,7 +43,7 @@ test('position: a Guardian position shows invested, balance and PNL from the boo
   assert.match(h, /Invested \/ Sold<\/small><b class="mono">\$100\.00 \/ \$0\.00/);
   assert.match(h, /Share PNL/);
   assert.match(h, /data-ps="open"/);
-  assert.match(h, /take profit/, 'Guardian positions show the exit plan');
+  assert.match(h, /sells half at \+50%.*25% trailing stop/, 'Guardian positions show the exit plan');
   assert.ok(!/data-ps="sell"/.test(h), 'the 25/50/100 row shows only after Sell position');
   const open = PS.sheetHtml(p, { open: true, busy: 'sell:50' });
   assert.match(open, /data-ps="sell" data-pct="25" disabled>Sell 25%/);
