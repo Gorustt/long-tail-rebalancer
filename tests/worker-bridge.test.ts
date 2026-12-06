@@ -73,7 +73,7 @@ test('findToken, verdictWord and tokenFacts use Guardian words, never recompute'
   assert.equal(findToken(`check ${MINT}`, radar.tokens).symbol, 'QI');
   assert.equal(findToken('is it safe now', radar.tokens), null);
   assert.equal(verdictWord(radar.tokens[0], 'balanced'), 'Wait');
-  assert.equal(verdictWord(radar.tokens[0], 'degen'), 'Pass');
+  assert.equal(verdictWord(radar.tokens[0], 'degen'), 'Entry OK');
   assert.equal(verdictWord(radar.tokens[1], 'degen'), 'Avoid');
   assert.equal(verdictWord({ ...radar.tokens[0], lowConfidence: true }, 'degen'), 'Not enough data');
   const f = tokenFacts(radar.tokens[0]);

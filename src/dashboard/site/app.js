@@ -105,7 +105,7 @@
   function short(m) { return m && m.length > 10 ? m.slice(0, 4) + '…' + m.slice(-4) : (m || ''); }
   function masked(sym) { return String(sym || '').indexOf('*') >= 0; }
   /** A masked name keeps a short mint beside it; a name never shows alone as stars. */
-  function nameOf(t) { return masked(t.sym) ? short(t.mint) : (t.sym || short(t.mint)); }
+  function nameOf(t) { return masked(t.sym) ? (t.sym.indexOf('·') > 0 ? t.sym : String(t.sym).split(' ')[0] + ' · ' + short(t.mint)) : (t.sym || short(t.mint)); }
   function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
   function logoUrl(u) { return typeof u === 'string' && /^https:\/\/([a-z0-9-]+\.)*(coingecko|geckoterminal)\.com\//i.test(u) ? u : null; }
   function initials(t) { return nameOf(t).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?'; }
@@ -279,14 +279,14 @@
     });
     return f.filter(function (e) { return isFinite(Date.parse(e.ts)); }).sort(function (a, b) { return Date.parse(b.ts) - Date.parse(a.ts); });
   }
-  function symOf(sym, mint) { return masked(sym) ? short(mint) : (sym || short(mint)); }
+  function symOf(sym, mint) { return masked(sym) ? (sym.indexOf('·') > 0 ? sym : String(sym).split(' ')[0] + ' · ' + short(mint)) : (sym || short(mint)); }
 
   /* ---------- token card (chat, carousel, detail) ---------- */
   function shown(t) {
     if (t.gone) return { v: 'Sold', cls: 'Sold' };
     if (t.watch && t.watch.level === 'EXIT') return { v: 'Get out', cls: 'Getout' };
     if (t.held) return { v: 'Holding', cls: 'Enter' };
-    return { v: t.v, cls: t.v === 'Not enough data' ? 'Nod' : t.v };
+    return { v: t.v === 'Pass' ? 'Entry OK' : t.v, cls: t.v === 'Not enough data' ? 'Nod' : t.v };
   }
   function tile(label, val, cls) { return '<div class="tile"><small>' + label + '</small><b class="mono' + (cls ? ' ' + cls : '') + '">' + val + '</b></div>'; }
   function hpills(t) {
@@ -315,7 +315,7 @@
       var p = Math.round(100 * t.buys / (t.buys + t.sells));
       bs = '<div><div class="bs mono"><span>' + t.buys.toLocaleString('en-US') + ' buys</span><span>last hour</span><span>' + t.sells.toLocaleString('en-US') + ' sells</span></div><div class="bar"><i style="width:' + p + '%"></i></div></div>';
     }
-    return '<div class="ans' + (opt.flat ? ' flat' : '') + '">' + head + top + (t.held && !top ? '<div class="big">I hold this now and no Watch alert says get out.</div>' + ex + '<div class="foot">As a new entry today: ' + esc(t.v) + '. ' + esc(t.why) + '.</div>' : '<div class="big">' + esc(t.why) + '.</div>' + ex) + tiles + hpills(t) + bs + ATT +
+    return '<div class="ans' + (opt.flat ? ' flat' : '') + '">' + head + top + (t.held && !top ? '<div class="big">I hold this now and no Watch alert says get out.</div>' + ex + '<div class="foot">As a new entry today: ' + esc(t.v === 'Pass' ? 'Entry OK' : t.v) + '. ' + esc(t.why) + '.</div>' : '<div class="big">' + esc(t.why) + '.</div>' + ex) + tiles + hpills(t) + bs + ATT +
       (opt.noMore ? '' : '<button type="button" class="lnk" data-tok="' + esc(t.mint) + '">Full check, sources and receipt →</button>') + '</div>';
   }
 
@@ -537,12 +537,12 @@
   }
 
   /* ---------- radar ---------- */
-  function meterColor(s) { return !isNum(s) ? 'var(--s)' : s >= 70 ? 'var(--g)' : s >= 50 ? 'var(--a)' : 'var(--r)'; }
+  function verdictColor(c) { return c === 'Pass' || c === 'Enter' ? 'var(--g)' : c === 'Wait' ? 'var(--a)' : c === 'Nod' ? 'var(--s)' : 'var(--r)'; }
   function trow(t) {
     var sv = shown(t);
     return '<button type="button" class="trow" data-tok="' + esc(t.mint) + '">' + avatar(t, 'timg ' + sv.cls) + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>' + (S.rf === 'trend' && isNum(t.rank) ? '#' + t.rank : '') + '</span></div>' +
       '<div class="tsub"><span>' + age(t.age) + '</span><i></i><span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span>' + (isNum(t.chg) ? '<span class="' + (t.chg >= 0 ? 'up' : 'dn') + '">' + pct(t.chg) + '</span>' : '') + '</div>' +
-      '<div class="meter" title="Safety"><i style="width:' + (isNum(t.safety) ? Math.round(t.safety) : 0) + '%;background:' + meterColor(t.safety) + '"></i></div></div>' +
+      '<div class="meter" title="Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ', coloured by the verdict"><i style="width:' + (isNum(t.safety) ? Math.round(t.safety) : 0) + '%;background:' + verdictColor(sv.cls) + '"></i></div></div>' +
       '<div class="tr"><b class="mono">' + usd(t.mc) + '</b><small>' + (t.fdv ? 'FDV' : 'MC') + ' · Liq ' + usd(t.liq) + '</small><small>Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + '</small></div></button>';
   }
   function radar() {
