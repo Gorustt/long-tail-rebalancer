@@ -573,6 +573,7 @@
   /* ---------- agent ---------- */
   function presets() {
     var info = { safe: 'Only very safe tokens with strong data. Fewest trades.', balanced: 'The default I trade with: no danger sign and enough upside.', degen: 'More risk for more upside. Still blocks every danger sign.' };
+    if (!$('presets')) return;
     $('presets').innerHTML = PRESETS.map(function (p) {
       return '<button type="button" class="preset' + (p === S.preset ? ' on' : '') + '" data-preset="' + p + '" aria-pressed="' + (p === S.preset) + '"><b>' + NAMES[p] + (p === 'balanced' ? ' · default' : '') + '</b><div class="foot">' + info[p] + '</div><div class="foot mono">Safety ≥ ' + CFG[p].safetyMin + ' · Upside ≥ ' + CFG[p].opportunityMin + '</div></button>';
     }).join('') + '<p class="foot" style="margin:0">My paper trades follow Balanced. Your pick changes the verdicts you see, on this device only.</p>';
@@ -589,17 +590,8 @@
       (rows.length ? rows.map(function (r) { return '<p><b>' + esc(r[0]) + ':</b> ' + esc(r[1]) + '. ' + txLink(r[2]) + '</p>'; }).join('') : '<p class="foot">The receipts aren\'t readable right now.</p>');
   }
   function agent() {
-    presets();
-    var g = D.pf && D.pf.books.guardian, a = D.act;
-    $('astats').innerHTML = '<div class="stat"><small>Practice money</small><b class="mono ' + (g && g.changePct < 0 ? 'dn' : 'up') + '">' + (g ? dollars(g.equityUsd) : '—') + '</b><small>' + (g ? pct(g.changePct) + ' from ' + dollars(D.pf.startUsd) : '') + '</small></div>' +
-      '<div class="stat"><small>Blocked today</small><b class="mono">' + (a ? a.blocked : '—') + '</b><small>danger signs</small></div><div class="stat"><small>Watch alerts</small><b class="mono">' + (a ? a.alerts : '—') + '</b><small>last 24 h</small></div>';
-    $('hold').innerHTML = g && g.open.length ? g.open.map(function (o) {
-      return '<div class="li"><span class="pill Enter">Holding</span><div class="t"><b>' + esc(symOf(o.symbol, o.mint)) + '</b> worth ' + dollars(o.valueUsd) + ' <span class="' + (o.pnlPct < 0 ? 'dn' : 'up') + '">' + pct(o.pnlPct) + '</span>. I hold until the stop loss or until Watch says get out.</div><span class="time mono">' + hhmm(o.entryAt) + '</span></div>';
-    }).join('') : '<div class="empty">Nothing open right now.</div>';
-    $('feed').innerHTML = D.feed.slice(0, 40).map(feedRow).join('') || '<div class="empty">Nothing yet.</div>';
-    $('closed').innerHTML = g && g.closed.length ? g.closed.map(function (c) { return '<p><b>' + esc(symOf(c.symbol, c.mint)) + '</b> <span class="mono ' + (c.pnlUsd < 0 ? 'dn' : 'up') + '">' + money(c.pnlUsd) + '</span><br><span class="foot">' + esc(goneText(c.reason)) + ', ' + when(c.at) + '</span></p>'; }).join('') : '<p class="foot">No closed trade yet.</p>';
-    $('vs').innerHTML = vsHtml();
-    $('proof1').innerHTML = proofHtml();
+    // The Agent menu (Running · Strategies · History) lives in agent.js and reads snapshot/agent-pages.json.
+    if (window.GuardianAgent) window.GuardianAgent.render(get, $('agent-root'));
   }
   function vsHtml() {
     if (!D.pf) return '<p class="foot">Not readable right now.</p>';

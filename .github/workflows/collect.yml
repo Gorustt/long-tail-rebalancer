@@ -450,6 +450,10 @@ jobs:
           COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
         run: timeout 2m node dist/scripts/holdings.js --stateDir state --out snapshot/holdings.json || echo "holdings step failed (retried next run)"
 
+      - name: Agent menu data (display only, no API call; built from the logs and devnet stamps above)
+        if: steps.data.outputs.ok == 'true'
+        run: timeout 1m node dist/scripts/agent-pages.js --stateDir state --snapshot snapshot --out snapshot/agent-pages.json || echo "agent pages step failed (retried next run)"
+
       - name: AI explanations for the public demo (needs the CHAT_API_KEY secret; skipped without it)
         if: steps.data.outputs.ok == 'true'
         env:

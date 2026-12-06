@@ -230,6 +230,19 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
   Object.assign(rugs, plan.closedRugs);
   write(trackFile, plan.track);
   write(rugsFile, rugs);
+  // Display only (Agent menu): open strategy positions with this run's price, and this run's answers per token.
+  const after = replayBookLog(all, cfg);
+  const radarPrice = Object.fromEntries(radar.map((t) => [t.mint, t.priceUsd]));
+  write(path.join(dir, 'open.json'), {
+    at: new Date(nowMs).toISOString(),
+    positions: (['A', 'B', 'C'] as const).flatMap((b) =>
+      after[b].open.map((p) => {
+        const tr = plan.track[`${b}|${p.mint}|${p.entryAt}`];
+        return { book: b, mint: p.mint, symbol: p.symbol, entryAt: p.entryAt, entryPrice: p.entryPrice, stake: p.stake, qty: p.qty, halfDone: p.halfDone, backUsd: p.backUsd, priceUsd: quotes[p.mint]?.priceUsd ?? radarPrice[p.mint] ?? null, peak: tr?.peak ?? null };
+      }),
+    ),
+  });
+  write(path.join(dir, 'checks-cycle.json'), { at: new Date(nowMs).toISOString(), checks: plan.checks.map((c) => ({ mint: c.mint, symbol: c.symbol, dangers: c.dangers, A: c.A, B: c.B, C: c.C })) });
   // A token's check row is written only when what decides changed since its
   // last written row, so the data branch stays small: about
   // 200 radar tokens every 15 minutes would otherwise add several MB a day.
