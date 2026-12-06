@@ -1,0 +1,21 @@
+{
+  "version": "g1-v1",
+  "comment": "Guardian entry guard g1-v1. A layer over the locked radar (p2-v2 scores, d1-v2 decisions), like the Token-2022 scan t22-v1 and the deployer book dv1: it changes the entry verdict on screen, in the chat and for the practice portfolio, and never rewrites a locked score, flag or log row. Locked: the sha256 of this file is anchored on Solana devnet before any result is applied; a change ships as a NEW version with a changelog line. Simulation only, not advice.",
+  "changelog": [
+    "g1-v1 (2026-12-06): first version, written after the owner's review of 6 Dec (FEPE showed Entry OK at +753% in 2 days, Jesus at -58%, ACT showed Avoid because its top holder is an exchange wallet). Three rules. 1. Overextension: a token up 300% or more in 24h is not an entry (Wait: too late to chase). 2. Falling knife: a token down 50% or more in 24h is not an entry (Wait: let it settle). Both only turn a passing preset into Wait; they never pass a token that failed, and they do not touch Safety or Upside. The two lines are the same +300% / -50% lines the site already used as its red 24h % cue before this version, not fitted to any outcome. 3. Exchange wallets: when the largest holder is a known exchange hot wallet, that wallet is left out of the top-holder and top-10 checks, as pools already are; the top-holder danger sign is dropped if the next holder is under the line, and the Safety penalties are recomputed with the locked radar's own thresholds and penalties. Only one wallet is listed (Binance's Solana hot wallet, found as ACT's top holder on 6 Dec); ZEREBRO's top holder has no exchange label and stays a danger. Backtest comparison: see the PR body (scripts/guard-backtest.ts on the flag log and the practice trades)."
+  ],
+  "overextension": {
+    "chg24hMinPct": 300
+  },
+  "fallingKnife": {
+    "chg24hMaxPct": -50
+  },
+  "exchangeWallets": {
+    "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM": "Binance"
+  },
+  "holders": {
+    "comment": "Top-holder reads (CoinGecko top_holders, 40) only for radar tokens whose top-holder danger may come from a listed exchange wallet. Shares the holder-pills cache (state/holders/top40.json).",
+    "maxReadsPerRun": 4,
+    "ttlMin": 360
+  }
+}

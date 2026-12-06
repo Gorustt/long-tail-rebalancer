@@ -252,7 +252,7 @@ jobs:
           DEVNET_KEYPAIR_PATH="$KEYFILE" timeout 2m node dist/src/watch/anchor-cli.js state || echo "watch anchor failed (retried next run)"
           rm -f "$KEYFILE"
 
-      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy, Holdings, Token-2022 and deployer rules (once per version)
+      - name: Devnet lock of the Real Volume, Scoreboard, Discovery, radar p4, Strategy, Holdings, Token-2022, deployer and entry-guard rules (once per version)
         if: steps.data.outputs.ok == 'true'
         env:
           DEVNET_KEYPAIR_JSON: ${{ secrets.DEVNET_KEYPAIR_JSON }}
@@ -309,6 +309,13 @@ jobs:
       - name: Deployer book dv1 (creator wallets kept for good with each token's outcome; rug history marks Avoid after the rules lock)
         if: steps.data.outputs.ok == 'true'
         run: timeout 2m node dist/scripts/deployers.js --radar snapshot/radar.json --stateDir state --out snapshot/deployers.json || echo "deployer book failed (retried next run)"
+
+      - name: Entry guard g1 (overextension, falling knife, exchange top holder; applied after the rules lock)
+        if: steps.data.outputs.ok == 'true'
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+          COINGECKO_API_TIER: ${{ vars.COINGECKO_API_TIER }}
+        run: timeout 2m node dist/scripts/entry-guard.js --radar snapshot/radar.json --stateDir state --out snapshot/guard.json || echo "entry guard failed (retried next run)"
 
       - name: Danger-signal report card sc1 (rug rate with vs without each signal; report only)
         if: steps.data.outputs.ok == 'true'
