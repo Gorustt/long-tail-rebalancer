@@ -6,6 +6,7 @@ import * as path from 'path';
 import {
   GENESIS,
   SNIPERS_CONFIG_PATH,
+  SNIPERS_SN1_PATH,
   appendSnLog,
   buyKey,
   buysFrom,
@@ -22,12 +23,16 @@ import {
 
 const now = Date.parse('2026-12-06T16:00:00Z');
 
-test('sn1 config loads and covers every book and baseline', () => {
+test('sn1 and sn2 configs load; sn2 reads 15 seconds and covers every book and baseline', () => {
+  const sn1 = loadSnipersConfig(path.join(process.cwd(), SNIPERS_SN1_PATH));
+  assert.equal(sn1.cfg.version, 'sn1');
+  assert.equal(sn1.cfg.launch?.windowSeconds, 60);
   const { cfg, sha256 } = loadSnipersConfig(path.join(process.cwd(), SNIPERS_CONFIG_PATH));
-  assert.equal(cfg.version, 'sn1');
+  assert.equal(cfg.version, 'sn2');
   assert.equal(sha256.length, 64);
+  assert.notEqual(sha256, sn1.sha256);
   assert.deepEqual(cfg.books, ['main', 'A', 'B', 'C', 'S', 'all', 'trending']);
-  assert.equal(cfg.launch.windowSeconds, 60);
+  assert.equal(cfg.windowSeconds, 15);
 });
 
 test('buysFrom keeps buy rows only and prefixes the main book', () => {
@@ -84,7 +89,7 @@ test('rows chain, verify, survive a round trip and break on edit', () => {
   appendSnLog(dir, rows);
   const back = readSnLog(dir);
   assert.ok(verifyChain(back));
-  const bad: SnRow[] = back.map((r, i) => (i === 0 ? { ...r, snipersPct: 1 } : r));
+  const bad = back.map((r, i) => (i === 0 ? { ...r, snipersPct: 1 } : r));
   assert.equal(verifyChain(bad), false);
-  assert.deepEqual(snSummary(back), { A: { buys: 1, measured: 1, medianSnipersPct: 12.5 }, all: { buys: 1, measured: 0, medianSnipersPct: null } });
+  assert.deepEqual(snSummary(back as SnRow[]), { A: { buys: 1, measured: 1, medianSnipersPct: 12.5 }, all: { buys: 1, measured: 0, medianSnipersPct: null } });
 });
