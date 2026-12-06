@@ -246,6 +246,8 @@ export interface Cluster {
   firstBuyAt: string;
   lastBuyAt: string;
   buyUsd: number;
+  /** Each wallet's buys of the token in the window: dollars (null when no trade carried a dollar value) and count. Log only, no rule uses it. */
+  byWallet: { wallet: string; buyUsd: number | null; buys: number }[];
 }
 
 /**
@@ -272,6 +274,11 @@ export function findClusters(trades: Trade[], proven: Set<string>, lastLogged: M
       firstBuyAt: new Date(Math.min(...times)).toISOString(),
       lastBuyAt: new Date(Math.max(...times)).toISOString(),
       buyUsd: Math.round(ts.reduce((a, t) => a + (t.usd ?? 0), 0)),
+      byWallet: wallets.map((w) => {
+        const mine = ts.filter((t) => t.wallet === w);
+        const priced = mine.filter((t) => t.usd !== null);
+        return { wallet: w, buyUsd: priced.length ? Math.round(priced.reduce((a, t) => a + (t.usd as number), 0)) : null, buys: mine.length };
+      }),
     });
   }
   return out.sort((a, b) => b.wallets.length - a.wallets.length || b.buyUsd - a.buyUsd);
@@ -368,7 +375,7 @@ export interface SmRow {
   /** wallets: the proven list; signal/held/exit: the wallets behind it. */
   wallets?: string[];
   walletList?: { address: string; realizedUsd: number | null; winPct: number | null; totalTokens: number | null; reasons: string[]; foundOn: string[] }[];
-  facts?: Record<string, number | string | null>;
+  facts?: Record<string, number | string | null | { wallet: string; buyUsd: number | null; buys: number }[]>;
   checks?: string[];
   signalHash?: string;
   signalAt?: string;

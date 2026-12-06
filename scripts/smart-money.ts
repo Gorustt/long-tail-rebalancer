@@ -373,7 +373,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
         reason: `${c.wallets.length} proven wallets bought within ${cfg.signal.windowHours}h ($${c.buyUsd.toLocaleString('en-US')} in all)${pass ? ', passed the Shield' : `, held: ${v.pass ? 'no price read' : v.checks[0]}`}`,
         wallets: c.wallets,
         checks: v.checks,
-        facts: { firstBuyAt: c.firstBuyAt, lastBuyAt: c.lastBuyAt, buyUsd: c.buyUsd },
+        facts: { firstBuyAt: c.firstBuyAt, lastBuyAt: c.lastBuyAt, buyUsd: c.buyUsd, byWallet: c.byWallet },
       });
     }
   }
@@ -447,7 +447,7 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
     today,
     sinceStart,
     calls,
-    recent: all.slice(-20).reverse().map((r) => ({ ts: r.ts, kind: r.kind, symbol: r.symbol, mint: r.mint, priceUsd: r.priceUsd, reason: r.reason, wallets: r.kind === 'wallets' ? (r.wallets ?? []).length : r.wallets ?? null, ...(r.grade ? { grade: r.grade, changePct: r.changePct, rug: r.rug } : {}) })),
+    recent: all.slice(-20).reverse().map((r) => ({ ts: r.ts, kind: r.kind, symbol: r.symbol, mint: r.mint, priceUsd: r.priceUsd, reason: r.reason, wallets: r.kind === 'wallets' ? (r.wallets ?? []).length : r.wallets ?? null, ...(r.grade ? { grade: r.grade, changePct: r.changePct, rug: r.rug } : {}), ...(r.kind === 'signal' || r.kind === 'held' ? { buyUsd: (r.facts as any)?.buyUsd ?? null, byWallet: (r.facts as any)?.byWallet ?? null } : {}) })),
     source: 'Data by CoinGecko API: /coins/markets and /coins/list (candidates), onchain top_traders, wallets/{address}/pnl, wallets/{address}/trades, tokens/{mint}/info, tokens/{mint}/top_holders, tokens/multi; Solana RPC (mainnet, read-only) for the Token-2022 scan and holder owners',
   };
   write(out, snap);
