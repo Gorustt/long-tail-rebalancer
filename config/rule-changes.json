@@ -81,6 +81,14 @@
       "decidedAt": "2026-12-06T16:52:29Z",
       "reason": "sn1 measured 0 of its first 17 rows: CoinGecko returns only the latest 100 trades of a pool's first minute, so busy launches were never read from the start, and for graduated pump.fun tokens it read the pumpswap pool instead of the launch. sn2 reads the first 15 seconds of the launch pool (the pump.fun bonding curve for graduated tokens), logs Snipers bought at launch % beside Snipers still held % (supply bought in the first 15 seconds and still held when Guardian buys), and logs only buys made after the lock. The Radar Snipers pill uses the same reading, shown as a floor.",
       "note": "Owner's words of 6 Dec 16:48 and 16:52 UTC: \"Untuk token pump.fun yang sudah lulus, baca 15 detik pertama di pool PALING AWAL token itu (bonding curve pump.fun), bukan pool pumpswap\"; \"Definisi Snipers % = persen supply yang dibeli wallet di 15 detik pertama DAN masih dipegang saat kita beli\"; \"Kunci sn2 + pill Radar pakai bacaan sn2\"; \"Catat juga sniper beli di launch %\"; \"Pill Radar tulis sebagai batas bawah (≥ x%)\". No rule or book changes."
+    },
+    {
+      "kind": "snipers",
+      "from": "sn2",
+      "to": "sn2.1",
+      "decidedAt": "2026-12-06T17:33:50Z",
+      "reason": "sn2 summed gross buys in the first 15 seconds, so tokens bought, sold and bought again inside the window were counted more than once (CLAUDIA 82.4% gross; its dev bought 304M tokens and sold about 303M inside the window). sn2.1 counts each wallet's buys minus its sells in the window, floored at 0 (CLAUDIA 30.2%, 16 wallets), keeps the gross total beside it, and uses the net buy per wallet for Snipers still held %. Same reads as sn2; only buys made after the lock are logged.",
+      "note": "Owner's words of 6 Dec 17:29 and 17:33 UTC: \"Hitung bersih per wallet\"; \"Kunci sn2.1\". No rule or book changes."
     }
   ]
 }
