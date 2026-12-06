@@ -153,6 +153,11 @@ async function main(argv = process.argv.slice(2)): Promise<number> {
       if (launch.complete) {
         calls += 1;
         const holders = holdersWithAmounts(await client.get(`/onchain/networks/solana/tokens/${r.mint}/top_holders`, { holders: String(cfg.holders) }));
+        // A token minutes old may not have holders indexed yet: no row now, read again next run (until giveUpHours).
+        if (holders.length === 0) {
+          console.log(`snipers log: ${r.mint.slice(0, 6)} holders not indexed yet, read again next run`);
+          continue;
+        }
         const exclude = new Set<string>([...POOL_PROGRAM_HOLDER_EXCLUSIONS, ...[launch.launchPool, launch.migratedPool, ...r.buys.map((b) => b.pool)].filter((p): p is string => !!p)]);
         m = measureSnipers(launch, holders, exclude);
       }
