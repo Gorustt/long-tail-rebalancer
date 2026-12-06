@@ -28,7 +28,7 @@
     return h < 48 ? h + 'h ago' : Math.round(h / 24) + 'd ago';
   }
   /* The log keeps plain numbers ("$879136", "3426 trades"); show them with thousands separators. */
-  function nice(t) { return String(t || '').replace(/(^|[^\d.,])(\d{4,})(?![\d.])/g, function (_, a, n) { return a + Number(n).toLocaleString('en-US'); }); }
+  function nice(t) { return String(t || '').replace(/(^|[^\w.,-])(\d{4,})(?![\d.])/g, function (_, a, n) { return a + Number(n).toLocaleString('en-US'); }); }
   function initials(r) { return sym(r).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?'; }
   function later(fn, ms) { C.timers.push(setTimeout(fn, ms)); }
   function clearTimers() { C.timers.forEach(clearTimeout); C.timers = []; }
