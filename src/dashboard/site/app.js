@@ -481,11 +481,12 @@
       return;
     }
     if (t) { say(CK, tokenAnswer(t, q, id, wantExit), 'tok', id); return; }
+    // Trending first, so "what's trending today" is not read as "what did you do today".
+    if (/\b(trending|hot|radar|rame)\b/i.test(q)) { say(['CoinGecko trending', 'My verdicts'], trendAnswer(id), 'gen', id); return; }
     if (/\b(today|did you|activity|what have you|hari ini|ngapain|lakukan|kerjain)\b/i.test(q)) { say(['My trade log', 'Watch alerts', 'Deeper checks'], activityAnswer(id), 'agent', id); return; }
     if (/\b(portfolio|balance|practice money|pnl|profit|saldo|modal|untung|rugi)\b/i.test(q)) { say(['My practice book', 'Closed trades'], portfolioAnswer(id), 'agent', id); return; }
     if (wantExit) { say(['My open positions', 'Watch alerts'], exitHelp(id), 'gen', id); return; }
     if (/\b(best|top pick|discover|recommend|terbaik|bagus|rekomendasi|cari token)\b/i.test(q)) { say(['Today\'s radar', 'Ranked by Safety', 'Ranked by Upside'], bestAnswer(id), 'tok', id); return; }
-    if (/\b(trending|hot|radar|rame)\b/i.test(q)) { say(['CoinGecko trending', 'My verdicts'], trendAnswer(id), 'gen', id); return; }
     var nm = S.bridge && S.bridge.coingecko ? nameIn(q) : null;
     if (nm && !/\b(what|how|why|kenapa|gimana|bagaimana)\b/i.test(q)) {
       say(['Token search, CoinGecko API (live)', 'Token and pool, CoinGecko API (live)'], nameLookup(nm).then(function (r) {
