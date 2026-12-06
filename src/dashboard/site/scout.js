@@ -27,6 +27,8 @@
     var h = Math.round(m / 60);
     return h < 48 ? h + 'h ago' : Math.round(h / 24) + 'd ago';
   }
+  /* The log keeps plain numbers ("$879136", "3426 trades"); show them with thousands separators. */
+  function nice(t) { return String(t || '').replace(/(^|[^\d.,])(\d{4,})(?![\d.])/g, function (_, a, n) { return a + Number(n).toLocaleString('en-US'); }); }
   function initials(r) { return sym(r).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?'; }
   function later(fn, ms) { C.timers.push(setTimeout(fn, ms)); }
   function clearTimers() { C.timers.forEach(clearTimeout); C.timers = []; }
@@ -87,7 +89,7 @@
     var show = function (e) {
       Array.prototype.forEach.call(lane, function (s, i) { s.className = i < e.lane ? 'done' : i === e.lane ? 'on' : ''; });
       Array.prototype.forEach.call(cons.querySelectorAll('.cur'), function (x) { x.classList.remove('cur'); });
-      var d = document.createElement('div'); d.className = (e.cls || '') + ' cur'; d.textContent = '› ' + e.text; cons.appendChild(d);
+      var d = document.createElement('div'); d.className = (e.cls || '') + ' cur'; d.textContent = '› ' + nice(e.text); cons.appendChild(d);
       while (cons.children.length > 9) cons.removeChild(cons.firstChild);
       var k = ['', 'checked', 'blocked', 'looks good'][e.lane + 0];
       Array.prototype.forEach.call(ctr, function (b, i) { if (i <= Math.min(e.lane, 2) && b.getAttribute('data-to') && (i < 2 || e.lane === 3)) b.textContent = b.getAttribute('data-to'); });
@@ -120,7 +122,7 @@
 
   function sigRow(s) {
     return '<div class="sc-sig" data-scm="' + esc(s.mint) + '" role="button" tabindex="0"><span class="av">' + esc(initials(s)) + '</span><div class="sc-st"><div class="sc-sn"><b>' + esc(sym(s)) + '</b><span class="pill Pass">Looks good</span><small class="mono">' + hhmm(s.ts) + '</small></div>' +
-      '<p>' + esc(s.reason) + '</p>' + outcome(s) + '</div><button type="button" class="sc-buy" data-scm="' + esc(s.mint) + '">Buy</button></div>';
+      '<p>' + esc(nice(s.reason)) + '</p>' + outcome(s) + '</div><button type="button" class="sc-buy" data-scm="' + esc(s.mint) + '">Buy</button></div>';
   }
 
   function today(sc) {
@@ -178,7 +180,8 @@
     if (t.getAttribute('data-sc') === 'replay') { play(); return; }
     if (t.getAttribute('data-sc') === 'all') { C.all[t.getAttribute('data-k')] = true; draw(); return; }
     var m = t.getAttribute('data-scm');
-    if (m && C.open) C.open(m, find(m));
+    var sg = find(m);
+    if (m && C.open) C.open(m, sg ? { reason: nice(sg.reason), detector: sg.detector, detectorName: sg.detectorName, symbol: sg.symbol } : null);
   }
 
   /** Called by app.js on every data load. get(name) returns a promise of snapshot/{name}.json; opts.open(mint, signal) opens the token sheet. */
