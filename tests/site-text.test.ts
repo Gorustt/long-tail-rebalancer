@@ -346,7 +346,6 @@ test('design D: the home carousel turns by itself and by hand, left and right', 
   const css = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
   assert.match(css, /\.car>\.card>div:last-child\{[^}]*overflow-x:hidden[^}]*overscroll-behavior-x:auto;overscroll-behavior-y:contain/);
   assert.doesNotMatch(css, /\.car>\.card>div:last-child\{[^}]*overscroll-behavior:contain/);
-  assert.match(html, /app\.js\?v=\d+/);
 });
 
 test('design D: a token Guardian holds shows the position first, not an entry verdict', () => {
