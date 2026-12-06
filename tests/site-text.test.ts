@@ -290,14 +290,44 @@ test('animPlan: steps in order, card after the steps, everything within 3 second
   }
 });
 
-test('chat: the #1 trending card stays whole and a new answer shows from its start', () => {
+test('design D: chat templates go after the first question, the carousel turns on its own, chat never touches it', () => {
   const fs = require('fs') as typeof import('fs');
   const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
   const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
-  assert.match(html, /id="thread-h"[^>]*>Your questions to Guardian</);
-  const ask = app.slice(app.indexOf('function ask('), app.indexOf("$('chat-form')"));
-  assert.doesNotMatch(ask, /\$\('run'\)\.innerHTML/);
-  assert.doesNotMatch(ask, /block: 'end'/);
-  assert.match(ask, /u\.scrollIntoView\(\{ block: 'start'/);
+  const css = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
+  // Four templates above the ask box; each is a question to the chat, not a tab switch.
+  assert.equal((html.match(/class="cat"[^>]*data-q=/g) || []).length, 4);
+  const ask = app.slice(app.indexOf('  function ask('), app.indexOf('/* ---------- carousel'));
+  assert.match(ask, /\$\('hello'\)[^;]*;\s*if \(h\) h\.remove\(\)/);
+  assert.match(ask, /\$\('cats'\)[^;]*;\s*if \(cs\) cs\.remove\(\)/);
+  assert.doesNotMatch(ask, /\$\('c[123]'\)/, 'the chat never writes into the carousel');
+  // Thinking steps fold to "Checked N sources in Xs".
+  assert.match(app, /Thinking · ' \+ n \+ ' checks/);
+  assert.match(app, /'Checked ' \+ n \+ ' source'/);
+  // Carousel: 4.5 s auto-advance, 8 s pause after a touch.
+  assert.match(app, /Date\.now\(\) - paused < 8000/);
+  assert.match(app, /\}, 4500\);/);
+  // AI Chat and Radar pages don't scroll; only their boxes do. Attribution is pinned under the list.
+  assert.match(css, /#v-home\.on[^{]*\{[^}]*overflow:hidden/);
+  assert.match(css, /#v-radar\.on[^{]*\{[^}]*overflow:hidden/);
+  assert.match(html, /id="rlist"><\/div><div class="rsrc">[^]*GeckoTerminal[^]*CoinGecko API/);
+});
+
+test('design D: the agent action leads the verdict, and screen words stay plain', () => {
+  const fs = require('fs') as typeof import('fs');
+  const app = fs.readFileSync(path.join(process.cwd(), 'src', 'dashboard', 'site', 'app.js'), 'utf8');
+  const shown = app.slice(app.indexOf('  function shown('), app.indexOf('  function tile('));
+  assert.ok(shown.indexOf('t.gone') < shown.indexOf("'EXIT'"), 'Sold comes before Get out, which comes before the verdict');
+  assert.match(app, /\. I no longer hold it\./);
+  assert.match(app, /'Sold when Watch said get out'/);
+  assert.match(app, /'Not enough data, so no call'/);
+  assert.match(app, /' is below ' \+ N \+ '\\'s '/);
+  // "You can get out" is only offered when Guardian hasn't sold and Watch hasn't said get out.
+  const card = app.slice(app.indexOf('  function tokenCard('), app.indexOf('/* ---------- chat'));
+  assert.ok(card.indexOf('if (!top)') < card.indexOf('You can get out.'));
+  // No API path, file name or version code on screen; the key never reaches the browser.
+  assert.doesNotMatch(app, /'[^']*\b(pf2|p4-v\d|sb\d|rv1)\b[^']*'/);
+  assert.match(app, /CoinGecko API \(Analyst plan\), key kept on the server/);
+  assert.doesNotMatch(app, /x-cg-pro-api-key|COINGECKO_API_KEY/);
 });

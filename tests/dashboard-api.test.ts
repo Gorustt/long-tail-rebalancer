@@ -736,27 +736,12 @@ test('dashboard: the served static assets contain no secret values', async () =>
   }
 });
 
-test('dashboard: the Caught-early hero is all-time, newest first, with an extreme-move note', async () => {
-  // Owner decision (2026-12-05): the hero shows EVERY caught-early
-  // row under the locked rules, newest first — no 24h window. The
-  // header says "N caught early since <first flag date>". A peak
-  // over 100x is shown with "verify: extreme move" (display only).
-  const stateDir = tmpDir('lt-dash-');
-  const s = await startServer(stateDir);
-  try {
-    const res = await get(s.port, '/app.js');
-    assert.equal(res.status, 200);
-    const js = res.text;
-    // No 24h filter on the caught-early rows.
-    assert.ok(!js.includes('24 * 3600 * 1000'), 'no 24h window on the hero');
-    // All-time, newest first.
-    assert.match(js, /before they doubled, since/, 'the header says since when');
-    assert.match(js, /sort\(function \(a, b\) \{ return Date\.parse\(b\.ts\) - Date\.parse\(a\.ts\); \}\)/, 'newest first');
-    assert.match(js, /windowStart/, 'the since-date comes from the backtest window');
-    // Extreme peaks get the verify note, never hidden.
-    assert.match(js, /peakMultiple > 100/, 'the extreme-peak threshold is 100x');
-    assert.match(js, /unusually big, double-check/, 'the extreme-move note');
-  } finally {
-    await s.close();
-  }
+// Design D (P0-10) drops the Caught-early hero; Portfolio's "Rugs avoided" must come from real data, never a fixed number.
+test('dashboard: Rugs avoided is counted from the scoreboard and the practice book, not hardcoded', async () => {
+  const fs = await import('fs');
+  const app = fs.readFileSync(path.join(process.cwd(), 'src', 'dashboard', 'site', 'app.js'), 'utf8');
+  const fn = app.slice(app.indexOf('  function rugsAvoided('), app.indexOf('  function portfolio('));
+  assert.match(fn, /refused\.rugs\.k/);
+  assert.match(fn, /afterExit\.rugged/);
+  assert.doesNotMatch(app, /Rugs avoided \d/);
 });
