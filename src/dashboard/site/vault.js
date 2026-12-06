@@ -85,7 +85,84 @@
       cash[ASSETS[i]] = rd(v, DEC[ASSETS[i]]);
     }
     var log = Array.isArray(a.transfers) ? a.transfers.filter(okTransfer).slice(0, MAX_LOG) : [];
-    return { v: 1, address: a.address, createdAt: a.createdAt, cash: cash, transfers: log };
+    return { v: 1, address: a.address, createdAt: a.createdAt, cash: cash, transfers: log, paper: paperOf(a.paper) };
+  }
+
+  /* ---------- Paper buys from the Token Radar: kept on this device only ----------
+   * A paper buy takes USDC from this wallet at a live Jupiter quote (quote only,
+   * nothing signed or sent) less the same 1.5% cost a side as Guardian's books.
+   * These trades never enter Guardian's own books, logs or reports. */
+  var FEE_BPS = 150;
+  var MINT_RE = ADDR_RE;
+  function isRaw(x) { return typeof x === 'string' && /^\d{1,40}$/.test(x); }
+  function okPos(p) { return p && MINT_RE.test(String(p.mint || '')) && isRaw(p.raw) && p.raw !== '0' && Number.isInteger(p.dec) && isNum(p.costUsd) && p.costUsd > 0 && isFinite(Date.parse(p.at)); }
+  function okTrade(t) { return t && (t.side === 'buy' || t.side === 'sell') && MINT_RE.test(String(t.mint || '')) && isNum(t.usd) && isFinite(Date.parse(t.at)); }
+  function paperOf(x) {
+    var pos = {};
+    if (x && x.pos && typeof x.pos === 'object') Object.keys(x.pos).forEach(function (m) { var p = x.pos[m]; if (okPos(p) && p.mint === m) pos[m] = p; });
+    return { pos: pos, log: x && Array.isArray(x.log) ? x.log.filter(okTrade).slice(0, MAX_LOG) : [] };
+  }
+  function copy(a) { return JSON.parse(JSON.stringify(a)); }
+
+  /** Sell-back loss at a buy size, from the honeypot check's sizes [[usd, receiveUsd]]: straight line on a log scale between the sizes it read. */
+  function lossAt(sizes, usdIn) {
+    var pts = (sizes || []).filter(function (x) { return x && isNum(x[0]) && x[0] > 0 && isNum(x[1]); }).map(function (x) { return [x[0], (1 - x[1] / x[0]) * 100]; }).sort(function (a, b) { return a[0] - b[0]; });
+    if (!pts.length || !isNum(usdIn) || usdIn <= 0) return null;
+    if (usdIn <= pts[0][0]) return rd(Math.max(0, pts[0][1]), 1);
+    for (var i = 1; i < pts.length; i++) {
+      if (usdIn <= pts[i][0]) {
+        var k = (Math.log(usdIn) - Math.log(pts[i - 1][0])) / (Math.log(pts[i][0]) - Math.log(pts[i - 1][0]));
+        return rd(Math.max(0, pts[i - 1][1] + k * (pts[i][1] - pts[i - 1][1])), 1);
+      }
+    }
+    return rd(Math.max(0, pts[pts.length - 1][1]), 1);
+  }
+  /** The biggest size whose sell-back loss stays under maxLossPct, or null when none does. */
+  function sizeFromSellTest(sizes, choices, maxLossPct) {
+    var ok = (choices || []).filter(function (c) { var l = lossAt(sizes, c); return l !== null && l < maxLossPct; });
+    return ok.length ? Math.max.apply(null, ok) : null;
+  }
+  /** Apply a buy quote (/api/quote side=buy). Returns { ok, acct, trade } or { ok: false, error }. */
+  function applyPaperBuy(acct, q, sym, nowIso) {
+    if (!q || q.side !== 'buy' || !MINT_RE.test(String(q.mint || '')) || !isRaw(q.outRaw) || q.outRaw === '0' || !isNum(q.usd) || q.usd <= 0) return { ok: false, error: 'The quote was not readable.' };
+    if (!Number.isInteger(q.decimals)) return { ok: false, error: 'Couldn\'t read the token\'s decimals, so nothing was bought.' };
+    if (q.usd > acct.cash.USDC + 1e-9) return { ok: false, error: 'Not enough USDC in the Guardian wallet.' };
+    var b = copy(acct), at = nowIso || new Date().toISOString();
+    b.paper = paperOf(b.paper);
+    var net = (BigInt(q.outRaw) * BigInt(10000 - FEE_BPS) / BigInt(10000)).toString();
+    var p = b.paper.pos[q.mint];
+    if (p && p.dec !== q.decimals) return { ok: false, error: 'The token changed its decimals, so nothing was bought.' };
+    var price = isNum(q.priceUsd) ? q.priceUsd : null;
+    var fillPx = Number(net) > 0 ? q.usd / (Number(net) / Math.pow(10, q.decimals)) : null; // what one token cost, fee included
+    if (p) { p.raw = (BigInt(p.raw) + BigInt(net)).toString(); p.costUsd = rd(p.costUsd + q.usd, 2); }
+    else b.paper.pos[q.mint] = { mint: q.mint, sym: String(sym || '').slice(0, 40), raw: net, dec: q.decimals, costUsd: rd(q.usd, 2), entryPrice: fillPx, spotPrice: price, at: at };
+    b.cash.USDC = rd(b.cash.USDC - q.usd, 6);
+    var trade = { at: at, side: 'buy', mint: q.mint, sym: String(sym || '').slice(0, 40), usd: rd(q.usd, 2), feeUsd: rd(q.usd * FEE_BPS / 10000, 2), impactPct: isNum(q.impactPct) ? q.impactPct : null, priceUsd: price };
+    b.paper.log = [trade].concat(b.paper.log).slice(0, MAX_LOG);
+    return { ok: true, acct: b, trade: trade };
+  }
+  /** Apply a sell quote for the whole position (/api/quote side=sell, raw = what is held). */
+  function applyPaperSell(acct, q, nowIso) {
+    var p = q && acct.paper && acct.paper.pos[q.mint];
+    if (!p) return { ok: false, error: 'No paper position in that token.' };
+    if (q.side !== 'sell' || q.inRaw !== p.raw || !isNum(q.usd) || q.usd < 0) return { ok: false, error: 'The quote was not readable.' };
+    var b = copy(acct), at = nowIso || new Date().toISOString();
+    var fee = rd(q.usd * FEE_BPS / 10000, 2), got = rd(q.usd - fee, 2);
+    delete b.paper.pos[q.mint];
+    b.cash.USDC = rd(b.cash.USDC + got, 6);
+    var trade = { at: at, side: 'sell', mint: q.mint, sym: p.sym, usd: got, feeUsd: fee, impactPct: isNum(q.impactPct) ? q.impactPct : null, pnlUsd: rd(got - p.costUsd, 2) };
+    b.paper.log = [trade].concat(b.paper.log).slice(0, MAX_LOG);
+    return { ok: true, acct: b, trade: trade };
+  }
+  /** Each paper position valued at a price (mint -> USD), else its buy price. */
+  function paperRows(acct, prices) {
+    var pos = (acct.paper && acct.paper.pos) || {};
+    return Object.keys(pos).map(function (m) {
+      var p = pos[m], tokens = Number(p.raw) / Math.pow(10, p.dec), entry = tokens > 0 ? p.costUsd / tokens : null;
+      var live = prices && isNum(prices[m]) && prices[m] > 0 ? prices[m] : null, px = live !== null ? live : entry;
+      var val = isNum(px) ? rd(tokens * px, 2) : null;
+      return { mint: m, sym: p.sym, costUsd: p.costUsd, valueUsd: val, pnlPct: val === null ? null : rd((val / p.costUsd - 1) * 100, 1), live: live !== null, at: p.at, entryPrice: entry, priceUsd: px, raw: p.raw };
+    }).sort(function (a, b) { return Date.parse(b.at) - Date.parse(a.at); });
   }
 
   function amountText(x, asset) {
@@ -152,7 +229,7 @@
     var t = { id: o.id || String(Date.parse(o.at) || Date.now()), kind: kind, asset: asset, amount: rd(amount, DEC[asset]), at: o.at, my: o.my };
     if (o.wallet) t.wallet = String(o.wallet).slice(0, 20);
     if (o.sig) t.sig = String(o.sig).slice(0, 12);
-    return { ok: true, transfer: t, acct: { v: 1, address: acct.address, createdAt: acct.createdAt, cash: cash, transfers: [t].concat(acct.transfers || []).slice(0, MAX_LOG) } };
+    return { ok: true, transfer: t, acct: { v: 1, address: acct.address, createdAt: acct.createdAt, cash: cash, transfers: [t].concat(acct.transfers || []).slice(0, MAX_LOG), paper: paperOf(acct.paper) } };
   }
 
   function totalUsd(cash, solPrice) {
@@ -181,8 +258,15 @@
   function usd(v) { return isNum(v) ? '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'; }
 
   /** The Guardian wallet card at the top of the Guardian page. */
-  function cardHtml(acct, solPrice) {
-    var tot = totalUsd(acct.cash, solPrice);
+  function cardHtml(acct, solPrice, prices, symFn, noteFn) {
+    var cashTot = totalUsd(acct.cash, solPrice), rows = paperRows(acct, prices);
+    var inTok = rows.reduce(function (t, r) { return t + (isNum(r.valueUsd) ? r.valueUsd : 0); }, 0);
+    var tot = isNum(cashTot) ? rd(cashTot + inTok, 2) : null;
+    var nm = typeof symFn === 'function' ? symFn : function (r) { return r.sym || short(r.mint); };
+    var pos = rows.length ? '<div class="vw-pos"><div class="foot big-l">Manual paper buys · ' + usd(rd(inTok, 2)) + ' in tokens</div>' + rows.map(function (r) {
+      return '<button type="button" class="trow" data-vt="pos" data-mint="' + esc(r.mint) + '"><span class="vw-ic">' + esc(String(nm(r)).replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?') + '</span><div class="tmid"><div class="tsym">' + esc(nm(r)) + ' <span class="vw-man">Manual</span></div><div class="tsub">Cost ' + usd(r.costUsd) + (r.live ? '' : ' · price at buy') + '</div>' + (typeof noteFn === 'function' && noteFn(r) ? '<div class="tsub vw-plan">' + esc(noteFn(r)) + '</div>' : '') + '</div>' +
+        '<div class="tr"><b class="mono">' + usd(r.valueUsd) + '</b><small class="mono ' + (isNum(r.pnlPct) ? (r.pnlPct < 0 ? 'dn' : r.pnlPct > 0 ? 'up' : '') : '') + '">' + (isNum(r.pnlPct) ? (r.pnlPct > 0 ? '+' : r.pnlPct < 0 ? '−' : '') + Math.abs(r.pnlPct).toFixed(1) + '%' : '—') + '</small></div></button>';
+    }).join('') + '</div>' : '';
     var row = function (asset, sub) {
       var v = asset === 'USDC' ? acct.cash.USDC : isNum(solPrice) ? rd(acct.cash.SOL * solPrice, 2) : null;
       return '<div class="vw-asset"><span class="vw-ic vw-' + asset.toLowerCase() + '">' + asset.charAt(0) + '</span><div class="tmid"><b>' + asset + '</b><small>' + sub + '</small></div>' +
@@ -194,7 +278,7 @@
       '<div class="foot big-l">Balance · paper money</div><div class="tv mono">' + usd(tot) + '</div>' +
       '<div class="vw-acts"><button type="button" class="pbtn pri" data-vt="deposit">Deposit</button><button type="button" class="pbtn" data-vt="withdraw">Withdraw</button><button type="button" class="pbtn" data-vt="history">History</button></div>' +
       row('SOL', isNum(solPrice) ? usd(solPrice) + ' · CoinGecko API' : 'price not read yet') + row('USDC', '$1.00') +
-      '<p class="foot vw-note">Paper wallet: no key exists for this address, so never send real funds to it. In tokens $0: Guardian\'s demo trades below use its own $1,000 book until the new Agent menu.</p></div>';
+      pos + '<p class="foot vw-note">Paper wallet: no key exists for this address, so never send real funds to it. ' + (rows.length ? 'Paper buys stay on this device and never count in Guardian\'s own books.' : 'Paper buys from the Token Radar land here and never count in Guardian\'s own books.') + '</p></div>';
   }
 
   /**
@@ -320,7 +404,7 @@
   var api = {
     START: START, ASSETS: ASSETS, DEC: DEC, QUICK: QUICK,
     base58: base58, newAccount: newAccount, parse: parse, paperNet: paperNet, myAvailable: myAvailable, checkAmount: checkAmount, quick: quick,
-    applyTransfer: applyTransfer, totalUsd: totalUsd, transferLine: transferLine, depositMessage: depositMessage, amountText: amountText,
+    applyTransfer: applyTransfer, lossAt: lossAt, sizeFromSellTest: sizeFromSellTest, applyPaperBuy: applyPaperBuy, applyPaperSell: applyPaperSell, paperRows: paperRows, FEE_BPS: FEE_BPS, totalUsd: totalUsd, transferLine: transferLine, depositMessage: depositMessage, amountText: amountText,
     cardHtml: cardHtml, transferHtml: transferHtml, historyHtml: historyHtml, openInLinks: openInLinks, short: short,
     load: load, save: save, my: my, wallets: wallets, connect: connect, disconnect: disconnect, signDeposit: signDeposit, setReal: setReal, trySilent: trySilent
   };

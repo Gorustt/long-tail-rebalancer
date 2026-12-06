@@ -1,0 +1,85 @@
+/* Guardian Scout on the Token Radar + Paper buy (P0-12). Uses the Draft D tokens from style.css. */
+#scout-root{display:flex;flex-direction:column;gap:10px;margin-top:14px;padding-bottom:12px}
+.sc-div{display:flex;align-items:center;gap:10px;color:var(--brand);font-size:12px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;margin:4px 2px 0}
+.sc-div.dim{color:var(--ink3)}
+.sc-div:before,.sc-div:after{content:"";flex:1;height:1px;background:var(--line)}
+.sc-status{display:flex;gap:12px;align-items:flex-start;padding:12px 14px}
+.sc-status .pdot{width:10px;height:10px;margin-top:6px}
+.sc-status.off .pdot{background:var(--a);animation:none}
+.sc-status b{font-size:15px}
+.sc-status p{margin:2px 0 0;font-size:13px;color:var(--ink3);line-height:1.45}
+.sc-live .hd{gap:8px}
+.sc-body{padding:0 14px 14px}
+.sc-lane{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:8px}
+.sc-lane span{font-size:11px;font-weight:700;text-align:center;padding:6px 2px;border-radius:8px;background:var(--card2);color:var(--ink3);border:1px solid var(--line);transition:background .3s,color .3s}
+.sc-lane span.on{background:var(--brandbg);color:var(--brand);border-color:var(--brand)}
+.sc-lane span.done{color:var(--ink)}
+.sc-cons{background:#0A0F0D;border:1px solid var(--line);border-radius:10px;padding:8px 10px;height:210px;overflow:hidden;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;line-height:1.5;display:flex;flex-direction:column;justify-content:flex-end}
+.sc-cons div{color:var(--ink3);overflow-wrap:anywhere;padding-left:1.2em;text-indent:-1.2em;flex:none;animation:scin .25s ease-out}
+.sc-cons div.cur{color:var(--ink)}
+.sc-cons .rd{color:var(--r)}.sc-cons .gr{color:var(--g)}.sc-cons .yl{color:var(--a)}.sc-cons .dim{opacity:.7}
+@keyframes scin{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.sc-res{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:8px;padding:8px 10px;border-radius:10px;background:var(--card2);border:1px solid var(--line)}
+.sc-res.ok{background:var(--gb);border-color:#2B5E33}
+.sc-res.warn{background:var(--ab);border-color:#5C4718}
+.sc-res b{font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sc-ctr{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink3);margin-top:8px}
+.sc-ctr b{font-size:14px;color:var(--ink)}
+.sc-ctr b.dn{color:var(--r)}.sc-ctr b.up{color:var(--g)}
+.sc-again{margin-top:10px;width:100%}
+.sc-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:0 14px 14px}
+.sc-nums div{background:var(--card2);border-radius:10px;padding:10px}
+.sc-nums b{display:block;font-size:24px}
+.sc-nums small{font-size:12px;color:var(--ink3)}
+.sc-sub{margin:6px 2px 0}
+.sc-sub h3{font-size:17px;margin:0}
+.sc-sub .foot{margin:2px 0 0}
+.sc-gh{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:12px 14px 8px}
+.sc-gh b{font-size:15px}
+.sc-gh .sc-n{background:var(--card2);border-radius:999px;padding:1px 9px;font-size:13px;align-self:center}
+.sc-gh p{grid-column:1/-1;margin:0;font-size:12px;color:var(--ink3);line-height:1.4}
+.sc-sig{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-top:1px solid var(--line);cursor:pointer}
+.sc-sig .av{margin-top:2px}
+.sc-st{flex:1;min-width:0}
+.sc-sn{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.sc-sn b{font-size:15px}
+.sc-sn small{color:var(--ink3);font-size:12px;margin-left:auto}
+.sc-st p{margin:3px 0 4px;font-size:13px;color:var(--ink3);line-height:1.4}
+.sc-out{display:inline-block;font-size:12px;font-weight:600;border-radius:6px;padding:2px 7px;background:var(--sb);color:var(--s)}
+.sc-out.ok{background:var(--gb);color:var(--g)}
+.sc-out.bad{background:var(--rb);color:var(--r)}
+.sc-out.wait{background:var(--card2);color:var(--ink3)}
+.sc-buy{flex:none;align-self:center;border:1px solid var(--brand);background:var(--brandbg);color:var(--brand);border-radius:10px;min-height:40px;min-width:56px;padding:0 12px;font-weight:700;font-size:14px}
+.sc-more{display:block;width:100%;background:none;border:0;border-top:1px solid var(--line);color:var(--brand);font-weight:600;font-size:14px;min-height:44px}
+.sc-rec b{font-size:14px}
+.sc-rec .foot{margin:4px 0 0}
+.pad0{padding:8px 14px 12px;margin:0}
+.sc-foot{text-align:center;line-height:1.5;margin:4px 8px 0}
+@media (prefers-reduced-motion:reduce){.sc-cons div{animation:none}.sc-lane span{transition:none}}
+
+/* Paper buy on the token sheet */
+.pb{margin-top:10px}
+.pb-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:8px}
+.pb-h b{font-size:16px}
+.pb-h small{color:var(--ink3);font-size:12px}
+.pb-why{font-size:14px;color:var(--ink3);margin:0;line-height:1.45}
+.pb-bal{font-size:13px;color:var(--ink3);margin-bottom:8px}
+.pb-bal b{color:var(--ink)}
+.pb-amts{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin-bottom:10px}
+.pb-amts button{border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:10px;min-height:44px;font-size:14px;font-weight:600}
+.pb-amts button.on{border-color:var(--brand);background:var(--brandbg);color:var(--brand)}
+.kv{display:grid;grid-template-columns:1fr auto;gap:6px 10px;font-size:14px}
+.kv span{color:var(--ink3)}
+.kv b{text-align:right}
+.pb-note2{font-size:13px;border-radius:8px;padding:7px 10px;margin:10px 0 0}
+.pb-note2.good{background:var(--gb);color:var(--g)}
+.pb-note2.warn{background:var(--ab);color:var(--a)}
+.pb-plan{font-size:13px;line-height:1.45;margin:10px 0 0}
+.pb-note{margin:8px 0 0;line-height:1.45}
+.pb-ok{border-color:#2B5E33}
+/* Paper buys on the Guardian wallet card */
+.vw-pos{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+.vw-pos .trow{padding-left:0;padding-right:0;width:100%;background:none;border:0;color:inherit;text-align:left}
+.vw-plan{color:var(--a)}
+.rlist-n{padding:8px 14px 12px;margin:0}
+.vw-man{display:inline-block;vertical-align:2px;margin-left:6px;font-size:11px;font-weight:700;color:var(--s);background:var(--sb);border-radius:6px;padding:1px 6px}
