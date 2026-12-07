@@ -391,3 +391,23 @@ test('a question about Guardian itself goes to the live AI, not the exit helper'
   assert.equal(exitHelper('When do I get out?'), true);
   assert.match(js, /if \(wantExit && !aboutMe\) \{ say\(\['My open positions'/);
 });
+
+test('redesign (Dec 8): Home opens first, tabs read Home · Ask · Radar · Wallet, Radar shows one list at a time', () => {
+  const fs = require('fs') as typeof import('fs');
+  const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  const tabs = html.slice(html.indexOf('<nav class="tabs"'), html.indexOf('</nav>'));
+  assert.deepEqual([...tabs.matchAll(/<\/span>(\w+)<\/button>/g)].map((m) => m[1]), ['Home', 'Ask', 'Radar', 'Wallet']);
+  assert.match(html, /<section class="view on" id="v-agent" aria-label="Home">/);
+  assert.match(app, /view: 'agent'/);
+  // Home numbers are the Wallet's numbers, filled in the same place.
+  assert.match(app, /\$\('kp1'\)\.textContent = dollars\(g\.equityUsd\)/);
+  assert.match(app, /\$\('kp2'\)\.textContent = isNum\(ra\)/);
+  // Radar: Trending | Scout picks; Scout starts hidden and can't be forced visible by its own display rule.
+  assert.match(html, /data-r="trend" class="on"[^]*data-r="scout"/);
+  assert.match(html, /<div id="scout-root" class="sc" hidden>/);
+  assert.match(fs.readFileSync(path.join(dir, 'style.css'), 'utf8'), /#scout-root\[hidden\]\{display:none\}/);
+  // Wallet: Guardian's practice wallet first, the device's own paper buys after it.
+  assert.ok(html.indexOf("Guardian's practice wallet") < html.indexOf('<div id="vault">'));
+});
