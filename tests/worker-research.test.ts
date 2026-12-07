@@ -69,7 +69,7 @@ test('research: the name search picks the token with real volume, not the copyca
 
 test('research: every number comes from the API answers; missing data is null, never safe', async () => {
   const r = await R();
-  const x = r.buildResearch(REAL, { token, info, topHolders: holders, holdersChart: chart, topTraders: traders, pool, ohlcv }, { by: 'search', others: 1, sell: { usd: 100, noRoute: false, impactPct: 1.2 } });
+  const x = r.buildResearch(REAL, { token, info, topHolders: holders, holdersChart: chart, topTraders: traders, pool, ohlcv }, { by: 'search', others: 1, copyTop: true, sell: { usd: 100, noRoute: false, impactPct: 1.2 } });
   assert.equal(x.sym, 'TripleT');
   assert.equal(x.price, 0.0017);
   assert.equal(x.liq, 266000);
@@ -83,7 +83,13 @@ test('research: every number comes from the API answers; missing data is null, n
   assert.deepEqual(x.chart.closes, [1.0, 1.9, 1.5]);
   assert.equal(x.traders.sellUsd, 1095859);
   const c = Object.fromEntries(x.checks.map((k: any) => [k.k, k.s]));
-  assert.deepEqual(c, { Mint: 'pass', Freeze: 'pass', 'LP locked or burned': 'pass', Copycat: 'fail', 'Honeypot check': 'pass', 'Top holder': 'pass' });
+  assert.deepEqual(c, { Mint: 'pass', Freeze: 'pass', 'LP locked or burned': 'pass', Copycat: 'pass', 'Honeypot check': 'pass', 'Top holder': 'pass' });
+  // Same name alone is no copy: the busiest of the same-name tokens passes, a quieter one fails.
+  const cc = (e: any) => r.buildResearch(REAL, { token, info }, e).checks.find((k: any) => k.k === 'Copycat');
+  assert.deepEqual(cc({ others: 1, copyTop: true }), { k: 'Copycat', s: 'pass', v: 'busiest of 2 tokens with this name' });
+  assert.deepEqual(cc({ others: 3, copyTop: false }), { k: 'Copycat', s: 'fail', v: 'a busier token uses this name' });
+  assert.equal(cc({ others: 2 }).s, 'na');
+  assert.equal(cc({ others: 0 }).s, 'pass');
   assert.equal(x.rules.stopLossPct, -40);
   // Nothing read: every number null and every check "Not checked".
   const empty = r.buildResearch(REAL, { token: null, info: null }, {});
