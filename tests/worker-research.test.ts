@@ -130,11 +130,12 @@ test('worker /api/chat: a long question finds the token by search and returns th
   mod._resetForTests();
   let sent: any = null;
   let ai = true;
+  let radarTokens: any[] = [];
   const m = (() => {
     const prev = globalThis.fetch;
     (globalThis as any).fetch = async (u: string, init: any) => {
       const url = String(u);
-      if (url.endsWith('radar.json')) return new Response(JSON.stringify({ generatedAt: 'x', tokens: [] }), { status: 200 });
+      if (url.endsWith('radar.json')) return new Response(JSON.stringify({ generatedAt: new Date().toISOString(), tokens: radarTokens }), { status: 200 });
       if (url.endsWith('.json')) return new Response('{}', { status: 200 });
       if (url.includes('/search/pools')) return new Response(JSON.stringify(search), { status: 200 });
       if (url.includes('/top_holders')) return new Response(JSON.stringify(holders), { status: 200 });
@@ -173,6 +174,13 @@ test('worker /api/chat: a long question finds the token by search and returns th
     assert.equal(b2.ai, null);
     assert.match(b2.answer, /^Not enough data: Guardian hasn't scored TripleT yet/);
     assert.equal(b2.research.by, 'ca');
+    // On Guardian's radar: its locked Top 10 replaces the quick live read, on the card and for the AI.
+    ai = true;
+    radarTokens = [{ mint: REAL, symbol: 'TripleT', top10Pct: 23.64 }];
+    mod._resetForTests();
+    const b3 = await (await post({ question: `check ${REAL}` })).json();
+    assert.equal(b3.research.holders.top10, 23.6);
+    assert.match(sent.messages[1].content, /Top 10 without pools: 23.6%/);
   } finally { m.restore(); }
 });
 
