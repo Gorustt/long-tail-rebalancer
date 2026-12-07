@@ -171,7 +171,7 @@
     var url = S.bridge.local ? '/api/chat' : API + '/api/chat';
     var ctl = window.AbortController ? new AbortController() : null;
     var t = ctl ? setTimeout(function () { ctl.abort(); }, 25000) : null;
-    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ }), signal: ctl ? ctl.signal : undefined })
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ, preset: S.preset, mint: LAST || undefined }), signal: ctl ? ctl.signal : undefined })
       .then(function (r) { if (t) clearTimeout(t); return r.json().then(function (b) { if (!r.ok || !b.answer || b.limitReached) throw new Error(b.error || ('HTTP ' + r.status)); return b; }); });
   }
   /** One live CoinGecko read through the bridge (allowlisted, cached there). */
@@ -458,8 +458,63 @@
       (held && held.length ? '<p>' + esc(L('I hold ' + held.map(function (o) { return symOf(o.symbol, o.mint); }).join(', ') + ' right now.', 'Sekarang aku pegang ' + held.map(function (o) { return symOf(o.symbol, o.mint); }).join(', ') + '.')) + '</p>' : '') +
       '<button type="button" class="lnk" data-go="watch" data-seg="me">' + L('Check my wallet →', 'Cek wallet-ku →') + '</button>';
   }
+  /* ---------- research answer (Minara-style): verdict first, then the numbers, the checks and the sources ---------- */
+  function spark(c) {
+    if (!c || !c.closes || c.closes.length < 2) return '';
+    var v = c.closes, lo = Math.min.apply(null, v), hi = Math.max.apply(null, v), w = 300, h = 44, d = hi - lo || 1;
+    var pts = v.map(function (x, i) { return (i * w / (v.length - 1)).toFixed(1) + ',' + (h - 3 - (x - lo) / d * (h - 6)).toFixed(1); }).join(' ');
+    return '<svg class="spark" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" role="img" aria-label="Hourly price, last ' + v.length + ' hours"><polyline points="' + pts + '" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>';
+  }
+  function rsec(title, body) { return body ? '<div class="rsec"><h4>' + esc(title) + '</h4>' + body + '</div>' : ''; }
+  function flowRow(label, f) {
+    if (!f || !isNum(f.buys) || !isNum(f.sells) || f.buys + f.sells === 0) return '';
+    var p = Math.round(100 * f.buys / (f.buys + f.sells));
+    return '<div class="bs mono"><span>' + f.buys.toLocaleString('en-US') + ' buys</span><span>' + label + (isNum(f.buyers) && isNum(f.sellers) ? ' · ' + f.buyers + ' buyers / ' + f.sellers + ' sellers' : '') + '</span><span>' + f.sells.toLocaleString('en-US') + ' sells</span></div><div class="bar"><i style="width:' + p + '%"></i></div>';
+  }
+  function researchAnswer(b, t) {
+    var r = b.research, ai = b.ai, f = r.flow || {}, hd = r.holders || {}, c = r.chart, tr = r.traders;
+    LAST = r.mint;
+    var tok = { sym: r.sym, img: r.img, mint: r.mint };
+    var sv = t ? shown(t) : { v: 'Not enough data', cls: 'Nod' };
+    var lead = (ai && ai.lead) || String(b.answer || '').split('\n')[0];
+    var why = ai && ai.why && ai.why.length ? '<ul class="why">' + ai.why.map(function (x) { return '<li>' + inline(minus(x)) + '</li>'; }).join('') + '</ul>' : '';
+    var head = '<div class="row">' + avatar(tok) + '<div class="grow"><div class="big">' + esc(nameOf(tok)) + (masked(r.sym) ? ' <span class="foot">name hidden</span>' : '') + '</div><div class="foot mono">' + esc(short(r.mint)) + ' · ' + age(r.ageH) + (r.dex ? ' · ' + esc(r.dex) : '') + (t && isNum(t.rank) ? ' · #' + t.rank + ' trending' : '') + '</div></div><span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span></div>';
+    var top = '';
+    if (t && t.gone) top = '<div class="gone">' + esc(t.gone) + '. I no longer hold it.</div>';
+    else if (t && t.watch && t.watch.level === 'EXIT') top = '<div class="gone">Watch says get out: ' + esc(minus(((t.watch.signals || [])[0] || {}).detail || '')) + '</div>';
+    var tiles = '<div class="tiles t3">' + tile('Price', usd(r.price)) + tile(r.mcIsFdv ? 'FDV' : 'MC', usd(r.mc)) + tile('Liquidity', usd(r.liq)) +
+      tile('24h %', pct(r.chg && r.chg.h24), r.chg && r.chg.h24 > 0 ? 'up' : r.chg && r.chg.h24 < 0 ? 'dn' : '') + tile('1h %', pct(r.chg && r.chg.h1), r.chg && r.chg.h1 > 0 ? 'up' : r.chg && r.chg.h1 < 0 ? 'dn' : '') +
+      tile('Holders', isNum(hd.count) ? Math.round(hd.count).toLocaleString('en-US') : '—') + '</div>';
+    var flow = flowRow('last hour', f.h1) + flowRow('24h', f.h24) +
+      ((isNum(f.volH24) || tr) ? '<p class="foot mono">' + (isNum(f.volH24) ? 'Volume 24h ' + usd(f.volH24) : '') + (tr ? (isNum(f.volH24) ? ' · ' : '') + 'Top ' + tr.n + ' traders bought ' + usd(tr.buyUsd) + ', sold ' + usd(tr.sellUsd) : '') + '</p>' : '');
+    var mintCheck = (r.checks || []).filter(function (k) { return k.k === 'Mint'; })[0];
+    var hp = { top10: t && isNum(t.top10) ? t.top10 : hd.top10, dev: t ? t.dev : null, devAddr: t ? t.devAddr : null, snipers: t ? t.snipers : null, snipersFloor: t ? t.snipersFloor : null, insiders: t ? t.insiders : null, mintAuth: mintCheck ? (mintCheck.s === 'pass' ? false : mintCheck.s === 'fail' ? true : null) : null };
+    var holders = hpills(hp) + '<p class="foot mono">' + (isNum(hd.count) ? Math.round(hd.count).toLocaleString('en-US') + ' holders' : 'Holders —') + ' · 24h ' + pct(hd.chg24) + ' · 7d ' + pct(hd.chg7d) + (hd.bonding ? ' · Top 10 not checked: still on the pump.fun bonding curve' : '') + '</p>';
+    var chart = c ? spark(c) + '<p class="foot mono">' + pct(c.fromPeakPct) + ' from the ' + c.hours + 'h peak (' + c.peakAgoH + 'h ago) · ' + pct(c.fromHi24Pct) + ' from the 24h high · 24h range ' + usd(c.lo24) + ' to ' + usd(c.hi24) + '</p>' : '<p class="foot">No hourly chart read.</p>';
+    var checks = (r.checks || []).map(function (k) {
+      var s = k.s, v = k.v;
+      if (k.k === 'Honeypot check' && s === 'na' && t && t.exit) { s = t.exit.max > 0 ? 'pass' : 'fail'; v = t.exit.max > 0 ? 'up to ' + dollars(t.exit.max) + ' sells under 5% loss' : 'every tested sell loses 5% or more'; }
+      var w = s === 'pass' ? ['Pass', 'Pass'] : s === 'fail' ? ['Fail', 'Avoid'] : ['Not checked', 'Nod'];
+      return '<div class="ck"><span class="grow"><b>' + esc(k.k) + '</b>' + (v ? ' <span class="foot">' + esc(v) + '</span>' : '') + '</span><span class="pill ' + w[1] + '">' + w[0] + '</span></div>';
+    }).join('');
+    var ru = r.rules || {};
+    var plan = t && t.held ? '<p>Guardian holds this now: worth <b class="mono">' + dollars(t.held.valueUsd) + '</b> (<span class="' + (t.held.pnlPct < 0 ? 'dn' : 'up') + '">' + pct(t.held.pnlPct) + '</span>).</p>' : '';
+    plan += '<p class="foot">Guardian\'s locked paper rules (' + esc(ru.version || 'pf3') + '): stop loss ' + pct(ru.stopLossPct) + (isNum(ru.stopAt) ? ' (about ' + usd(ru.stopAt) + ')' : '') + ' · sell half at ' + pct(ru.takeHalfPct) + (isNum(ru.halfAt) ? ' (about ' + usd(ru.halfAt) + ')' : '') + ' · trailing stop ' + ru.trailingPct + '% on the rest · sold after ' + ru.maxHoldHours + 'h. What its rules would do, not advice.</p>';
+    var calls = r.calls || [], ncg = calls.filter(function (x) { return !x.jupiter; }).length;
+    var how = '<details class="aiw"><summary>How Guardian checked (' + ncg + ' CoinGecko call' + (ncg === 1 ? '' : 's') + ')</summary><div class="in">' + calls.map(function (x) {
+      return '<div class="bs mono"><span>' + esc(x.name) + '</span><span>' + (x.ok ? (x.cached ? 'cached' : 'ok') : 'no answer') + ' · ' + (x.ms | 0) + ' ms</span></div>';
+    }).join('') + '<p class="foot">Read ' + ago(r.at) + '. Numbers are worked out in code from these answers; ' + esc(b.model || 'the AI') + ' only wrote the first lines.</p></div></details>';
+    return '<p class="lead">' + inline(minus(lead)) + '</p>' + why +
+      '<div class="ans">' + head + top + tiles +
+      rsec('Flow', flow) + rsec('Holders', holders) + rsec('Chart, last ' + (c ? c.hours : 48) + 'h', chart) + rsec('Risk checks', checks) + rsec('If Guardian held it', plan) + how + ATT +
+      (t ? '<button type="button" class="lnk" data-tok="' + esc(t.mint) + '">Full check, sources and receipt →</button>' : '') + '</div>' +
+      '<p class="foot">Simulation only · not financial advice · Data by CoinGecko API</p>';
+  }
+  function askResearch(q, fallback) {
+    return bridgeChat(q).then(function (b) { return b.research ? researchAnswer(b, D.by[b.research.mint]) : md(b.answer) + aiNote(b); }, function () { return fallback(); });
+  }
   function askAi(q, id) {
-    return bridgeChat(q).then(function (b) { return md(b.answer) + aiNote(b); }, function () {
+    return bridgeChat(q).then(function (b) { return b.research ? researchAnswer(b, D.by[b.research.mint]) : md(b.answer) + aiNote(b); }, function () {
       return '<p>' + esc(id ? 'Tanya soal token (tempel CA atau namanya), yang lagi trending, token terbaik sekarang, atau apa yang aku lakukan hari ini.' : 'Ask me about a token (paste its CA or name), what is trending, the best token now, or what I did today.') + '</p>';
     });
   }
@@ -477,6 +532,14 @@
     // "Do you buy and sell yourself?" is about Guardian, not about exiting a token: let the live AI answer it.
     var aboutMe = /\b(do|can|will|are|would|does) (you|guardian)\b/i.test(q) && /\b(buy|sell|trade|trading|agent)\b/i.test(q);
     var CK = ['Guardian\'s latest check, every 15 min', 'Holders and pool, CoinGecko API', 'Sell test, Jupiter quote', 'Watch alerts and my trades'];
+    var live = !!(S.bridge && S.bridge.chat && S.bridge.coingecko);
+    var RK = ['Token and pool, CoinGecko API (live)', 'Buys, sells and top traders', 'Holders and holder trend', 'Hourly chart', 'Honeypot check, Jupiter quote', 'Guardian\'s verdict'];
+    if (t && t.unknown && live) {
+      LAST = null;
+      say(RK, askResearch(q, function () { return liveCard(t.unknown).then(function (h2) { return '<p class="lead">I haven\'t scored this token yet, so no call. Live numbers below.</p>' + h2; }); }), null, id);
+      return;
+    }
+    if (t && !t.unknown && live && !wantExit) { say(RK, askResearch(q, function () { return tokenAnswer(t, q, id, wantExit); }), 'tok', id); return; }
     if (t && t.unknown) {
       LAST = null;
       say(['Token and pool, CoinGecko API (live)', 'Token info, CoinGecko API (live)'], liveCard(t.unknown).then(function (h2) {
@@ -491,6 +554,8 @@
     if (/\b(portfolio|balance|practice money|pnl|profit|saldo|modal|untung|rugi)\b/i.test(q)) { say(['My practice book', 'Closed trades'], portfolioAnswer(id), 'agent', id); return; }
     if (wantExit && !aboutMe) { say(['My open positions', 'Watch alerts'], exitHelp(id), 'gen', id); return; }
     if (/\b(best|top pick|discover|recommend|terbaik|bagus|rekomendasi|cari token)\b/i.test(q)) { say(['Today\'s radar', 'Ranked by Safety', 'Ranked by Upside'], bestAnswer(id), 'tok', id); return; }
+    // With the live bridge the Worker finds a named token itself (CoinGecko search), so long questions work too.
+    if (live) { say(['Guardian\'s data', 'Token search, CoinGecko API (live)', 'Live AI'], askAi(q, id), 'gen', id); return; }
     var nm = S.bridge && S.bridge.coingecko ? nameIn(q) : null;
     if (nm && !/\b(what|how|why|kenapa|gimana|bagaimana)\b/i.test(q)) {
       say(['Token search, CoinGecko API (live)', 'Token and pool, CoinGecko API (live)'], nameLookup(nm).then(function (r) {

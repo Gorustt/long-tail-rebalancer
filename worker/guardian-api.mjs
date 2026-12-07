@@ -23,6 +23,8 @@
  * No dependencies. Read-only: nothing is signed, sent or traded.
  */
 
+import { gather, buildResearch, researchFacts, pickFromSearch, nameCandidates, splitAnswer, RESEARCH_STYLE } from './research.mjs';
+
 const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}';
 const NET = '/onchain/networks/solana';
 
@@ -447,6 +449,49 @@ async function chatCount(env) {
   return { n: mem.chat.n, bump: async () => { mem.chat.n += 1; } };
 }
 
+/** Read one token for the Ask tab: every CoinGecko call timed and listed for "How Guardian checked". */
+async function runResearch(env, mint, ip, ctx, extra) {
+  const calls = [];
+  const one = async (name, path, query) => {
+    const route = cgRoute(path, new URLSearchParams(query));
+    if (route.error) return null;
+    const t0 = Date.now();
+    let r = null;
+    try { r = await cgFetch(env, route, 'research:' + ip, ctx); } catch (_) { r = null; }
+    const ok = !!(r && r.ok);
+    calls.push({ name, ok, ms: Date.now() - t0, cached: !!(r && r.headers && r.headers.get('x-guardian-cache') === 'hit'), status: r ? r.status : 0 });
+    return ok ? r.json().catch(() => null) : null;
+  };
+  const sellQuote = async (price, dec) => {
+    const usdSize = 100;
+    const raw = (BigInt(Math.max(1, Math.round((usdSize / price) * 1e6))) * 10n ** BigInt(dec)) / 1000000n;
+    if (raw <= 0n) return null;
+    const route = { side: 'sell', mint, inputMint: mint, outputMint: USDC_MINT, amount: raw.toString() };
+    const params = new URLSearchParams({ amount: route.amount, excludeRouters: 'jupiterz', inputMint: mint, outputMint: USDC_MINT, slippageBps: '300' });
+    const headers = { accept: 'application/json' };
+    if (env.JUPITER_API_KEY) headers['x-api-key'] = env.JUPITER_API_KEY;
+    const t0 = Date.now();
+    const up = await timed(`${JUP_ORDER}?${params.toString()}`, { headers }, 8000).catch(() => null);
+    calls.push({ name: 'Honeypot check, Jupiter quote (nothing signed)', ok: !!(up && up.ok), ms: Date.now() - t0, jupiter: true, status: up ? up.status : 0 });
+    if (!up || up.status === 429 || up.status >= 500) return null;
+    const fill = up.ok ? quoteFill(route, await up.json().catch(() => null), { decimals: dec, priceUsd: price }) : { error: 'NO_ROUTE' };
+    return fill.error ? { usd: usdSize, noRoute: true, impactPct: null } : { usd: usdSize, noRoute: false, impactPct: fill.impactPct };
+  };
+  const { raw, sell } = await gather(mint, one, sellQuote);
+  if (!raw.token && !raw.info) return null;
+  let others = extra.others;
+  if (others === undefined) {
+    // Copycat check for a pasted CA or a radar token: how many other Solana tokens use the same ticker.
+    const sym = raw.token && raw.token.data && raw.token.data.attributes && raw.token.data.attributes.symbol;
+    if (sym && /^[A-Za-z0-9 _.-]{2,32}$/.test(sym)) {
+      const s = await one('Name search, copycats', '/onchain/search/pools', `query=${encodeURIComponent(sym)}&network=solana&include=base_token`);
+      const pick = s ? pickFromSearch(s, sym) : null;
+      others = pick ? pick.mints.filter((m) => m !== mint).length : null;
+    }
+  }
+  return buildResearch(mint, raw, { ...extra, others, sell, calls });
+}
+
 async function handleChat(req, env, ip, ctx) {
   if (!env.CHAT_API_KEY) return json({ error: 'NOT_CONFIGURED', fallback: 'snapshot' }, 503);
   let body;
@@ -459,6 +504,8 @@ async function handleChat(req, env, ip, ctx) {
   }
   const q = String((body && body.question) || '').trim();
   if (!q || q.length > 300) return json({ error: 'BAD_QUESTION', max: 300 }, 400);
+  const preset = ['safe', 'balanced', 'degen'].includes(body && body.preset) ? body.preset : 'balanced';
+  const hint = body && typeof body.mint === 'string' && MINT_RE.test(body.mint) ? body.mint : null;
   if (!(await allowed(env.CHAT_LIMITER, mem.hits, 'chat:' + ip, 6))) return json({ error: 'CHAT_RATE_LIMITED', retryAfterSec: 60 }, 429, { 'retry-after': '60' });
   const limit = Number(env.CHAT_DAILY_LIMIT || 300);
   const count = await chatCount(env);
@@ -466,55 +513,94 @@ async function handleChat(req, env, ip, ctx) {
 
   let radar = { tokens: [] };
   try { radar = await radarSnapshot(env); } catch (_) { /* answer from live data or say it is not available */ }
-  const t = findToken(q, radar.tokens);
-  let facts;
-  const extra = async (names) => Promise.all(names.map((n) => snapshot(env, n).catch(() => null)));
-  if (t) {
-    facts = tokenFacts(t);
-    const [pf, watch, exitcheck] = await extra(['portfolio', 'watch', 'exitcheck']);
-    const pos = positionFacts(t.mint, pf, watch, exitcheck);
-    if (pos) facts += '\n' + pos;
-  } else if (AGENT_Q.test(q) || (EXIT_Q.test(q) && !new RegExp(B58).test(q))) {
+  const tokens = Array.isArray(radar.tokens) ? radar.tokens : [];
+  const extra = async (names) => Promise.all(names.map((nm) => snapshot(env, nm).catch(() => null)));
+  const ca = q.match(new RegExp(B58));
+  let t = ca ? tokens.find((x) => x && x.mint === ca[0]) || null : findToken(q, tokens);
+  let target = ca ? { mint: ca[0], by: 'ca' } : t ? { mint: t.mint, by: 'radar' } : null;
+  let facts = null;
+  if (!target && (AGENT_Q.test(q) || EXIT_Q.test(q))) {
     const [pf, agent, activity] = await extra(['portfolio', 'agent', 'activity']);
     facts = agentFacts(pf, agent, activity);
-  } else {
-    const m = q.match(new RegExp(B58));
-    if (m) {
-      const one = async (path, query) => {
-        const r = await cgFetch(env, cgRoute(path, new URLSearchParams(query)), ip, ctx);
-        return r.ok ? r.json() : null;
-      };
-      const [tok, info] = await Promise.all([one(`${NET}/tokens/${m[0]}`, 'include=top_pools'), one(`${NET}/tokens/${m[0]}/info`, '')]).catch(() => [null, null]);
-      facts = tok || info ? liveFacts(m[0], tok, info) : `Mint ${m[0].slice(0, 4)}…${m[0].slice(-4)}: no data available right now.`;
-    } else {
-      // One source of truth: every answer that names no token sees the same radar verdicts and the agent's own trades.
-      const [pf, agent, activity] = await extra(['portfolio', 'agent', 'activity']);
-      facts = (/\b(trend\w*|today|top|best|hot|which|tokens|radar|list|buy|bought|pick)\b/i.test(q)
-        ? trendingFacts(radar)
-        : 'No token is named in this question. Name a token only if the question asks about trending, the best token, or what Guardian bought, holds or sold.') +
-        '\n' + agentFacts(pf, agent, activity);
+  }
+  const general = /\b(trend\w*|today|top|best|hot|which|tokens|radar|list|bought|pick)\b/i.test(q);
+  if (!target && !facts && hint && /\b(it|its|this|that|ini|itu)\b/i.test(q)) {
+    target = { mint: hint, by: 'context' };
+    t = tokens.find((x) => x && x.mint === hint) || null;
+  }
+  const searched = [];
+  if (!target && !facts && env.COINGECKO_API_KEY) {
+    // A token named by its ticker or name: find it with CoinGecko's search, not only on Guardian's radar.
+    for (const cand of nameCandidates(q)) {
+      const route = cgRoute('/onchain/search/pools', new URLSearchParams(`query=${encodeURIComponent(cand)}&network=solana&include=base_token`));
+      if (route.error) continue;
+      const t0 = Date.now();
+      const r = await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null);
+      searched.push({ name: 'Name search', ok: !!(r && r.ok), ms: Date.now() - t0, status: r ? r.status : 0 });
+      const pick = r && r.ok ? pickFromSearch(await r.json().catch(() => null), cand) : null;
+      if (pick) {
+        target = { mint: pick.mint, by: 'search', others: pick.others, sym: pick.sym, name: pick.name };
+        t = tokens.find((x) => x && x.mint === pick.mint) || null;
+        break;
+      }
     }
+  }
+
+  let research = null;
+  let verdict = null;
+  if (target && env.COINGECKO_API_KEY) {
+    research = await runResearch(env, target.mint, ip, ctx, { by: target.by, others: target.others, sym: target.sym, name: target.name }).catch(() => null);
+    if (research) research.calls = searched.concat(research.calls);
+  }
+  if (target) {
+    verdict = t ? verdictWord(t, preset) : 'Not enough data';
+    const [pf, watch, exitcheck] = await extra(['portfolio', 'watch', 'exitcheck']);
+    const pos = positionFacts(target.mint, pf, watch, exitcheck);
+    facts = (t ? tokenFacts(t) + `\nThe visitor uses the ${NAMES[preset]} preset: lead with the Verdict ${NAMES[preset]} line.` : `Verdict: Not enough data. Guardian has not scored this token, so it makes no call.`) +
+      (research ? '\n' + researchFacts(research) : '') + (pos ? '\n' + pos : '');
+    if (!research && !t) facts = `Mint ${target.mint.slice(0, 4)}…${target.mint.slice(-4)}: no data available right now.`;
+  }
+  if (!facts) {
+    // One source of truth: every answer that names no token sees the same radar verdicts and the agent's own trades.
+    const [pf, agent, activity] = await extra(['portfolio', 'agent', 'activity']);
+    facts = (general || /\bbuy\b/i.test(q)
+      ? trendingFacts(radar)
+      : 'No token is named in this question. Name a token only if the question asks about trending, the best token, or what Guardian bought, holds or sold.') +
+      '\n' + agentFacts(pf, agent, activity);
   }
 
   const base = String(env.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '');
   const model = env.CHAT_MODEL || 'gemini-3.1-flash-lite';
+  const system = research ? SYSTEM_PROMPT.split('Style:')[0] + RESEARCH_STYLE : SYSTEM_PROMPT;
+  const fallbackLead = research ? (t ? `Guardian says ${verdict} under ${NAMES[preset]}.` : `Not enough data: Guardian hasn't scored ${research.sym} yet, so it makes no call. Live numbers below.`) : null;
+  const done = async (payload) => {
+    const bump = count.bump();
+    if (ctx && ctx.waitUntil) ctx.waitUntil(bump); else await bump;
+    return json(payload);
+  };
   let r;
   try {
     r = await timed(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.CHAT_API_KEY}` },
-      body: JSON.stringify({ model, temperature: 0.2, max_tokens: 350, messages: [{ role: 'system', content: SYSTEM_PROMPT }, { role: 'user', content: `QUESTION: ${q}\n\nFACTS\n${facts}` }] }),
+      body: JSON.stringify({ model, temperature: 0.2, max_tokens: 350, messages: [{ role: 'system', content: system }, { role: 'user', content: `QUESTION: ${q}\n\nFACTS\n${facts}` }] }),
     }, 20000);
   } catch (_) {
-    return json({ error: 'AI_UNAVAILABLE', fallback: 'snapshot' }, 502);
+    r = null;
   }
-  if (!r.ok) return json({ error: r.status === 429 ? 'AI_BUSY' : 'AI_UNAVAILABLE', fallback: 'snapshot' }, r.status === 429 ? 429 : 502);
-  const out = await r.json().catch(() => null);
+  const out = r && r.ok ? await r.json().catch(() => null) : null;
   const text = out && out.choices && out.choices[0] && out.choices[0].message && out.choices[0].message.content;
+  const meta = { model, mint: target ? target.mint : null, radarAt: radar.generatedAt || null, source: t ? 'radar' : 'live', verdict, preset };
+  if (research) {
+    // The card works without the AI: every number on it comes from `research`, never from the AI's text.
+    const ai = text ? splitAnswer(text) : null;
+    const lead = (ai && ai.lead) || fallbackLead;
+    return done({ ...meta, answer: withFooter([lead].concat((ai && ai.why) || []).join('\n')), ai, research });
+  }
+  if (!r) return json({ error: 'AI_UNAVAILABLE', fallback: 'snapshot' }, 502);
+  if (!r.ok) return json({ error: r.status === 429 ? 'AI_BUSY' : 'AI_UNAVAILABLE', fallback: 'snapshot' }, r.status === 429 ? 429 : 502);
   if (!text) return json({ error: 'AI_UNAVAILABLE', fallback: 'snapshot' }, 502);
-  const bump = count.bump();
-  if (ctx && ctx.waitUntil) ctx.waitUntil(bump); else await bump;
-  return json({ answer: withFooter(text), model, mint: t ? t.mint : null, radarAt: radar.generatedAt || null, source: t ? 'radar' : 'live' });
+  return done({ ...meta, answer: withFooter(text) });
 }
 
 /* ---------- entry ---------- */
