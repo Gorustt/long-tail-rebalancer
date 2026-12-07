@@ -411,3 +411,15 @@ test('redesign (Dec 8): Home opens first, tabs read Home · Ask · Radar · Wall
   // Wallet: Guardian's practice wallet first, the device's own paper buys after it.
   assert.ok(html.indexOf("Guardian's practice wallet") < html.indexOf('<div id="vault">'));
 });
+
+test('Ask research answer (Dec 8): verdict first, numbers from the Worker, checks, locked rules and the CoinGecko calls', () => {
+  const fs = require('fs');
+  const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
+  const app: string = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
+  const css: string = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
+  assert.match(app, /preset: S\.preset, mint: LAST \|\| undefined/);
+  for (const s of ["rsec('Flow'", "rsec('Holders'", "rsec('Risk checks'", "rsec('If Guardian held it'", 'How Guardian checked (', "['Not checked', 'Nod']", 'What its rules would do, not advice.', 'Data by CoinGecko API']) assert.ok(app.includes(s), s);
+  // A token Guardian has not scored never gets a verdict of its own.
+  assert.match(app, /var sv = t \? shown\(t\) : \{ v: 'Not enough data', cls: 'Nod' \}/);
+  assert.match(css, /\.tiles\.t3\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)\}/);
+});
