@@ -417,9 +417,10 @@ test('Ask research answer (Dec 8): verdict first, numbers from the Worker, check
   const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
   const app: string = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
   const css: string = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
-  assert.match(app, /preset: S\.preset, mint: LAST \|\| undefined/);
+  assert.match(app, /preset: S\.preset, mint: deepMint \|\| LAST \|\| undefined/);
   for (const s of ["rsec('Flow'", "rsec('Holders'", "rsec('Risk checks'", "rsec('If Guardian held it'", 'How Guardian checked (', "['Not checked', 'Nod']", 'What its rules would do, not advice.', 'Data by CoinGecko API']) assert.ok(app.includes(s), s);
-  // A token Guardian has not scored never gets a verdict of its own.
-  assert.match(app, /var sv = t \? shown\(t\) : \{ v: 'Not enough data', cls: 'Nod' \}/);
+  // A token off the radar gets Guardian's own on-demand check (the Worker's verdict word); with no check, Not enough data.
+  assert.match(app, /var sv = t \? shown\(t\) : ck && b\.verdict \? \{ v: b\.verdict, cls: VC\[b\.verdict\] \|\| 'Nod' \} : \{ v: 'Not enough data', cls: 'Nod' \}/);
+  for (const s of ["Guardian ran its own radar rules (", 'Read only: not logged, no trade.', 'data-deep="', "rsec('What stands out'"]) assert.ok(app.includes(s), s);
   assert.match(css, /\.tiles\.t3\{grid-template-columns:repeat\(3,minmax\(0,1fr\)\)\}/);
 });

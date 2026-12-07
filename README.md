@@ -277,6 +277,24 @@ accounts) come from Solana RPC, never from a third-party market API.
 | `GET /key` | Quota guard: plan, monthly credit, calls used | 1 | Analyst-only |
 | `GET /ping` | Connectivity + credential check at startup | 1 per run | OK |
 
+**Ask tab, any Solana token (on demand, through the bridge).** A token
+Guardian's radar never picked up is read live from CoinGecko at
+question time, never from Guardian's stored data alone:
+`search/pools` (name or ticker), `tokens/{mint}?include=top_pools`,
+`tokens/{mint}/info`, `top_holders`, `holders_chart`, `top_traders`,
+`trending_pools`, `pools/{pool}`, `pools/{pool}/ohlcv/hour`,
+`pools/{pool}/trades` (plus `tokens/{mint}/pools` when the token page
+names no pool). A read that fails is asked once more before the card
+says "not available". Guardian then runs its own locked radar rules
+(p3-v1 Safety screen, Upside, presets) on those answers in the Worker
+(`worker/shield.mjs`, checked against the engine on 600 inputs by
+`tests/worker-shield.test.ts`), so the card shows Entry OK / Wait /
+Avoid, or Not enough data only when under half of the checks could
+run. Read only: nothing is logged and no trade is made. About 11
+calls a question. **Deep research** adds `pools/{pool}/ohlcv/day?limit=30`
+(30-day high, 7d and 30d) and `/coins/{id}` (all-time high, when
+CoinGecko lists the token as a coin): about 13 calls, capped at 100 a day.
+
 Token logos, the 5m / 1h / 24h price change and last hour's buyers
 vs sellers come from fields the discovery and pool answers already
 carry (`image_url`, `price_change_percentage`, `transactions`), so

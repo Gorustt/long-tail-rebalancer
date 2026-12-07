@@ -43,7 +43,8 @@ const STOP = new Set(('is the a an for safe check about what whats how why token
   'chart holders holder liquidity mc market cap volume analysis analyze analyse research report deep dive look up show give info news entry ' +
   'guardian agent rules rule decide decides works work trading trade trades preset presets balanced degen strategy ' +
   'trending trend today top best hot which tokens coins radar list bought pick new pairs pair launch launches ' +
-  'aman ga gak cek ini itu apa bro gimana kenapa beli jual keluar masuk dong ya sih nih analisa analisis harga'
+  'aman ga gak cek ini itu apa bro gimana kenapa beli jual keluar masuk dong ya sih nih analisa analisis harga ' +
+  'riset mendalam telat peluang masih ada still early late too'
 ).split(/\s+/));
 
 /** Search words for a token name in a question: a $TICKER first, else the words that are left (at most 4). */
@@ -244,20 +245,28 @@ export function researchFacts(r) {
 
 /** How the AI writes a research answer: one verdict sentence, then two or three reasons. */
 export const RESEARCH_STYLE =
-  'Style: always answer in English. Write the first line as one plain sentence with the token name, Guardian\'s verdict word exactly as given ' +
-  'and the one number that matters most. When the verdict is Not enough data, say that Guardian has not scored this token, then name ' +
-  'the biggest risk or strength the facts show (for example "Guardian hasn\'t scored TripleT, so Not enough data, but its LP is 100% ' +
-  'locked."). Never start with the verdict word followed by a semicolon. Then write two or ' +
-  'three lines that start with "- ", each one reason with a number from the facts, in trader words. Under 70 words in total. ' +
+  'Style: always answer in English. Write the first line as one plain sentence with the token name and the one number that matters most. ' +
+  'Give Guardian\'s verdict word for the visitor\'s preset exactly as the facts give it (Entry OK, Wait, Avoid or Not enough data), with ' +
+  'Safety and Upside and the reason it failed if it did (for example "Guardian checked TROLL just now: Wait under Balanced, Upside 48 needs 60."). ' +
+  'When the facts say "Guardian\'s check now", say it was checked just now. Never start with a verdict word followed by a semicolon. Then write two or ' +
+  'three lines that start with "- ", each one reason with a number copied from the facts, in trader words. Under 70 words in total. ' +
+  'Copy every number exactly as the facts write it and never work out a new one. ' +
   'No greeting, no headings, no footer; the card under your answer shows the numbers, the checks and the sources.';
 
-/** Split the AI's text into the lead sentence and up to three reasons. */
+/** Deep Research adds one summary line after the reasons. */
+export const DEEP_STYLE =
+  ' After the reasons, write one line that starts with "Summary: " and has two or three sentences on whether the move looks early or late ' +
+  'and what would change the picture, only from the Deep facts. Never say buy or sell.';
+
+/** Split the AI's text into the lead sentence, up to three reasons and an optional summary. */
 export function splitAnswer(text) {
   const lines = String(text || '').split('\n').map((s) => s.trim()).filter(Boolean)
     .filter((s) => !/simulation only|not financial advice|data by coingecko/i.test(s));
-  const lead = (lines.find((s) => !/^[-•*]\s/.test(s)) || '').replace(/^\*\*|\*\*$/g, '');
+  const isSum = (s) => /^\**summary:?\**:?\s/i.test(s);
+  const lead = (lines.find((s) => !/^[-•*]\s/.test(s) && !isSum(s)) || '').replace(/^\*\*|\*\*$/g, '');
   const why = lines.filter((s) => /^[-•*]\s/.test(s)).map((s) => s.replace(/^[-•*]\s+/, '').replace(/\*\*/g, '')).slice(0, 3);
-  return lead ? { lead, why } : null;
+  const sum = lines.filter(isSum).map((s) => s.replace(/^\**summary:?\**:?\s*/i, '').replace(/\*\*/g, '')).join(' ');
+  return lead ? { lead, why, summary: sum || null } : null;
 }
 
 /* ---------- gather ---------- */
@@ -269,22 +278,37 @@ export function splitAnswer(text) {
  * needs the top pool's address or the price.
  */
 export async function gather(mint, one, sellQuote) {
-  const [token, info, topHolders, holdersChart, topTraders] = await Promise.all([
+  let [token, info, topHolders, holdersChart, topTraders, trending] = await Promise.all([
     one('Token and top pools', `${NET}/tokens/${mint}`, 'include=top_pools'),
     one('Token info and holders', `${NET}/tokens/${mint}/info`, ''),
     one('Top holders', `${NET}/tokens/${mint}/top_holders`, 'holders=20'),
     one('Holder count history', `${NET}/tokens/${mint}/holders_chart`, 'days=7'),
     one('Top traders', `${NET}/tokens/${mint}/top_traders`, 'traders=10'),
+    one('Trending pools on Solana', `${NET}/trending_pools`, ''),
   ]);
-  const p0 = ((token && token.included) || []).find((x) => x && x.type === 'pool');
-  const addr = p0 && p0.attributes && p0.attributes.address;
+  // Every answer is fetched live from CoinGecko at question time. A read that failed is asked once more
+  // before the card calls it "not available", so a passing hiccup never reads as missing data.
+  [token, info, topHolders] = await Promise.all([
+    token || one('Token and top pools, second try', `${NET}/tokens/${mint}`, 'include=top_pools'),
+    info || one('Token info and holders, second try', `${NET}/tokens/${mint}/info`, ''),
+    topHolders || one('Top holders, second try', `${NET}/tokens/${mint}/top_holders`, 'holders=20'),
+  ]);
+  let p0 = ((token && token.included) || []).find((x) => x && x.type === 'pool');
+  let addr = p0 && p0.attributes && p0.attributes.address;
+  if (!addr && token) {
+    // No top pool on the token page: ask for its pools directly.
+    const pools = await one('Token pools', `${NET}/tokens/${mint}/pools`, '');
+    const first = pools && Array.isArray(pools.data) ? pools.data.find((x) => x && x.attributes && x.attributes.address) : null;
+    if (first) { addr = first.attributes.address; token.included = [...(token.included || []), first]; }
+  }
   const a = (token && token.data && token.data.attributes) || {};
   const price = n(a.price_usd);
   const dec = Number.isInteger(a.decimals) ? a.decimals : null;
-  const [pool, ohlcv, sell] = await Promise.all([
+  const [pool, ohlcv, trades, sell] = await Promise.all([
     addr ? one('Pool, liquidity lock', `${NET}/pools/${addr}`, '') : null,
     addr ? one('Hourly chart', `${NET}/pools/${addr}/ohlcv/hour`, 'aggregate=1&limit=48') : null,
+    addr ? one('Latest trades', `${NET}/pools/${addr}/trades`, '') : null,
     price && dec !== null && sellQuote ? sellQuote(price, dec).catch(() => null) : null,
   ]);
-  return { raw: { token, info, topHolders, holdersChart, topTraders, pool, ohlcv }, sell };
+  return { raw: { token, info, topHolders, holdersChart, topTraders, pool, ohlcv, trades, trending }, sell };
 }
