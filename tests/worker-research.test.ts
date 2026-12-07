@@ -175,3 +175,14 @@ test('worker /api/chat: a long question finds the token by search and returns th
     assert.equal(b2.research.by, 'ca');
   } finally { m.restore(); }
 });
+
+test('research: a radar verdict tells the AI its age and that the live MC moved', async () => {
+  const api = await load(pathToFileURL(path.join(process.cwd(), 'worker', 'guardian-api.mjs')).href);
+  const at = new Date(Date.now() - 60 * 60000).toISOString();
+  const note = api.staleNote(at, { marketCapUsd: 316100 }, { mc: 229700 });
+  assert.match(note, /60 min ago/);
+  assert.match(note, /MC moved -27.3% since that check/);
+  // A small move only gets the age and the rule to quote live numbers.
+  assert.doesNotMatch(api.staleNote(at, { marketCapUsd: 100 }, { mc: 105 }), /moved/);
+  assert.match(api.staleNote(null, {}, {}), /only from the Live research lines/);
+});

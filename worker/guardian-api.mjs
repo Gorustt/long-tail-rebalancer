@@ -494,6 +494,21 @@ async function runResearch(env, mint, ip, ctx, extra) {
   return buildResearch(mint, raw, { ...extra, others, copyTop, sell, calls });
 }
 
+/**
+ * Guardian's verdict comes from its last radar check; the research numbers are live.
+ * Tell the AI which is which, so the first line never quotes an old MC as current.
+ */
+export function staleNote(radarAt, t, research) {
+  const at = Date.parse(radarAt || '');
+  const mins = isFinite(at) ? Math.max(0, Math.round((Date.now() - at) / 60000)) : null;
+  const was = Number(t && (t.marketCapUsd ?? t.mc ?? t.fdvUsd));
+  const now = Number(research && research.mc);
+  const moved = isFinite(was) && was > 0 && isFinite(now) && now > 0 ? Math.round((now / was - 1) * 1000) / 10 : null;
+  return `Guardian's verdict is from its radar check${mins === null ? '' : ' ' + mins + ' min ago'}. The Live research lines below are newer: ` +
+    'quote MC, price and liquidity only from the Live research lines, never from the radar lines' +
+    (moved !== null && Math.abs(moved) >= 10 ? `. MC moved ${moved > 0 ? '+' : ''}${moved}% since that check: say so in the first line.` : '.');
+}
+
 async function handleChat(req, env, ip, ctx) {
   if (!env.CHAT_API_KEY) return json({ error: 'NOT_CONFIGURED', fallback: 'snapshot' }, 503);
   let body;
@@ -559,6 +574,7 @@ async function handleChat(req, env, ip, ctx) {
     const [pf, watch, exitcheck] = await extra(['portfolio', 'watch', 'exitcheck']);
     const pos = positionFacts(target.mint, pf, watch, exitcheck);
     facts = (t ? tokenFacts(t) + `\nThe visitor uses the ${NAMES[preset]} preset: lead with the Verdict ${NAMES[preset]} line.` : `Verdict: Not enough data. Guardian has not scored this token, so it makes no call.`) +
+      (research && t ? '\n' + staleNote(radar.generatedAt, t, research) : '') +
       (research ? '\n' + researchFacts(research) : '') + (pos ? '\n' + pos : '');
     if (!research && !t) facts = `Mint ${target.mint.slice(0, 4)}…${target.mint.slice(-4)}: no data available right now.`;
   }
