@@ -23,7 +23,9 @@
  * No dependencies. Read-only: nothing is signed, sent or traded.
  */
 
-import { gather, buildResearch, researchFacts, pickFromSearch, nameCandidates, splitAnswer, RESEARCH_STYLE } from './research.mjs';
+import { gather, buildResearch, researchFacts, pickFromSearch, nameCandidates, splitAnswer, RESEARCH_STYLE, DEEP_STYLE } from './research.mjs';
+import { deepGather, buildDeep, deepFacts, numberSet, numbersOk, guardSentences, DEEP_Q } from './deep.mjs';
+import { shieldCheck, inTrending, RADAR_CFG } from './shield.mjs';
 
 const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}';
 const NET = '/onchain/networks/solana';
@@ -47,16 +49,18 @@ export const CG_ROUTES = [
   // My wallet (read only): a wallet's Solana balances, and its trades in one token for the Open position sheet.
   { re: new RegExp(`^/onchain/wallets/(${B58})/balances$`), heavy: false, wallet: true },
   { re: new RegExp(`^${NET}/wallets/(${B58})/trades$`), heavy: true },
+  // Deep Research only (never the public /api/cg): the coin page (all-time high, 7d and 30d) when CoinGecko lists the token as a coin.
+  { re: /^\/coins\/([a-z0-9-]{1,64})$/, heavy: true, internal: true },
 ];
-const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 'currency', 'token', 'before_timestamp', 'holders', 'days', 'trade_volume_in_usd_greater_than', 'include_pnl_details', 'traders', 'sort', 'networks', 'per_page', 'token_type', 'value_usd_min']);
+const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 'currency', 'token', 'before_timestamp', 'holders', 'days', 'trade_volume_in_usd_greater_than', 'include_pnl_details', 'traders', 'sort', 'networks', 'per_page', 'token_type', 'value_usd_min', 'community_data', 'developer_data', 'localization', 'sparkline', 'tickers']);
 
 /**
  * Check one /api/cg request. Returns the upstream path and query, or an
  * error code. Unknown paths, unknown query names and odd values are refused.
  */
-export function cgRoute(path, searchParams) {
+export function cgRoute(path, searchParams, opts) {
   const p = String(path || '').replace(/\/+$/, '');
-  const hit = CG_ROUTES.find((r) => r.re.test(p));
+  const hit = CG_ROUTES.find((r) => r.re.test(p) && (!r.internal || (opts && opts.internal)));
   if (!hit) return { error: 'NOT_ALLOWED' };
   const q = [];
   for (const [k, v] of searchParams || []) {
@@ -86,7 +90,7 @@ export function brakeLevel(key) {
 
 /* ---------- small helpers ---------- */
 
-const mem = { hits: new Map(), quoteHits: new Map(), key: null, keyAt: 0, chat: { day: '', n: 0 } };
+const mem = { hits: new Map(), quoteHits: new Map(), key: null, keyAt: 0, chat: { day: '', n: 0 }, deep: { day: '', n: 0 } };
 
 /** Tests only: forget the per-isolate counters and the cached quota. */
 export function _resetForTests() {
@@ -95,6 +99,7 @@ export function _resetForTests() {
   mem.key = null;
   mem.keyAt = 0;
   mem.chat = { day: '', n: 0 };
+  mem.deep = { day: '', n: 0 };
 }
 
 /** Per-IP sliding minute, in this isolate (a fallback when no rate-limit binding is set). */
@@ -453,7 +458,7 @@ async function chatCount(env) {
 async function runResearch(env, mint, ip, ctx, extra) {
   const calls = [];
   const one = async (name, path, query) => {
-    const route = cgRoute(path, new URLSearchParams(query));
+    const route = cgRoute(path, new URLSearchParams(query), { internal: true });
     if (route.error) return null;
     const t0 = Date.now();
     let r = null;
@@ -479,6 +484,7 @@ async function runResearch(env, mint, ip, ctx, extra) {
   };
   const { raw, sell } = await gather(mint, one, sellQuote);
   if (!raw.token && !raw.info) return null;
+  const deepRaw = extra.deep ? await deepGather(raw, one) : null;
   let others = extra.others;
   let copyTop = extra.by === 'search' ? true : undefined;
   if (others === undefined) {
@@ -491,7 +497,26 @@ async function runResearch(env, mint, ip, ctx, extra) {
       copyTop = pick ? pick.mints[0] === mint : undefined;
     }
   }
-  return buildResearch(mint, raw, { ...extra, others, copyTop, sell, calls });
+  const r = buildResearch(mint, raw, { ...extra, others, copyTop, sell, calls });
+  // One Top 10 everywhere: Guardian's locked count (pools, curve, burn and lockers left out) wins over the quick live read.
+  if (r.holders && num(extra.top10)) r.holders.top10 = Math.round(extra.top10 * 10) / 10;
+  r.deep = buildDeep(r, raw, deepRaw);
+  if (extra.deepSkipped) r.deep.skipped = extra.deepSkipped;
+  // Guardian's own Safety and Upside checks on the live reads: the radar's locked rules, run now, read only (nothing logged).
+  try { r.check = shieldCheck(r, raw, raw.trades, inTrending(raw.trending, mint)); } catch (_) { r.check = null; }
+  return r;
+}
+
+/** Deep Research runs a day (KV): each one costs about 4 more CoinGecko calls. */
+async function deepCount(env) {
+  const day = new Date().toISOString().slice(0, 10);
+  if (env.GUARDIAN_KV) {
+    const k = 'deep:' + day;
+    const n = Number((await env.GUARDIAN_KV.get(k)) || 0);
+    return { n, bump: () => env.GUARDIAN_KV.put(k, String(n + 1), { expirationTtl: 172800 }) };
+  }
+  if (mem.deep.day !== day) mem.deep = { day, n: 0 };
+  return { n: mem.deep.n, bump: async () => { mem.deep.n += 1; } };
 }
 
 /**
@@ -507,6 +532,45 @@ export function staleNote(radarAt, t, research) {
   return `Guardian's verdict is from its radar check${mins === null ? '' : ' ' + mins + ' min ago'}. The Live research lines below are newer: ` +
     'quote MC, price and liquidity only from the Live research lines, never from the radar lines' +
     (moved !== null && Math.abs(moved) >= 10 ? `. MC moved ${moved > 0 ? '+' : ''}${moved}% since that check: say so in the first line.` : '.');
+}
+
+/** The facts for Guardian's on-demand check of a token its radar hasn't scored. */
+export function checkFacts(c, preset) {
+  const rs = (x) => String(x || '').replace(/Opportunity/g, 'Upside');
+  const v = verdictWord(c, preset);
+  return [
+    `Guardian's check now (the radar's locked rules ${c.version}, run just now on live CoinGecko data, read only, not logged):`,
+    `Safety: ${Math.round(c.safety)} (confidence ${Math.round(c.safetyConfidence)}%)`,
+    `Upside: ${Math.round(c.opportunity)} (confidence ${Math.round(c.opportunityConfidence)}%)`,
+    `Verdict ${NAMES[preset]}: ${v}` + (c.dangers.length ? ` (danger: ${c.dangers.join(', ')})` : v === 'Wait' ? ` (reason: ${rs(c.presets[preset].reason)})` : v === 'Not enough data' ? ' (under half of the checks could run)' : ''),
+    `Safety notes: ${c.safetyReasons.slice(0, 6).join('; ') || 'none'}`,
+    `Not checked: ${c.notChecked.join(', ') || 'none'}`,
+    `The visitor uses the ${NAMES[preset]} preset: lead with the Verdict ${NAMES[preset]} line.`,
+  ].join('\n');
+}
+
+/** Guardian's own first line from its on-demand check. */
+export function checkLead(sym, c, preset) {
+  const v = verdictWord(c, preset);
+  const why = c.dangers.length ? '' : v === 'Wait' && c.presets[preset].failedOn === 'safety' ? `, needs Safety ${RADAR_CFG.presets[preset].safetyMin}` : v === 'Wait' ? `, needs Upside ${RADAR_CFG.presets[preset].opportunityMin}` : '';
+  if (v === 'Not enough data') return `Guardian checked ${sym} just now: Not enough data under ${NAMES[preset]}. Under half of its checks could run on CoinGecko's live data.`;
+  return `Guardian checked ${sym} just now: ${v} under ${NAMES[preset]}. Safety ${Math.round(c.safety)}, Upside ${Math.round(c.opportunity)}${why}.`;
+}
+
+/** Guardian's own first line when even its on-demand check could not run: the live numbers, no call. */
+export function researchLead(r) {
+  return `${r.sym}: live numbers below. Guardian's checks could not run on this read, so it makes no call.`;
+}
+
+/** The number guard: a line or sentence with a number that isn't in the facts is dropped. */
+export function guardAnswer(ai, facts) {
+  if (!ai) return null;
+  const ok = numberSet(facts);
+  const lead = numbersOk(ai.lead, ok) ? ai.lead : '';
+  const why = (ai.why || []).filter((x) => numbersOk(x, ok));
+  const summary = ai.summary ? guardSentences(ai.summary, ok) || null : null;
+  const dropped = (ai.lead && !lead ? 1 : 0) + (ai.why || []).length - why.length + (ai.summary && summary !== ai.summary ? 1 : 0);
+  return lead ? { lead, why, summary, dropped } : (why.length ? { lead: '', why, summary, dropped } : null);
 }
 
 async function handleChat(req, env, ip, ctx) {
@@ -533,8 +597,14 @@ async function handleChat(req, env, ip, ctx) {
   const tokens = Array.isArray(radar.tokens) ? radar.tokens : [];
   const extra = async (names) => Promise.all(names.map((nm) => snapshot(env, nm).catch(() => null)));
   const ca = q.match(new RegExp(B58));
+  const wantDeep = (body && body.deep === true) || DEEP_Q.test(q);
   let t = ca ? tokens.find((x) => x && x.mint === ca[0]) || null : findToken(q, tokens);
   let target = ca ? { mint: ca[0], by: 'ca' } : t ? { mint: t.mint, by: 'radar' } : null;
+  // The Deep research button on a card sends that card's mint.
+  if (!ca && body && body.deep === true && hint) {
+    target = { mint: hint, by: 'context' };
+    t = tokens.find((x) => x && x.mint === hint) || null;
+  }
   let facts = null;
   if (!target && (AGENT_Q.test(q) || EXIT_Q.test(q))) {
     const [pf, agent, activity] = await extra(['portfolio', 'agent', 'activity']);
@@ -565,19 +635,28 @@ async function handleChat(req, env, ip, ctx) {
 
   let research = null;
   let verdict = null;
-  if (target && env.COINGECKO_API_KEY) {
-    research = await runResearch(env, target.mint, ip, ctx, { by: target.by, others: target.others, sym: target.sym, name: target.name }).catch(() => null);
-    if (research) research.calls = searched.concat(research.calls);
+  let deepRun = null;
+  let deepSkipped = null;
+  if (target && env.COINGECKO_API_KEY && wantDeep) {
+    deepRun = await deepCount(env);
+    if (deepRun.n >= Number(env.DEEP_DAILY_LIMIT || 100)) { deepSkipped = 'Today\'s Deep Research limit is used up, so this is the quick read.'; deepRun = null; }
   }
-  // One Top 10 everywhere: Guardian's locked count (pools, curve, burn and lockers left out) wins over the quick live read.
-  if (research && research.holders && t && num(t.top10Pct)) research.holders.top10 = Math.round(t.top10Pct * 10) / 10;
+  if (target && env.COINGECKO_API_KEY) {
+    research = await runResearch(env, target.mint, ip, ctx, { by: target.by, others: target.others, sym: target.sym, name: target.name, top10: t ? t.top10Pct : null, deep: !!deepRun, deepSkipped }).catch(() => null);
+    if (research) research.calls = searched.concat(research.calls);
+    if (research && deepRun) { const b = deepRun.bump(); if (ctx && ctx.waitUntil) ctx.waitUntil(b); else await b; }
+  }
   if (target) {
-    verdict = t ? verdictWord(t, preset) : 'Not enough data';
+    const check = !t && research && research.check ? research.check : null;
+    verdict = t ? verdictWord(t, preset) : check ? verdictWord(check, preset) : 'Not enough data';
     const [pf, watch, exitcheck] = await extra(['portfolio', 'watch', 'exitcheck']);
     const pos = positionFacts(target.mint, pf, watch, exitcheck);
-    facts = (t ? tokenFacts(t) + `\nThe visitor uses the ${NAMES[preset]} preset: lead with the Verdict ${NAMES[preset]} line.` : `Verdict: Not enough data. Guardian has not scored this token, so it makes no call.`) +
+    facts = (t ? tokenFacts(t) + `\nThe visitor uses the ${NAMES[preset]} preset: lead with the Verdict ${NAMES[preset]} line.`
+      : check ? checkFacts(check, preset)
+      : 'Guardian\'s verdict: Not enough data. Guardian has not scored this token, so it makes no buy call. The card shows this on its own line: do not lead with it.') +
       (research && t ? '\n' + staleNote(radar.generatedAt, t, research) : '') +
-      (research ? '\n' + researchFacts(research) : '') + (pos ? '\n' + pos : '');
+      (research ? '\n' + researchFacts(research) : '') +
+      (research && research.deep ? '\n' + deepFacts(research.sym, research.deep) : '') + (pos ? '\n' + pos : '');
     if (!research && !t) facts = `Mint ${target.mint.slice(0, 4)}…${target.mint.slice(-4)}: no data available right now.`;
   }
   if (!facts) {
@@ -591,8 +670,9 @@ async function handleChat(req, env, ip, ctx) {
 
   const base = String(env.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '');
   const model = env.CHAT_MODEL || 'gemini-3.1-flash-lite';
-  const system = research ? SYSTEM_PROMPT.split('Style:')[0] + RESEARCH_STYLE : SYSTEM_PROMPT;
-  const fallbackLead = research ? (t ? `Guardian says ${verdict} under ${NAMES[preset]}.` : `Not enough data: Guardian hasn't scored ${research.sym} yet, so it makes no call. Live numbers below.`) : null;
+  const isDeep = !!(research && research.deep && research.deep.on);
+  const system = research ? SYSTEM_PROMPT.split('Style:')[0] + RESEARCH_STYLE + (isDeep ? DEEP_STYLE : '') : SYSTEM_PROMPT;
+  const fallbackLead = research ? (t ? `Guardian says ${verdict} under ${NAMES[preset]}.` : research.check ? checkLead(research.sym, research.check, preset) : researchLead(research)) : null;
   const done = async (payload) => {
     const bump = count.bump();
     if (ctx && ctx.waitUntil) ctx.waitUntil(bump); else await bump;
@@ -603,17 +683,17 @@ async function handleChat(req, env, ip, ctx) {
     r = await timed(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.CHAT_API_KEY}` },
-      body: JSON.stringify({ model, temperature: 0.2, max_tokens: 350, messages: [{ role: 'system', content: system }, { role: 'user', content: `QUESTION: ${q}\n\nFACTS\n${facts}` }] }),
+      body: JSON.stringify({ model, temperature: 0.2, max_tokens: isDeep ? 500 : 350, messages: [{ role: 'system', content: system }, { role: 'user', content: `QUESTION: ${q}\n\nFACTS\n${facts}` }] }),
     }, 20000);
   } catch (_) {
     r = null;
   }
   const out = r && r.ok ? await r.json().catch(() => null) : null;
   const text = out && out.choices && out.choices[0] && out.choices[0].message && out.choices[0].message.content;
-  const meta = { model, mint: target ? target.mint : null, radarAt: radar.generatedAt || null, source: t ? 'radar' : 'live', verdict, preset };
+  const meta = { model, mint: target ? target.mint : null, radarAt: radar.generatedAt || null, source: t ? 'radar' : research && research.check ? 'live-check' : 'live', verdict, preset };
   if (research) {
     // The card works without the AI: every number on it comes from `research`, never from the AI's text.
-    const ai = text ? splitAnswer(text) : null;
+    const ai = text ? guardAnswer(splitAnswer(text), facts) : null;
     const lead = (ai && ai.lead) || fallbackLead;
     return done({ ...meta, answer: withFooter([lead].concat((ai && ai.why) || []).join('\n')), ai, research });
   }

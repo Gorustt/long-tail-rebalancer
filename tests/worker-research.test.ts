@@ -142,13 +142,15 @@ test('worker /api/chat: a long question finds the token by search and returns th
       if (url.includes('/holders_chart')) return new Response(JSON.stringify(chart), { status: 200 });
       if (url.includes('/top_traders')) return new Response(JSON.stringify(traders), { status: 200 });
       if (url.includes('/info')) return new Response(JSON.stringify(info), { status: 200 });
+      if (url.includes('/trending_pools')) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      if (url.includes('/trades')) return new Response(JSON.stringify({ data: Array.from({ length: 40 }, (_, i) => ({ attributes: { kind: i % 3 ? 'buy' : 'sell', tx_from_address: 'w' + (i % 25) } })) }), { status: 200 });
       if (url.includes('/ohlcv/')) return new Response(JSON.stringify(ohlcv), { status: 200 });
       if (url.includes('/pools/')) return new Response(JSON.stringify(pool), { status: 200 });
       if (url.includes('/tokens/')) return new Response(JSON.stringify(token), { status: 200 });
       if (url.includes('jup.ag')) return new Response(JSON.stringify({ outAmount: '99000000' }), { status: 200 });
       if (url.endsWith('/chat/completions')) {
         sent = JSON.parse(init.body);
-        return ai ? new Response(JSON.stringify({ choices: [{ message: { content: 'Not enough data: Guardian hasn\'t scored TripleT yet.\n- 989 buys vs 872 sells in 24h.\n- Top 10 hold 16%.' } }] }), { status: 200 }) : new Response('{}', { status: 500 });
+        return ai ? new Response(JSON.stringify({ choices: [{ message: { content: 'Not enough data: Guardian hasn\'t scored TripleT yet.\n- 989 buys vs 872 sells in 24h.\n- Top 10 hold 37%.' } }] }), { status: 200 }) : new Response('{}', { status: 500 });
       }
       return new Response('{}', { status: 404 });
     };
@@ -160,19 +162,29 @@ test('worker /api/chat: a long question finds the token by search and returns th
     assert.equal(r.status, 200);
     const b = await r.json();
     assert.equal(b.mint, REAL);
-    assert.equal(b.verdict, 'Not enough data');
+    // Not on the radar: Guardian runs its own locked checks on the live reads (read only), so the verdict is a real one.
+    assert.equal(b.verdict, 'Wait');
+    assert.equal(b.source, 'live-check');
+    assert.equal(b.research.check.version, 'p3-v1');
+    assert.equal(b.research.check.lowConfidence, false);
     assert.equal(b.research.by, 'search');
     assert.equal(b.research.others, 1);
     assert.ok(b.research.calls.length >= 7);
-    assert.equal(b.ai.why.length, 2);
+    // Number guard: "Top 10 hold 37%" is not in the facts (14%), so that reason is dropped.
+    assert.deepEqual(b.ai.why, ['989 buys vs 872 sells in 24h.']);
+    assert.equal(b.ai.dropped, 1);
     assert.match(sent.messages[0].content, /Under 70 words/);
-    assert.match(sent.messages[1].content, /Verdict: Not enough data/);
+    assert.match(sent.messages[1].content, /Guardian's check now \(the radar's locked rules p3-v1, run just now on live CoinGecko data, read only, not logged\)/);
+    assert.match(sent.messages[1].content, /Verdict Balanced: Wait \(reason: Upside/);
+    assert.doesNotMatch(sent.messages[1].content, /dr1/);
+    assert.equal(b.research.deep.on, false);
     assert.match(sent.messages[1].content, /Flow last hour: 16 buys vs 13 sells/);
     // No AI: the card still comes back, with Guardian's own words for the lead.
     ai = false;
     const b2 = await (await post({ question: `check ${REAL}` })).json();
     assert.equal(b2.ai, null);
-    assert.match(b2.answer, /^Not enough data: Guardian hasn't scored TripleT yet/);
+    // An unscored token leads with Guardian's research read, never with "Not enough data" alone.
+    assert.match(b2.answer, /^Guardian checked TripleT just now: Wait under Balanced\. Safety \d+, Upside \d+, needs Upside 60\./);
     assert.equal(b2.research.by, 'ca');
     // On Guardian's radar: its locked Top 10 replaces the quick live read, on the card and for the AI.
     ai = true;

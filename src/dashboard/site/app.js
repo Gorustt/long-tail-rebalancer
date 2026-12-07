@@ -166,14 +166,19 @@
     return fetchJSON(API + '/api/health', 5000).then(function (h) { S.bridge = h && h.ok ? h : null; }, function () { S.bridge = null; });
   }
   /** Live AI chat (the bridge, or the local server); rejects when off, busy or out of quota. */
-  function bridgeChat(q) {
+  function bridgeChat(q, deepMint) {
     if (!S.bridge || !S.bridge.chat) return Promise.reject(new Error('off'));
     var url = S.bridge.local ? '/api/chat' : API + '/api/chat';
     var ctl = window.AbortController ? new AbortController() : null;
-    var t = ctl ? setTimeout(function () { ctl.abort(); }, 25000) : null;
-    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, timeZone: TZ, preset: S.preset, mint: LAST || undefined }), signal: ctl ? ctl.signal : undefined })
+    // Deep Research reads 30 days of candles, the latest trades and the coin page too, so it gets longer.
+    var deep = !!deepMint || DEEP_RE.test(q);
+    var t = ctl ? setTimeout(function () { ctl.abort(); }, deep ? 45000 : 25000) : null;
+    var body = { question: q, timeZone: TZ, preset: S.preset, mint: deepMint || LAST || undefined };
+    if (deepMint) body.deep = true;
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined })
       .then(function (r) { if (t) clearTimeout(t); return r.json().then(function (b) { if (!r.ok || !b.answer || b.limitReached) throw new Error(b.error || ('HTTP ' + r.status)); return b; }); });
   }
+  var DEEP_RE = /\b(deep|riset|mendalam|dive|still early|too late|late to|telat|peluang|masih ada)\b/i;
   /** One live CoinGecko read through the bridge (allowlisted, cached there). */
   function bridgeCg(path) {
     if (!API || !S.bridge || !S.bridge.coingecko) return Promise.reject(new Error('off'));
@@ -471,11 +476,28 @@
     var p = Math.round(100 * f.buys / (f.buys + f.sells));
     return '<div class="bs mono"><span>' + f.buys.toLocaleString('en-US') + ' buys</span><span>' + label + (isNum(f.buyers) && isNum(f.sellers) ? ' · ' + f.buyers + ' buyers / ' + f.sellers + ' sellers' : '') + '</span><span>' + f.sells.toLocaleString('en-US') + ' sells</span></div><div class="bar"><i style="width:' + p + '%"></i></div>';
   }
+  var DANGER_WORDS = { mintAuthorityActive: 'Mint not revoked', freezeAuthorityActive: 'Freeze not revoked', lpCreatorHeldUnlocked: 'LP not burned', topHolderPctOver30: 'Top holder over 30%', honeypotFlagged: 'Honeypot flagged' };
+  function dangerWord(k) { return DANGER_WORDS[k] || k; }
+  var KEY_WORDS = { volumeTrend: 'volume trend', txTrend: 'tx trend', liquidityTrend: 'liquidity trend', uniqueBuyers: 'buyer wallets', buySellRatio: 'buy/sell ratio', holderGrowth: 'holder growth', age: 'age', trending: 'trending', 'top-10 holder share': 'Top 10', 'top holder share': 'Top holder', 'LP lock/burn state': 'LP lock', 'liquidity reserve': 'liquidity', 'mint authority': 'Mint', 'freeze authority': 'Freeze', 'early buyer concentration': 'early buyers', 'developer holding': 'Dev holds', 'honeypot flag': 'honeypot flag', 'holder count': 'holder count' };
+  function plainKey(k) { return KEY_WORDS[k] || k; }
+  /** Deep research on a token card: the same card, with 30 days of candles, the coin page and the latest trades added. */
+  function askDeep(mint, sym) {
+    if (S.view !== 'home') go('home');
+    var th = $('thread'), u = document.createElement('div');
+    u.className = 'me'; u.textContent = 'Deep research' + (sym ? ' on ' + sym : ''); th.appendChild(u);
+    th.scrollTop = th.scrollHeight;
+    var DK = ['Token, pools and holders, CoinGecko API (live)', 'Daily chart, 30 days', 'Coin page: all-time high', 'Latest trades', 'Cross-checks between sources', 'Guardian\'s own Safety and Upside checks'];
+    say(DK, bridgeChat('deep research ' + mint, mint).then(function (b) { return b.research ? researchAnswer(b, D.by[b.research.mint]) : md(b.answer) + aiNote(b); }, function () {
+      return '<p>Deep research didn\'t answer just now. Try again in a minute.</p>';
+    }), null, false);
+  }
   function researchAnswer(b, t) {
     var r = b.research, ai = b.ai, f = r.flow || {}, hd = r.holders || {}, c = r.chart, tr = r.traders;
     LAST = r.mint;
     var tok = { sym: r.sym, img: r.img, mint: r.mint };
-    var sv = t ? shown(t) : { v: 'Not enough data', cls: 'Nod' };
+    var ck = !t && r.check ? r.check : null;
+    var VC = { 'Entry OK': 'Pass', 'Wait': 'Wait', 'Avoid': 'Avoid', 'Not enough data': 'Nod' };
+    var sv = t ? shown(t) : ck && b.verdict ? { v: b.verdict, cls: VC[b.verdict] || 'Nod' } : { v: 'Not enough data', cls: 'Nod' };
     var lead = (ai && ai.lead) || String(b.answer || '').split('\n')[0];
     var why = ai && ai.why && ai.why.length ? '<ul class="why">' + ai.why.map(function (x) { return '<li>' + inline(minus(x)) + '</li>'; }).join('') + '</ul>' : '';
     var head = '<div class="row">' + avatar(tok) + '<div class="grow"><div class="big">' + esc(nameOf(tok)) + (masked(r.sym) ? ' <span class="foot">name hidden</span>' : '') + '</div><div class="foot mono">' + esc(short(r.mint)) + ' · ' + age(r.ageH) + (r.dex ? ' · ' + esc(r.dex) : '') + (t && isNum(t.rank) ? ' · #' + t.rank + ' trending' : '') + '</div></div><span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span></div>';
@@ -497,6 +519,33 @@
       var w = s === 'pass' ? ['Pass', 'Pass'] : s === 'fail' ? ['Fail', 'Avoid'] : ['Not checked', 'Nod'];
       return '<div class="ck"><span class="grow"><b>' + esc(k.k) + '</b>' + (v ? ' <span class="foot">' + esc(v) + '</span>' : '') + '</span><span class="pill ' + w[1] + '">' + w[0] + '</span></div>';
     }).join('');
+    var verdictSec = '';
+    if (ck) {
+      var cf = function (x) { return isNum(x) ? Math.round(x) + '% of checks ran' : ''; };
+      var need = ck.dangers && ck.dangers.length ? 'Danger: ' + ck.dangers.map(dangerWord).join(', ') + '.'
+        : b.verdict === 'Not enough data' ? 'Under half of the checks could run on CoinGecko\'s live data, so Guardian makes no call.'
+        : b.verdict === 'Wait' ? String((ck.presets[S.preset] || {}).reason || '').replace(/Opportunity/g, 'Upside').replace(/\(confidence [^)]*\) /g, '').replace(/ < /, ', needs ') + '.' : 'Passes ' + NAMES[S.preset] + '.';
+      verdictSec = '<div class="tiles t2">' + tile('Safety', Math.round(ck.safety) + '<small class="cf">' + cf(ck.safetyConfidence) + '</small>', ck.safety >= 70 ? 'up' : ck.safety < 50 ? 'dn' : '') +
+        tile('Upside', Math.round(ck.opportunity) + '<small class="cf">' + cf(ck.opportunityConfidence) + '</small>') + '</div>' +
+        '<p>' + esc(need) + '</p>' +
+        '<p class="foot">Guardian ran its own radar rules (' + esc(ck.version) + ') on CoinGecko\'s live data just now. Read only: not logged, no trade.' + (ck.notChecked && ck.notChecked.length ? ' Not checked: ' + esc(ck.notChecked.map(plainKey).join(', ')) + '.' : '') + '</p>';
+    } else if (t && isNum(t.safety)) {
+      verdictSec = '<div class="tiles t2">' + tile('Safety', Math.round(t.safety)) + tile('Upside', isNum(t.up) ? Math.round(t.up) : '—') + '</div><p class="foot">From Guardian\'s radar check ' + esc(D.raw.radar ? ago(D.raw.radar.generatedAt) : '') + '.</p>';
+    }
+    var dp = r.deep || {}, fd = dp.findings || [];
+    var fl = function (side) { return fd.filter(function (x) { return x.side === side; }).map(function (x) { return '<li>' + esc(minus(x.text)) + ' <span class="foot">' + esc(x.src) + (x.conf !== 'High' ? ' · ' + x.conf + ' confidence' : '') + '</span></li>'; }).join(''); };
+    var bull = fl('bull'), bear = fl('bear');
+    var finds = (bull ? '<p class="fh up">Bullish</p><ul class="why">' + bull + '</ul>' : '') + (bear ? '<p class="fh dn">Bearish</p><ul class="why">' + bear + '</ul>' : '');
+    var e = dp.early || {};
+    var early = dp.on ? '<div class="tiles t3">' + tile('From 30d high', pct(e.fromHi30Pct), e.fromHi30Pct < 0 ? 'dn' : '') + tile('7d %', pct(e.chg7d), e.chg7d > 0 ? 'up' : e.chg7d < 0 ? 'dn' : '') + tile('30d %', pct(e.chg30d), e.chg30d > 0 ? 'up' : e.chg30d < 0 ? 'dn' : '') +
+      tile('From ATH', pct(e.fromAthPct), e.fromAthPct < 0 ? 'dn' : '') + tile('Holders 7d', pct(e.holders7d)) + tile('Vol vs 7d avg', isNum(e.volTrend) ? e.volTrend + 'x' : '—') + '</div>' +
+      (e.athDate ? '<p class="foot mono">All-time high set ' + esc(e.athDate) + '</p>' : '') : '';
+    var dtr = dp.trades;
+    var trades = dtr ? '<p class="foot mono">Latest ' + dtr.n + ' trades: ' + dtr.buys + ' buys ' + usd(dtr.buyUsd) + ' · ' + dtr.sells + ' sells ' + usd(dtr.sellUsd) + ' · ' + dtr.wallets + ' wallets · biggest ' + usd(dtr.biggestUsd) + '</p>' : '';
+    var xcs = (dp.crossChecks || []).map(function (x) { return '<div class="ck"><span class="grow">' + esc(minus(x.text)) + '</span><span class="pill Wait">Check</span></div>'; }).join('');
+    var summary = ai && ai.summary ? '<p>' + inline(minus(String(ai.summary).replace(/^Summary:\s*/i, ''))) + '</p>' : '';
+    var deepBtn = !dp.on && b.research ? '<button type="button" class="lnk" data-deep="' + esc(r.mint) + '" data-sym="' + esc(nameOf(tok)) + '">Deep research: 30-day chart, all-time high, latest trades →</button>' : '';
+    var deepNote = dp.skipped ? '<p class="foot">' + esc(dp.skipped) + '</p>' : dp.on && dp.missing && dp.missing.length ? '<p class="foot">Not read: ' + esc(dp.missing.join(', ')) + '.</p>' : '';
     var ru = r.rules || {};
     var plan = t && t.held ? '<p>Guardian holds this now: worth <b class="mono">' + dollars(t.held.valueUsd) + '</b> (<span class="' + (t.held.pnlPct < 0 ? 'dn' : 'up') + '">' + pct(t.held.pnlPct) + '</span>).</p>' : '';
     plan += '<p class="foot">Guardian\'s locked paper rules (' + esc(ru.version || 'pf3') + '): stop loss ' + pct(ru.stopLossPct) + (isNum(ru.stopAt) ? ' (about ' + usd(ru.stopAt) + ')' : '') + ' · sell half at ' + pct(ru.takeHalfPct) + (isNum(ru.halfAt) ? ' (about ' + usd(ru.halfAt) + ')' : '') + ' · trailing stop ' + ru.trailingPct + '% on the rest · sold after ' + ru.maxHoldHours + 'h. What its rules would do, not advice.</p>';
@@ -505,8 +554,10 @@
       return '<div class="bs mono"><span>' + esc(x.name) + '</span><span>' + (x.ok ? (x.cached ? 'cached' : 'ok') : 'no answer') + ' · ' + (x.ms | 0) + ' ms</span></div>';
     }).join('') + '<p class="foot">Read ' + ago(r.at) + '. Numbers are worked out in code from these answers; ' + esc(b.model || 'the AI') + ' only wrote the first lines.</p></div></details>';
     return '<p class="lead">' + inline(minus(lead)) + '</p>' + why +
-      '<div class="ans">' + head + top + tiles +
-      rsec('Flow', flow) + rsec('Holders', holders) + rsec('Chart, last ' + (c ? c.hours : 48) + 'h', chart) + rsec('Risk checks', checks) + rsec('If Guardian held it', plan) + how + ATT +
+      '<div class="ans">' + head + top + rsec(ck ? 'Guardian\'s check, just now' : 'Guardian\'s check', verdictSec) + tiles +
+      (dp.on ? rsec('Deep research summary', summary) + rsec('Early or late', early) : '') +
+      rsec('What stands out', finds) + (xcs ? rsec('Data that disagrees', xcs) : '') +
+      rsec('Flow', flow + trades) + rsec('Holders', holders) + rsec('Chart, last ' + (c ? c.hours : 48) + 'h', chart) + rsec('Risk checks', checks) + rsec('If Guardian held it', plan) + deepNote + deepBtn + how + ATT +
       (t ? '<button type="button" class="lnk" data-tok="' + esc(t.mint) + '">Full check, sources and receipt →</button>' : '') + '</div>' +
       '<p class="foot">Simulation only · not financial advice · Data by CoinGecko API</p>';
   }
@@ -533,7 +584,7 @@
     var aboutMe = /\b(do|can|will|are|would|does) (you|guardian)\b/i.test(q) && /\b(buy|sell|trade|trading|agent)\b/i.test(q);
     var CK = ['Guardian\'s latest check, every 15 min', 'Holders and pool, CoinGecko API', 'Sell test, Jupiter quote', 'Watch alerts and my trades'];
     var live = !!(S.bridge && S.bridge.chat && S.bridge.coingecko);
-    var RK = ['Token and pool, CoinGecko API (live)', 'Buys, sells and top traders', 'Holders and holder trend', 'Hourly chart', 'Honeypot check, Jupiter quote', 'Guardian\'s verdict'];
+    var RK = ['Token and pool, CoinGecko API (live)', 'Buys, sells and top traders', 'Holders and holder trend', 'Hourly chart', 'Honeypot check, Jupiter quote', 'Guardian\'s own Safety and Upside checks'];
     if (t && t.unknown && live) {
       LAST = null;
       say(RK, askResearch(q, function () { return liveCard(t.unknown).then(function (h2) { return '<p class="lead">I haven\'t scored this token yet, so no call. Live numbers below.</p>' + h2; }); }), null, id);
@@ -1178,6 +1229,8 @@
       if (vt) { e.preventDefault(); if (!vt.disabled) vtClick(vt); return; }
       var gp = e.target.closest('[data-gp]');
       if (gp) { openGuardianPos(gp.getAttribute('data-gp')); return; }
+      var dpb = e.target.closest('[data-deep]');
+      if (dpb) { e.preventDefault(); askDeep(dpb.getAttribute('data-deep'), dpb.getAttribute('data-sym') || ''); return; }
       var q = e.target.closest('[data-q]');
       if (q) { e.preventDefault(); ask(q.getAttribute('data-q')); return; }
       var pb = e.target.closest('[data-pb]');
