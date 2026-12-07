@@ -317,6 +317,8 @@ test('design D: chat templates go after the first question, the carousel turns o
   assert.doesNotMatch(css, /#rlist\{[^}]*overscroll-behavior:contain/);
   assert.match(fs.readFileSync(path.join(dir, 'scout.js'), 'utf8'), /class="sc-div sc-jump" data-sc="jump"/);
   assert.match(html, /id="rlist"><\/div><div class="rsrc">[^]*GeckoTerminal[^]*CoinGecko API/);
+  // Agent replay counters never show a negative number on the first animation frame.
+  assert.match(fs.readFileSync(path.join(dir, 'agent.js'), 'utf8'), /Math\.min\(1, Math\.max\(0, \(t - t0\) \/ 700\)\)/);
 });
 
 test('design D: the agent action leads the verdict, and screen words stay plain', () => {

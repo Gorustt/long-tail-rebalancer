@@ -142,7 +142,7 @@
     if (REDUCED || to === 0) { el.textContent = String(to); return; }
     var t0 = performance.now();
     var tick = function (t) {
-      var k = Math.min(1, (t - t0) / 700);
+      var k = Math.min(1, Math.max(0, (t - t0) / 700));
       el.textContent = String(Math.round(to * (1 - Math.pow(1 - k, 3))));
       if (k < 1) requestAnimationFrame(tick);
     };
