@@ -181,7 +181,12 @@ export function buildResearch(mint, raw, extra) {
     { k: 'Mint', s: auth(ia.mint_authority), v: ia.mint_authority === 'no' ? 'revoked' : ia.mint_authority === 'yes' ? 'not revoked' : null },
     { k: 'Freeze', s: auth(ia.freeze_authority), v: ia.freeze_authority === 'no' ? 'revoked' : ia.freeze_authority === 'yes' ? 'not revoked' : null },
     { k: 'LP locked or burned', s: locked === null ? 'na' : locked >= 90 ? 'pass' : 'fail', v: locked === null ? null : round(locked, 0) + '%' },
-    { k: 'Copycat', s: e.others === undefined || e.others === null ? 'na' : e.others > 0 ? 'fail' : 'pass', v: e.others > 0 ? e.others + ' other token' + (e.others > 1 ? 's use' : ' uses') + ' this name' : e.others === 0 ? 'no other token with this name' : null },
+    // Same-name tokens alone don't make this one a copy: the busiest by 24h volume is
+    // treated as the original (a copy can fake liquidity, rarely volume).
+    { k: 'Copycat', s: e.others === undefined || e.others === null ? 'na' : e.others === 0 || e.copyTop === true ? 'pass' : e.copyTop === false ? 'fail' : 'na',
+      v: e.others === undefined || e.others === null ? null : e.others === 0 ? 'no other token with this name'
+        : e.copyTop === true ? 'busiest of ' + (e.others + 1) + ' tokens with this name'
+        : e.copyTop === false ? 'a busier token uses this name' : e.others + ' other token' + (e.others > 1 ? 's use' : ' uses') + ' this name' },
     { k: 'Honeypot check', s: !sell ? 'na' : sell.noRoute ? 'fail' : sell.impactPct !== null && sell.impactPct < 5 ? 'pass' : sell.impactPct !== null ? 'fail' : 'na', v: !sell ? null : sell.noRoute ? 'no sell route' : sell.impactPct !== null ? 'selling $' + sell.usd + ' loses ' + sell.impactPct + '%' : null },
     { k: 'Top holder', s: bonding || holders.top === null ? 'na' : holders.top > 10 ? 'fail' : 'pass', v: bonding || holders.top === null ? null : holders.top + '% of supply' },
   ];
@@ -195,6 +200,7 @@ export function buildResearch(mint, raw, extra) {
     img: !hidden && a.image_url && /^https:\/\//.test(a.image_url) ? a.image_url : null,
     by: e.by || 'ca',
     others: e.others ?? null,
+    copyTop: e.copyTop ?? null,
     dex,
     price,
     mc: mc ?? n(a.fdv_usd),
@@ -238,8 +244,10 @@ export function researchFacts(r) {
 
 /** How the AI writes a research answer: one verdict sentence, then two or three reasons. */
 export const RESEARCH_STYLE =
-  'Style: always answer in English. Write the first line as one sentence that states Guardian\'s verdict word exactly as given ' +
-  '(for a token Guardian has not scored, the verdict is Not enough data) and the one number that matters most. Then write two or ' +
+  'Style: always answer in English. Write the first line as one plain sentence with the token name, Guardian\'s verdict word exactly as given ' +
+  'and the one number that matters most. When the verdict is Not enough data, say that Guardian has not scored this token, then name ' +
+  'the biggest risk or strength the facts show (for example "Guardian hasn\'t scored TripleT, so Not enough data, but its LP is 100% ' +
+  'locked."). Never start with the verdict word followed by a semicolon. Then write two or ' +
   'three lines that start with "- ", each one reason with a number from the facts, in trader words. Under 70 words in total. ' +
   'No greeting, no headings, no footer; the card under your answer shows the numbers, the checks and the sources.';
 

@@ -480,6 +480,7 @@ async function runResearch(env, mint, ip, ctx, extra) {
   const { raw, sell } = await gather(mint, one, sellQuote);
   if (!raw.token && !raw.info) return null;
   let others = extra.others;
+  let copyTop = extra.by === 'search' ? true : undefined;
   if (others === undefined) {
     // Copycat check for a pasted CA or a radar token: how many other Solana tokens use the same ticker.
     const sym = raw.token && raw.token.data && raw.token.data.attributes && raw.token.data.attributes.symbol;
@@ -487,9 +488,10 @@ async function runResearch(env, mint, ip, ctx, extra) {
       const s = await one('Name search, copycats', '/onchain/search/pools', `query=${encodeURIComponent(sym)}&network=solana&include=base_token`);
       const pick = s ? pickFromSearch(s, sym) : null;
       others = pick ? pick.mints.filter((m) => m !== mint).length : null;
+      copyTop = pick ? pick.mints[0] === mint : undefined;
     }
   }
-  return buildResearch(mint, raw, { ...extra, others, sell, calls });
+  return buildResearch(mint, raw, { ...extra, others, copyTop, sell, calls });
 }
 
 async function handleChat(req, env, ip, ctx) {
