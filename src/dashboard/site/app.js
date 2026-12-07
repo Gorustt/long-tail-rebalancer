@@ -1133,7 +1133,9 @@
     window.scrollTo(0, 0);
   }
   function fit() {
-    var h = document.querySelector('header').offsetHeight + $('tabs').offsetHeight + 12 + 20;
+    // Desktop (>= 960px): the menu is a side column, so only the header and main's padding take height.
+    var side = window.matchMedia && window.matchMedia('(min-width:960px)').matches;
+    var h = document.querySelector('header').offsetHeight + (side ? 16 + 24 : $('tabs').offsetHeight + 12 + 20);
     document.documentElement.style.setProperty('--chrome', h + 'px');
   }
   function bind() {
