@@ -151,7 +151,7 @@ details .in{padding:0 14px 12px;font-size:14px}
 .steps summary::after,.aiw summary::after,.li .t summary::after{content:''}
 /* radar: the tabs and the column titles hold still, only the list scrolls */
 /* Radar: the filters, the window chips, the column header and the attribution stay put; only the rows scroll. Guardian Scout sits below. */
-#rcard{flex:none;height:calc(100dvh - var(--chrome) - 104px);min-height:340px;display:flex;flex-direction:column;overflow:hidden}
+#rcard{flex:none;height:calc(100dvh - var(--chrome) - 200px);min-height:340px;display:flex;flex-direction:column;overflow:hidden}
 .twin{display:flex;align-items:center;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line);flex:none}
 .twin[hidden]{display:none}
 .twin span{font-size:13px;color:var(--ink3);margin-right:auto}
@@ -283,3 +283,20 @@ nav.tabs button.on .ic svg{stroke:var(--brand)}
 .vw-err{color:var(--r);font-size:14px;min-height:20px;margin:6px 0 0}
 .pc-img{display:block;width:100%;height:auto;border-radius:12px;border:1px solid var(--line);margin:12px 0 0}
 .pc .op-acts .pbtn.pri{margin-top:0;width:auto}
+
+/* Home intro (redesign Dec 8): what Guardian is, how it works, three numbers. */
+.intro{padding:14px;display:flex;flex-direction:column;gap:12px}
+.intro-t{margin:0;font-size:15px;line-height:1.45}
+.intro-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.intro-steps li{background:var(--card2);border-radius:10px;padding:7px 4px;text-align:center;font-size:13px;font-weight:700}
+.intro-steps small{display:block;font-size:11px;font-weight:400;color:var(--ink3)}
+.intro-kpi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.intro-kpi button{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:var(--card2);border:0;border-radius:12px;padding:10px;min-height:44px}
+.intro-kpi small{font-size:12px;color:var(--ink3)}
+.intro-kpi b{font-family:Lexend,var(--sans);font-size:21px;line-height:1.2}
+.intro-kpi span{font-size:12px;color:var(--ink3)}
+.intro-kpi span.dn{color:var(--r)}.intro-kpi span.up{color:var(--g)}
+#v-agent .intro{margin-bottom:12px}
+#v-radar>.vtitle h2{margin:0 0 8px}
+#rseg{margin-bottom:10px}
+#filters[hidden],#rcard[hidden],#scout-root[hidden]{display:none}

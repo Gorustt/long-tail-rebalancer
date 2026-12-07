@@ -51,7 +51,7 @@
   /* ---------------- shell ---------------- */
 
   function shell() {
-    return '<div class="vtitle"><h2>Agent</h2><p class="sub">What Guardian does every 15 minutes, the rules it follows, and every decision it made. Paper money only.</p></div>' +
+    return '<div class="vtitle"><h2>What Guardian did</h2><p class="sub">Every 15 minutes Guardian runs one cycle. Watch the last one, see the rules it follows, and every decision it made. Paper money only.</p></div>' +
       '<div class="ag-seg" role="tablist" aria-label="Agent pages">' +
       ['run:Running', 'strat:Strategies', 'hist:History'].map(function (t) {
         var k = t.split(':');

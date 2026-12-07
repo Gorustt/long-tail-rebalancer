@@ -275,7 +275,7 @@
         '<div class="tr"><b class="mono">' + esc(amountText(acct.cash[asset], asset).replace(' ' + asset, '')) + '</b><small class="mono">' + usd(v) + '</small></div></div>';
     };
     return '<div class="card pad vw">' +
-      '<div class="vw-top"><div><b>Guardian wallet</b><small>Created with your account · this device</small></div>' +
+      '<div class="vw-top"><div><b>Your paper buys</b><small>Created with your account · this device only · separate from Guardian\'s practice wallet</small></div>' +
       '<button type="button" class="vw-copy mono" data-vt="copy" aria-label="Copy Guardian wallet address">' + esc(short(acct.address)) + ' <span aria-hidden="true">⧉</span></button></div>' +
       '<div class="foot big-l">Balance · paper money</div><div class="tv mono">' + usd(tot) + '</div>' +
       '<div class="vw-acts"><button type="button" class="pbtn pri" data-vt="deposit">Deposit</button><button type="button" class="pbtn" data-vt="withdraw">Withdraw</button><button type="button" class="pbtn" data-vt="history">History</button></div>' +

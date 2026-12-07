@@ -31,7 +31,7 @@
   try { TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch (e) { TZ = 'UTC'; }
   var TXT = window.GuardianText;
 
-  var S = { mode: null, base: null, meta: null, bridge: null, cache: {}, preset: store('preset') || 'balanced', view: 'home', rf: 'trend', tw: 'h24' };
+  var S = { mode: null, base: null, meta: null, bridge: null, cache: {}, preset: store('preset') || 'balanced', view: 'agent', rf: 'trend', rs: 'trend', tw: 'h24' };
   if (PRESETS.indexOf(S.preset) < 0) S.preset = 'balanced';
   /* The model every view draws from, built once per load from the real files. */
   var D = { T: [], by: {}, feed: [], alerts: [], pf: null, act: null, raw: {} };
@@ -720,6 +720,12 @@
     $('ps1').textContent = 'Rugs avoided ' + (isNum(ra) ? ra : '—');
     $('ps1').title = 'Tokens I refused that rugged within 6 hours, plus tokens I sold before they rugged';
     $('ps2').textContent = 'Blocked today ' + (D.act ? D.act.blocked : '—');
+    // Home: the same three numbers, big.
+    $('kp1').textContent = dollars(g.equityUsd);
+    $('kp1c').textContent = pct(g.changePct);
+    $('kp1c').className = 'mono ' + (g.changePct < 0 ? 'dn' : 'up');
+    $('kp2').textContent = isNum(ra) ? ra : '—';
+    $('kp3').textContent = D.act ? D.act.blocked : '—';
     var cl = g.closed.slice().sort(function (a, b) { return Date.parse(a.at) - Date.parse(b.at); }), pts = [start], acc = start;
     cl.forEach(function (c) { acc += c.pnlUsd; pts.push(acc); });
     pts.push(g.equityUsd);
@@ -1052,6 +1058,15 @@
     ['home', 'radar', 'agent', 'watch'].forEach(function (x) { $('v-' + x).className = 'view' + (x === v ? ' on' : ''); });
     window.scrollTo(0, 0);
   }
+  // Radar: Trending and Scout picks are two lists, one shown at a time.
+  function rlist(k) {
+    S.rs = k;
+    [].forEach.call($('rseg').children, function (b) { var on = b.getAttribute('data-r') === k; b.className = on ? 'on' : ''; b.setAttribute('aria-selected', String(on)); });
+    $('filters').hidden = k !== 'trend';
+    $('rcard').hidden = k !== 'trend';
+    $('scout-root').hidden = k !== 'scout';
+    window.scrollTo(0, 0);
+  }
   function fit() {
     var h = document.querySelector('header').offsetHeight + $('tabs').offsetHeight + 12 + 20;
     document.documentElement.style.setProperty('--chrome', h + 'px');
@@ -1070,6 +1085,7 @@
       radar(); $('rlist').scrollTop = 0;
     });
     $('pseg').addEventListener('click', function (e) { var b = e.target.closest('[data-s]'); if (b) seg(b.getAttribute('data-s')); });
+    $('rseg').addEventListener('click', function (e) { var b = e.target.closest('[data-r]'); if (b) rlist(b.getAttribute('data-r')); });
     document.addEventListener('input', function (e) {
       if (!e.target || e.target.id !== 'vw-amt') return;
       VT.text = e.target.value;
