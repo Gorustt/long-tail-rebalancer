@@ -170,8 +170,8 @@ export function findings(r, d, xc) {
   const push = (side, area, text, src, short) => out.push({ side, area, text, src, conf: conf(area, short) });
   const f24 = (r.flow && r.flow.h24) || {};
   const h24 = r.chg && n(r.chg.h24);
-  if (h24 !== null && h24 >= 20) push('bull', 'price', `Up ${h24}% in 24h.`, 'Pool');
-  if (h24 !== null && h24 <= -20) push('bear', 'price', `Down ${h24}% in 24h.`, 'Pool');
+  if (h24 !== null && h24 >= 20) push('bull', 'price', `Up ${round(h24, 1)}% in 24h.`, 'Pool');
+  if (h24 !== null && h24 <= -20) push('bear', 'price', `Down ${round(h24, 1)}% in 24h.`, 'Pool');
   if (n(f24.buyers) !== null && n(f24.sellers) !== null && f24.buyers + f24.sellers >= 20) {
     const share = round((f24.buyers / (f24.buyers + f24.sellers)) * 100, 0);
     if (share >= 55) push('bull', 'flow', `More buyers than sellers in 24h: ${f24.buyers} vs ${f24.sellers}.`, 'Pool');

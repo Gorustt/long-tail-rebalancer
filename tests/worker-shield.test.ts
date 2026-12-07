@@ -82,7 +82,12 @@ test('shield: same answers as the engine on many inputs', async () => {
 test('shield: a live token check reads the same inputs the radar uses', async () => {
   const sh = await load(pathToFileURL(path.join(process.cwd(), 'worker', 'shield.mjs')).href);
   const r = { liq: 1050000, ageH: 17000, holders: { count: 68850, chg7d: 0.4, top: 3.1, top10: 27.5, bonding: false } };
-  const raw = { info: { data: { attributes: { mint_authority: 'no', freeze_authority: 'no', is_honeypot: 'no' } } }, pool: { data: { attributes: { locked_liquidity_percentage: 100 } } } };
+  const raw = {
+    info: { data: { attributes: { mint_authority: 'no', freeze_authority: 'no', is_honeypot: 'no' } } },
+    pool: { data: { attributes: { locked_liquidity_percentage: 100 } } },
+    token: { included: [{ type: 'pool', attributes: { address: 'P', reserve_in_usd: '1590000' } }] },
+    topHolders: { data: { attributes: { holders: [{ address: 'P', percentage: '40' }, { address: 'A', percentage: '5.8' }, { address: 'B', percentage: '3' }] } } },
+  };
   const trades = { data: [{ attributes: { kind: 'buy', tx_from_address: 'a' } }, { attributes: { kind: 'buy', tx_from_address: 'b' } }, { attributes: { kind: 'sell', tx_from_address: 'c' } }] };
   const c = sh.shieldCheck(r, raw, trades, false);
   assert.equal(c.version, 'p3-v1');
@@ -96,4 +101,21 @@ test('shield: a live token check reads the same inputs the radar uses', async ()
   assert.deepEqual(bad.dangers, ['mintAuthorityActive']);
   assert.equal(sh.inTrending({ data: [{ relationships: { base_token: { data: { id: 'solana_X' } } } }] }, 'X'), true);
   assert.equal(sh.inTrending({ data: [] }, 'X'), null);
+});
+
+test('shield: the holder exclusions and the primary pool follow the engine', async () => {
+  const sh = await load(pathToFileURL(path.join(process.cwd(), 'worker', 'shield.mjs')).href);
+  const sf = dist('src/intelligence/safety.js');
+  assert.deepEqual([...sh.HOLDER_EXCLUSIONS].sort(), [...sf.POOL_PROGRAM_HOLDER_EXCLUSIONS].sort());
+  const raw = {
+    token: { included: [{ type: 'pool', attributes: { address: 'P1', reserve_in_usd: '1000' } }, { type: 'pool', attributes: { address: 'P2', reserve_in_usd: '5000' } }] },
+    topHolders: { data: { attributes: { holders: [
+      { address: 'P1', percentage: '60' }, { address: '11111111111111111111111111111111', percentage: '10' },
+      { address: 'V', label: 'Raydium LP', percentage: '9' }, { address: 'A', percentage: '8.5' }, { address: 'B', percentage: '2' },
+    ] } } },
+  };
+  const ei = sh.engineInputs(raw);
+  assert.equal(ei.primaryReserveUsd, 5000);
+  assert.equal(ei.topHolderPct, 8.5);
+  assert.equal(ei.top10Pct, 10.5);
 });

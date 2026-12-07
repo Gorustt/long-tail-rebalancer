@@ -204,6 +204,32 @@ export function presetVerdicts(safety, opportunity, cfg = RADAR_CFG) {
 /* ---------- the on-demand run ---------- */
 
 const num = (x) => (x === null || x === undefined || x === '' || !isFinite(Number(x)) ? null : Number(x));
+
+/** The engine's holder exclusions (src/intelligence/safety.ts POOL_PROGRAM_HOLDER_EXCLUSIONS): burn, token and pool programs. */
+export const HOLDER_EXCLUSIONS = new Set(['11111111111111111111111111111111', 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA', 'CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C',
+  '675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8', 'GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL', '5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1', 'pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA',
+  'LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo', 'cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG', 'Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB', '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P']);
+
+/**
+ * The engine's liquidity and holder inputs from the live reads: the primary pool is the one with the
+ * biggest reserve (same-pool rule), and top holders leave out the programs above, the token's pools
+ * (the pump.fun curve included) and wallets CoinGecko labels as LP, pool, curve, burn or lock
+ * (the engine reads pool vaults over RPC; the labels stand in for that here).
+ */
+export function engineInputs(raw) {
+  const pools = (((raw.token || {}).included) || []).filter((x) => x && x.type === 'pool' && x.attributes);
+  let primary = null;
+  for (const p of pools) { const v = num(p.attributes.reserve_in_usd); if (v !== null && v > 0 && (!primary || v > primary.v)) primary = { v, addr: p.attributes.address }; }
+  const skip = new Set([...HOLDER_EXCLUSIONS, ...pools.map((p) => p.attributes.address).filter(Boolean)]);
+  const rows = ((((raw.topHolders || {}).data || {}).attributes || {}).holders) || [];
+  const real = (Array.isArray(rows) ? rows : []).filter((h) => h && !skip.has(h.address) && !(h.label && /lp|pool|bonding|curve|burn|lock/i.test(h.label)));
+  const pct = real.map((h) => num(h.percentage)).filter((x) => x !== null);
+  return {
+    primaryReserveUsd: primary ? primary.v : null,
+    topHolderPct: pct.length ? Math.max(...pct) : null,
+    top10Pct: pct.length ? Math.round(pct.slice(0, 10).reduce((a, b) => a + b, 0) * 10000) / 10000 : null,
+  };
+}
 const yesNo = (x) => (x === 'yes' ? true : x === 'no' ? false : null);
 
 /**
@@ -222,12 +248,14 @@ export function shieldCheck(r, raw, trades, trending) {
   // LP: like the engine, only "locked or burned" is ever set from data (CoinGecko's lock reading at 99% or more);
   // anything else stays unknown, never guessed.
   const locked = num(pa.locked_liquidity_percentage);
+  const ei = engineInputs(raw);
   const safetyInput = {
     mintAuthorityActive: yesNo(ia.mint_authority),
     freezeAuthorityActive: yesNo(ia.freeze_authority),
-    totalReserveUsd: bonding ? null : num(r.liq),
-    topHolderPctExclPoolBurn: bonding || !r.holders ? null : num(r.holders.top),
-    top10Pct: bonding || !r.holders ? null : num(r.holders.top10),
+    // Like the engine: a bonding curve has no AMM pool, so "thin liquidity" does not apply to it.
+    totalReserveUsd: bonding ? null : ei.primaryReserveUsd,
+    topHolderPctExclPoolBurn: ei.topHolderPct,
+    top10Pct: ei.top10Pct,
     lpCreatorHeldUnlocked: locked !== null && locked >= 99 ? false : null,
   };
   // The first-5-minutes buyer read only exists for tokens Guardian saw at launch.

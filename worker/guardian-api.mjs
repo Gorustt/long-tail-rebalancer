@@ -536,7 +536,8 @@ export function staleNote(radarAt, t, research) {
 
 /** The facts for Guardian's on-demand check of a token its radar hasn't scored. */
 export function checkFacts(c, preset) {
-  const rs = (x) => String(x || '').replace(/Opportunity/g, 'Upside');
+  // Whole numbers, as on the card: "Upside 42.2 (confidence 65) < 60" reads "Upside 42 (confidence 65%), needs 60".
+  const rs = (x) => String(x || '').replace(/Opportunity/g, 'Upside').replace(/\d+\.\d+/g, (m) => String(Math.round(Number(m)))).replace(/\(confidence (\d+)\)/g, '(confidence $1%)').replace(/ < /g, ', needs ');
   const v = verdictWord(c, preset);
   return [
     `Guardian's check now (the radar's locked rules ${c.version}, run just now on live CoinGecko data, read only, not logged):`,
