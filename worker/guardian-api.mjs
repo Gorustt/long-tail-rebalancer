@@ -569,6 +569,8 @@ async function handleChat(req, env, ip, ctx) {
     research = await runResearch(env, target.mint, ip, ctx, { by: target.by, others: target.others, sym: target.sym, name: target.name }).catch(() => null);
     if (research) research.calls = searched.concat(research.calls);
   }
+  // One Top 10 everywhere: Guardian's locked count (pools, curve, burn and lockers left out) wins over the quick live read.
+  if (research && research.holders && t && num(t.top10Pct)) research.holders.top10 = Math.round(t.top10Pct * 10) / 10;
   if (target) {
     verdict = t ? verdictWord(t, preset) : 'Not enough data';
     const [pf, watch, exitcheck] = await extra(['portfolio', 'watch', 'exitcheck']);
