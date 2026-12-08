@@ -1232,6 +1232,44 @@
     }
     return md(b.answer) + aiNote(b);
   }
+  function renderAskPreview(b, question) {
+    var lines = String(b.answer || '').split('\n');
+    var result = '<p class="lead">' + esc(lines.shift()) + '</p>' + lines.filter(Boolean).map(function (x) {
+      return '<p>' + esc(x) + '</p>';
+    }).join('');
+    // A token choice is a new read. Keep the original intent; don't search only the ticker again.
+    var subject = b.plan && b.plan.subjects && b.plan.subjects[b.candidateIndex];
+    var index = subject ? question.toLowerCase().indexOf(subject.toLowerCase()) : -1;
+    (Array.isArray(b.candidates) ? b.candidates : []).slice(0, 5).forEach(function (c) {
+      var ref = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(c.mint || '') ? c.mint :
+        /^[a-z0-9][a-z0-9-]{0,95}$/.test(c.id || '') ? 'cg:' + c.id : null;
+      if (!ref) return;
+      var next = index < 0 ? ref : question.slice(0, index) + ref + question.slice(index + subject.length);
+      result += '<button type="button" class="lnk ask-mint-option" data-q="' + esc(next) +
+        '" data-ask-label="' + esc('Use ' + (c.name || c.sym || ref)) + '"><strong>' +
+        esc(c.name || c.sym || ref) + '</strong><span class="foot">' + esc(ref) + '</span></button>';
+    });
+    if (Array.isArray(b.evidence) && b.evidence.length) {
+      var src = [...new Map(b.evidence.map(function (f) { return [f.source.endpoint, f.source]; })).values()];
+      result += '<details class="brief-evidence"><summary>CoinGecko sources</summary><ul>' + src.map(function (f) {
+        var href = /^https:\/\/www\.(coingecko\.com|geckoterminal\.com)\//.test(f.url) ? f.url : 'https://www.coingecko.com/en/api';
+        return '<li><a target="_blank" rel="noopener noreferrer" href="' + esc(href) + '">' + esc(f.endpoint) +
+          '</a> · ' + (f.cached ? 'Cache read ' : 'Retrieved ') + esc(f.retrievedAt) + '</li>';
+      }).join('') + '</ul></details>';
+    }
+    return result;
+  }
+  async function askAiPreview(q) {
+    try {
+      var r = await fetch((S.bridge.local ? '' : API) + '/api/ask-v2', {method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({question:q}),signal:AbortSignal.timeout(25000)});
+      var b = await r.json();
+      if (r.status === 404) return '<p>Ask v2 is not enabled on this backend.</p>';
+      if (r.status === 429) return '<p>Too many requests. Try again in a minute.</p>';
+      if (!r.ok || !b.answer) throw new Error('Ask unavailable');
+      return renderAskPreview(b,q);
+    } catch (e) { return '<p>Ask could not fetch an answer. No conclusion was made.</p>'; }
+  }
   function askAi(q) {
     return bridgeChat(q).then(renderAsk, function () {
       LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null;
@@ -1270,6 +1308,10 @@
     var activityShortcut = /^(?:what did you buy today|what did you do today)[?.!]*$/i.test(q);
     if (trendShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Saved CoinGecko trends'], trendAnswer(false), 'gen', false); return; }
     if (activityShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Guardian practice activity'], activityAnswer(false), 'agent', false); return; }
+    if (S.bridge && S.bridge.chat && new URLSearchParams(location.search).get('ask') === 'v2') {
+      say(['Understand the question', 'Verify the asset', 'Check evidence'], askAiPreview(q), null, false);
+      return;
+    }
     if (S.bridge && S.bridge.chat) {
       // The Worker resolves names and intent before the wallet or any generic answer.
       say(['Resolve the question and check available evidence'], askAi(q), null, false);

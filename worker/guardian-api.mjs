@@ -1,3 +1,5 @@
+import { ask as askV2, intents as askV2Intents } from './ask-v2.mjs';
+import { selectExitPool } from './exit-evidence.mjs';
 /**
  * Guardian public demo bridge (P0-8): a small Cloudflare Worker.
  *
@@ -1456,6 +1458,182 @@ async function handleChat(req, env, ip, ctx) {
 
 /* ---------- entry ---------- */
 
+async function handleAskV2(req, env, ip, ctx) {
+  if (env.ASK_V2_PREVIEW !== '1') return json({error:'NOT_FOUND'},404);
+  let body;
+  try {
+    const raw=await req.text();
+    if(raw.length>2200) return json({error:'TOO_LARGE'},413);
+    body=JSON.parse(raw);
+  } catch { return json({error:'BAD_JSON'},400); }
+  if(!(await allowed(env.CHAT_LIMITER,mem.hits,'chat:'+ip,6)))
+    return json({error:'CHAT_RATE_LIMITED'},429);
+  const read=async(path,params={},internal=false)=>{
+    const route=cgRoute(path,new URLSearchParams(params),{internal});
+    const r=env.COINGECKO_API_KEY&&!route.error && await cgFetch(env,route,'research:'+ip,ctx,4500).catch(()=>null);
+    if(r?.status===404 && path.startsWith(NET+'/tokens/') && !path.slice((NET+'/tokens/').length).includes('/')) return {data:null,source:null};
+    if(!r?.ok) throw Error('data_unavailable');
+    const data=await r.json();
+    const sol=path.match(/^\/onchain\/networks\/solana\/(tokens|pools)\/([1-9A-HJ-NP-Za-km-z]{32,44})(?:\/|$)/);
+    const url=sol?'https://www.geckoterminal.com/solana/'+sol[1]+'/'+sol[2]:'https://www.coingecko.com/en/api';
+    return {data,source:{url,endpoint:path,retrievedAt:new Date().toISOString(),cached:r.headers.get('x-guardian-cache')==='hit'}};
+  };
+  const model=async question=>{
+    if(!env.CHAT_API_KEY) return null;
+    const count=await chatCount(env);
+    if(count.n>=Number(env.CHAT_DAILY_LIMIT||300)) return null;
+    const bump=count.bump();
+    if(ctx?.waitUntil)ctx.waitUntil(bump);else await bump;
+    const base=String(env.CHAT_API_BASE_URL||'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/,'');
+    const r=await timed(base+'/chat/completions',{
+      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+env.CHAT_API_KEY},
+      body:JSON.stringify({model:env.CHAT_MODEL||'gemini-3.1-flash-lite',temperature:0,max_tokens:180,
+        response_format:{type:'json_schema',json_schema:{name:'ask_intent',strict:true,schema:{
+          type:'object',additionalProperties:false,required:['intent','subjects'],
+          properties:{intent:{type:'string',enum:askV2Intents},subjects:{type:'array',maxItems:2,items:{type:'string'}}}}}},
+        messages:[{role:'system',content:'Classify the question; copy only literal token names, tickers, or mints from user text into subjects, without a $ prefix. No invented identities. Ordinary check means overview, price cause means movement.'},{role:'user',content:question}]})},6000);
+    if(!r?.ok) return null;
+    const completion=(await r.json())?.choices?.[0];
+    return completion?.finish_reason==='stop'?JSON.parse(completion.message.content):null;
+  };
+  const resolve=async(subject,chain)=>{
+    if(validChatAddress(subject)) {
+      const {data}=await read(NET+'/tokens/'+subject);
+      const a=data?.data?.attributes;
+      return a?.address===subject ? {status:'verified',entity:{id:subject,mint:subject,name:safeName(a.name)||subject}}:{status:'not_found'};
+    }
+    const index=await readAssetCatalog(env,ip,ctx);
+    if(subject.startsWith('cg:')){
+      if(!index) throw Error('catalog_unavailable');
+      const row=index.ids.get(subject.slice(3));
+      return row?{status:'verified',entity:{...row,mint:null}}:{status:'not_found'};
+    }
+    const catalog=lookupAsset(index,subject,{solana:chain==='solana'});
+    if(catalog.total>1)return {status:'ambiguous',candidates:catalog.options};
+    if(catalog.total===1)return {status:'verified',entity:catalog.options[0]};
+    const {data}=await read('/onchain/search/pools',{query:subject,network:'solana',include:'base_token,quote_token'});
+    if(!Array.isArray(data?.data))throw Error('invalid_search');
+    const found=pickFromSearch(data,subject);
+    if(!found){if(!index&&chain!=='solana')throw Error('catalog_unavailable');return {status:'not_found'};}
+    if(found.others)return {status:'ambiguous',candidates:found.options};
+    return {status:'verified',entity:{id:found.mint,mint:found.mint,name:found.name||found.sym||subject}};
+  };
+  const research=async(plan,entities,question)=>{
+    const facts=[],gaps=[];
+    await Promise.all(entities.map(async e=>{
+      try {
+        const pools=()=>read(NET+'/tokens/'+e.mint+'/pools',{include:'base_token,quote_token',page:'1'});
+        const add=(text,r)=>facts.push({text,source:r.source});
+        if(plan.intent==='risk'||plan.intent==='entry'){
+          if(!e.mint){gaps.push('Data otoritas dan holder tersedia hanya untuk token Solana yang cocok.');return;}
+          const [info,p]=await Promise.all([read(NET+'/tokens/'+e.mint+'/info').catch(()=>null),pools().catch(()=>null)]);
+          const risk=buildBuyRisk(e.mint,info?.data,p?.data);
+          const holder=buildHolderConcentration(e.mint,info?.data);
+          const local={
+            supply:['CoinGecko melaporkan token baru masih bisa dicetak.','CoinGecko melaporkan izin mencetak token baru sudah dinonaktifkan.'],
+            freeze:['CoinGecko melaporkan akun token masih bisa dibekukan.','CoinGecko melaporkan izin membekukan akun token sudah dinonaktifkan.'],
+            'sell-restriction':['CoinGecko menandai kemungkinan pembatasan jual. Ini bukan hasil uji jual.','CoinGecko tidak menandai pembatasan jual. Itu bukan bukti token bisa dijual.'],
+          };
+          for(const c of risk.checks) {
+            if(c.state==='unknown') gaps.push(c.name);
+            else add(local[c.key][c.state==='flag'?0:1],info);
+          }
+          if(holder.top10Pct!==null) add('CoinGecko mencatat '+holder.top10Pct+'% pada 10 alamat terbesar'+
+            (holder.sourceAt?' (snapshot '+holder.sourceAt+')':' (waktu snapshot tidak diketahui)')+
+            '. Ini alamat, bukan jumlah pemilik; pool dan kustodian bisa ikut terhitung.',info);
+          else gaps.push('porsi 10 alamat terbesar');
+          if(risk.pool) add('Cadangan pool yang dicek: $'+risk.pool.liquidity.toLocaleString('en-US')+
+            '. Ini bukan jumlah yang bisa dijual.',p);
+          else gaps.push('cadangan pool');
+          if(plan.intent==='entry') gaps.push('Penilaian entry simulasi belum tersedia di jalur baru; cek ini tidak menentukan layak beli.');
+          return;
+        }
+        if(plan.intent==='exit'){
+          if(!e.mint){gaps.push('Sampel jual hanya tersedia untuk pool Solana yang terverifikasi.');return;}
+          if(plan.window){gaps.push('Cek jual ini hanya mendukung sampel swap terbaru, bukan interval historis pilihan.');return;}
+          const intent=exitIntent(question);
+          if(intent?.invalidSize||(!intent?.size&&/\d/.test(question.replace(e.mint,'')))){
+            gaps.push('Tulis ukuran posisi dalam USD, misalnya: Bisa jual $500 BONK?');return;
+          }
+          const p=await pools(), pool=selectExitPools(p.data,e.mint)[0];
+          if(!pool){gaps.push('pool dengan cadangan terverifikasi');return;}
+          add('Cadangan pool yang dicek: $'+pool.liquidity.toLocaleString('en-US')+
+            '. Cadangan bukan jumlah yang bisa dijual, dan swap historis bukan kuotasi saat ini.',p);
+          try {
+            const t=await read(NET+'/pools/'+pool.address+'/trades');
+            const sample=verifiedTradeSample(t.data,pool);
+            if(!sample||!sample.rows.length){gaps.push('swap jual yang bisa diverifikasi');return;}
+            const result=buildExitEvidence({size:intent?.size??null},pool,sample);
+            add((result.examples.length?'Contoh jual dalam sampel: '+result.examples.map(x=>'$'+x.usd+' pada '+x.at).join('; '):
+              'Tidak ada contoh jual sebanding dalam sampel ini')+
+              '. Sampel mencakup '+sample.rows.length+' swap terverifikasi; bukan seluruh pasar.'+
+              (intent?.size?' Band pembanding: ±25% dari $'+intent.size+'.':''),t);
+          } catch {gaps.push('riwayat swap pool');}
+          return;
+        }
+        if((plan.intent==='price'||plan.intent==='compare')&&['7d','30d'].includes(plan.window)){
+          const days=Number(plan.window.slice(0,-1));
+          let r,h,scope;
+          if(e.mint){
+            const p=await pools(),pool=selectExitPools(p.data,e.mint)[0];
+            if(!pool){gaps.push('pool USD yang terverifikasi untuk '+e.name);return;}
+            const row=p.data.data.find(x=>x?.attributes?.address===pool.address);
+            const side=row?.relationships?.base_token?.data?.id==='solana_'+e.mint?'base':'quote';
+            r=await read(NET+'/pools/'+pool.address+'/ohlcv/day',{aggregate:'1',limit:String(days+1),currency:'usd',token:side});
+            if(r.data?.meta?.[side]?.address!==e.mint){gaps.push('identitas dari grafik '+e.name);return;}
+            const values=r.data?.data?.attributes?.ohlcv_list;
+            const prices=Array.isArray(values)?values.filter(x=>Number.isSafeInteger(x?.[0])).map(x=>[x[0]*1000+86400000,x[4]]):[];
+            h=listedHistory(e.id,e,{prices},days);
+            scope='penutupan harian dari satu pool';
+          } else {
+            r=await read('/coins/'+e.id+'/market_chart',{days:String(days)},true);
+            h=listedHistory(e.id,e,r.data,days);
+            scope='sampel harga listing global';
+          }
+          if(h?.change==null){gaps.push('histori '+e.name);return;}
+          add(e.name+' berubah '+h.change.toFixed(2)+'% dari '+new Date(h.start[0]).toISOString()+
+            ' sampai '+new Date(h.end[0]).toISOString()+' ('+scope+'). Ini rentang sampel, bukan jaminan cakupan '+days+' hari penuh.',r);
+          return;
+        }
+        if(plan.intent==='movement'){
+          if(!e.mint||!['1h','24h'].includes(plan.window||'24h')){gaps.push('cek pergerakan on-chain untuk jaringan atau periode ini');return;}
+          const frame=plan.window||'24h';
+          const r=await read(NET+'/tokens/'+e.mint+'/pools',{include:'base_token,quote_token',page:'1'});
+          const movement=buildMovement(r.data,e.mint,frame,{cached:r.source.cached,symbol:e.symbol});
+          if(!movement.rows.some(x=>x.status==='ok')){gaps.push('pool yang terverifikasi');return;}
+          facts.push({text:'Periode yang dicek: '+frame+'. '+movement.lead,source:r.source});
+          const address=movement.rows.find(x=>x.status==='ok')?.address;
+          try {
+            const t=await read(NET+'/pools/'+address+'/trades');
+            const flow=sampledTradeActivity(t.data,movement,address,{now:Date.parse(movement.at),cached:t.source.cached});
+            if(flow.status==='sample') facts.push({text:flow.lead,source:t.source});
+            else gaps.push('aktivitas perdagangan yang memadai');
+          } catch { gaps.push('aktivitas perdagangan pool'); }
+          return;
+        }
+        if(!['overview','price','compare'].includes(plan.intent)
+            || (plan.window&&plan.intent!=='overview')){
+          gaps.push('cek '+plan.intent+' untuk periode ini belum tersambung');return;
+        }
+        if(e.mint) {
+          const {data,source}=await read(NET+'/tokens/'+e.mint);
+          const a=data?.data?.attributes;
+          const p=a?.price_usd;
+          if(a?.address!==e.mint||p==null||p===''||!Number.isFinite(Number(p))||Number(p)<=0){gaps.push('harga '+e.name);return;}
+          facts.push({text:e.name+': harga USD '+String(p)+'. Ini harga token, bukan kuotasi jual.',source});
+        } else {
+          const {data,source}=await read('/simple/price',{ids:e.id},true);
+          const p=data?.[e.id]?.usd;
+          if(typeof p!=='number'||!Number.isFinite(p)||p<=0){gaps.push('harga '+e.name);return;}
+          facts.push({text:e.name+': harga listing USD '+String(p)+'.',source});
+        }
+      } catch { gaps.push('data untuk '+(e.name||e.id)); }
+    }));
+    return {facts,gaps:[...new Set(gaps)]};
+  };
+  return json(await askV2(body?.question,{model,resolve,research}));
+}
+
 export default {
   async fetch(req, env, ctx) {
     const url = new URL(req.url);
@@ -1473,6 +1651,8 @@ export default {
       res = route.error ? json({ error: route.error }, 404) : await cgFetch(env, route, ip, ctx);
     } else if (url.pathname === '/api/quote' && req.method === 'GET') {
       res = await handleQuote(url, env, ip, ctx);
+    } else if (url.pathname === '/api/ask-v2' && req.method === 'POST') {
+      res = await handleAskV2(req, env, ip, ctx);
     } else if (url.pathname === '/api/chat' && req.method === 'POST') {
       res = await handleChat(req, env, ip, ctx);
     } else {
