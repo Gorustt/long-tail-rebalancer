@@ -165,7 +165,7 @@ test('worker /api/chat: answers from Guardian facts with the footer; checks inpu
   });
   try {
     const post = (b: unknown, env = ENV) => mod.default.fetch(new Request('https://w.example/api/chat', { method: 'POST', body: JSON.stringify(b), headers: { origin: ORIGIN } }), env, {});
-    const r = await post({ question: `Is ${MINT} safe?` });
+    const r = await post({ question: `Is ${MINT} a good entry?` });
     assert.equal(r.status, 200);
     const b = await r.json();
     assert.match(b.answer, /Simulation only · not financial advice · Data by CoinGecko API$/);

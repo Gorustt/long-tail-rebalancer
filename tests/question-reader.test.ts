@@ -23,11 +23,13 @@ test('reader: only non-English questions go to Gemini first', async () => {
 test('reader: the router command is built in code from a verified token word', async () => {
   const q = await Q();
   assert.equal(q.canonicalQuestion({ intent: 'activity', token: 'MIHAO', window: '1h' }, 'MIHAO naik karena banyak yang beli?'), 'Check 1h trade activity for $MIHAO');
-  assert.equal(q.canonicalQuestion({ intent: 'check', token: 'troll' }, 'Tolong cek koin troll'), 'Is $troll a good entry right now?');
+  assert.equal(q.canonicalQuestion({ intent: 'overview', token: 'troll' }, 'Tolong cek koin troll'), 'Check $troll');
+  assert.equal(q.canonicalQuestion({ intent: 'check', token: 'troll' }, 'Tolong cek koin troll'), 'Check $troll', 'the old intent name is an overview');
+  assert.equal(q.canonicalQuestion({ intent: 'entry', token: 'BONK' }, 'BONK layak dibeli sekarang?'), 'Is $BONK a good entry right now?');
   assert.equal(q.canonicalQuestion({ intent: 'movement', token: 'BONK', window: '24h' }, 'Kenapa harga BONK turun hari ini?'), 'Check 24h price move for $BONK');
-  assert.equal(q.canonicalQuestion({ intent: 'check', token: '$TROLL' }, '$TROLL masih aman?'), 'Is $TROLL a good entry right now?');
+  assert.equal(q.canonicalQuestion({ intent: 'risk', token: '$TROLL' }, '$TROLL masih aman?'), 'Buy risk check for $TROLL');
   assert.equal(q.canonicalQuestion({ intent: 'exit', token: 'WIF', usd: 500 }, 'bisa jual $500 WIF?'), 'Exit check for $WIF $500');
-  assert.equal(q.canonicalQuestion({ intent: 'check', token: null }, 'cek ' + CA + ' dong', [CA]), `Is ${CA} a good entry right now?`);
+  assert.equal(q.canonicalQuestion({ intent: 'overview', token: null }, 'cek ' + CA + ' dong', [CA]), `Check ${CA}`);
   assert.equal(q.canonicalQuestion({ intent: 'holder_change', token: 'SATINU' }, 'holder SATINU banyak yang keluar?'), 'Check holder count for $SATINU');
   // A normal word, a token not in the question, an invented amount or "other" never become a command.
   assert.equal(q.canonicalQuestion({ intent: 'check', token: 'tolong' }, 'Tolong cek koin troll'), null);

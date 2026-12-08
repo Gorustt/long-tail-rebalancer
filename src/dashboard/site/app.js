@@ -178,6 +178,7 @@
     } else if (!LAST && typeof LAST_MARKET_PAIR !== 'undefined' && LAST_MARKET_PAIR) {
       body.marketPairContext = LAST_MARKET_PAIR;
     }
+    if (!deepMint && typeof LAST_CANDS !== 'undefined' && LAST_CANDS && Date.now() - LAST_CANDS.at < 15 * 60000) body.candidates = LAST_CANDS.mints;
     return body;
   }
   function bridgeChat(q, deepMint) {
@@ -333,6 +334,8 @@
   }
 
   /* ---------- chat ---------- */
+  // The candidate list on screen, so "yang kedua gimana?" / "the second one" can pick from it (15 min).
+  var LAST_CANDS = null;
   var LAST = null, LAST_MOVE = null, LAST_MARKET = null, LAST_MARKET_DAYS = null, LAST_MARKET_PAIR = null, LAST_POOL_HOURS = null, LAST_EXIT = null, ASK_PENDING = false;
   function exactAskMints(q) {
     return Array.from(new Set(Array.from(q.matchAll(/(?:^|[^A-Za-z0-9])([1-9A-HJ-NP-Za-km-z]{32,44})(?![A-Za-z0-9])/g), function (m) { return m[1]; })));
@@ -453,10 +456,12 @@
   function researchAnswer(b, t) {
     var r = b.research, f = r.flow || {}, hd = r.holders || {}, c = r.chart, tr = r.traders;
     var tok = { sym: r.sym, img: r.img, mint: r.mint };
-    var ck = !t && r.check ? r.check : null;
+    // An overview answer ("cek X", a bare address) carries no entry call: no pill, no Safety/Upside verdict.
+    var ov = b.overview === true;
+    var ck = !t && !ov && r.check ? r.check : null;
     var VC = { 'Entry OK': 'Pass', 'Wait': 'Wait', 'Avoid': 'Avoid', 'Not enough data': 'Nod' };
     var sv = VC[b.verdict] ? { v: b.verdict, cls: VC[b.verdict] } : { v: 'Not enough data', cls: 'Nod' };
-    var head = '<div class="row">' + avatar(tok) + '<div class="grow"><div class="big">' + esc(nameOf(tok)) + (masked(r.sym) ? ' <span class="foot">name hidden</span>' : '') + '</div><div class="foot mono">' + esc(short(r.mint)) + ' · ' + age(r.ageH) + (r.dex ? ' · ' + esc(r.dex) : '') + (t && isNum(t.rank) ? ' · #' + t.rank + ' trending' : '') + '</div></div><span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span></div>';
+    var head = '<div class="row">' + avatar(tok) + '<div class="grow"><div class="big">' + esc(nameOf(tok)) + (masked(r.sym) ? ' <span class="foot">name hidden</span>' : '') + '</div><div class="foot mono">' + esc(short(r.mint)) + ' · ' + age(r.ageH) + (r.dex ? ' · ' + esc(r.dex) : '') + (t && isNum(t.rank) ? ' · #' + t.rank + ' trending' : '') + '</div></div>' + (ov ? '' : '<span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span>') + '</div>';
     var top = '';
     if (r.practicePosition && t && t.gone) top = '<div class="gone">' + esc(t.gone) + '. I no longer hold it.</div>';
     else if (r.practicePosition && t && t.watch && t.watch.level === 'EXIT') top = '<div class="gone">Saved practice Watch alert: ' + esc(minus(((t.watch.signals || [])[0] || {}).detail || '')) + '</div>';
@@ -484,7 +489,7 @@
         tile('Upside', Math.round(ck.opportunity) + '<small class="cf">' + cf(ck.opportunityConfidence) + '</small>') + '</div>' +
         '<p>' + esc(need) + '</p>' +
         '<p class="foot">Guardian ran its own radar rules (' + esc(ck.version) + ') on CoinGecko\'s live data just now. Read only: not logged, no trade.' + (ck.notChecked && ck.notChecked.length ? ' Not checked: ' + esc(ck.notChecked.map(plainKey).join(', ')) + '.' : '') + '</p>';
-    } else if (t && isNum(t.safety)) {
+    } else if (!ov && t && isNum(t.safety)) {
       verdictSec = '<div class="tiles t2">' + tile('Safety', Math.round(t.safety)) + tile('Upside', isNum(t.up) ? Math.round(t.up) : '—') + '</div><p class="foot">From Guardian\'s radar check ' + esc(D.raw.radar ? ago(D.raw.radar.generatedAt) : '') + '.</p>';
     }
     var dp = r.deep || {}, fd = dp.findings || [];
@@ -507,7 +512,8 @@
     var how = '<details class="aiw"><summary>How Guardian checked (' + ncg + ' CoinGecko call' + (ncg === 1 ? '' : 's') + ')</summary><div class="in">' + calls.map(function (x) {
       return '<div class="bs mono"><span>' + esc(x.name) + '</span><span>' + (x.ok ? (x.cached ? 'cached' : 'ok') : 'no answer') + ' · ' + (x.ms | 0) + ' ms</span></div>';
     }).join('') + '<p class="foot">Numbers come from the checks shown here.' + '</p></div></details>';
-    var brief = researchBrief(r, t, ck, sv.v, S.preset);
+    var brief = ov ? { why: 'Live CoinGecko numbers for this token. Guardian gives an entry call only when you ask for one.', caveat: '' } : researchBrief(r, t, ck, sv.v, S.preset);
+    var entryBtn = ov && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(r.mint || '')) ? '<button type="button" class="lnk" data-q="' + esc('Is ' + r.mint + ' a good entry right now?') + '">Is it a good entry?</button>' : '';
     var reportTime = isFinite(Date.parse(r.at)) ? ' · Report ' + esc(when(r.at)) : '';
     var tokenSource = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(r.mint || ''))
       ? '<a href="https://www.geckoterminal.com/solana/tokens/' + esc(r.mint) + '" target="_blank" rel="noopener">GeckoTerminal</a>' : 'GeckoTerminal';
@@ -519,7 +525,7 @@
       return '<li>' + esc(x.text) + (link ? '<span class="foot">' + link + '</span>' : '') + '</li>';
     }).join('');
     var evidence = (selected ? rsec('Evidence selected for your question', '<ul class="why">' + selected + '</ul>') : '') +
-      rsec(ck ? 'Guardian’s check' : 'Radar check', verdictSec) + tiles +
+      (ov ? '' : rsec(ck ? 'Guardian’s check' : 'Radar check', verdictSec)) + tiles +
       (dp.on ? rsec('Early or late', early) : '') +
       rsec('What stands out', finds) + (xcs ? rsec('Data that disagrees', xcs) : '') +
       rsec('Flow', flow + trades) + rsec('Holders', holders) + rsec('Chart, last ' + (c ? c.hours : 48) + 'h', chart) + rsec('Risk checks', checks) + rsec('If Guardian held it', plan) + how + ATT +
@@ -528,7 +534,7 @@
       (b.focus || brief.why ? '<p class="brief-main">' + esc(b.focus || brief.why) + '</p>' : '') +
       (!b.focus && brief.caveat ? '<p class="brief-limit">' + esc(brief.caveat) + '</p>' : '') +
       '<p class="foot">CoinGecko API · ' + tokenSource + poolSource + reportTime + '</p>' + context + top +
-      (r.practicePosition ? '<p class="foot">' + esc(r.practicePosition) + '</p>' : '') + deepNote + deepBtn +
+      (r.practicePosition ? '<p class="foot">' + esc(r.practicePosition) + '</p>' : '') + entryBtn + deepNote + deepBtn +
       (!b.focus && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(r.mint || ''))
         ? '<button type="button" class="lnk" data-q="' + esc('Check 1h price move for ' + r.mint) + '">Check price across pools</button>' +
           '<button type="button" class="lnk" data-q="Contract price ' + esc(r.mint) + '">Quick contract price</button>' +
@@ -1195,6 +1201,7 @@
           esc(m.name || m.id) + (m.symbol ? ' (' + esc(m.symbol) + ')' : '') + ' · ' + esc(m.id) + '</button>';
       }).join('');
       var validOptions = options.slice(0, 5).filter(function (c) { return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(c.mint || '')); });
+      if (validOptions.length > 1) LAST_CANDS = { mints: validOptions.map(function (c) { return c.mint; }), at: Date.now() };
       var total = b.resolution.total, ambiguity = code === 'ambiguous';
       var note = ambiguity && Number.isSafeInteger(total) && total >= validOptions.length && validOptions.length
         ? '<p class="foot">Showing ' + Math.min(2, validOptions.length) + ' of ' + total +
