@@ -1345,6 +1345,39 @@
       return renderAskPreview(b,choices);
     } catch (e) { return '<p>Ask could not fetch an answer. No conclusion was made.</p>'; }
   }
+  // V3 keeps context in this tab. The Worker re-verifies every selected asset.
+  var ASK_V3_STATE = {assets:[],history:[],at:0,pending:null};
+  async function askAiConversation(q) {
+    var state=ASK_V3_STATE, now=Date.now();
+    if(now-state.at>30*60*1000) state=ASK_V3_STATE={assets:[],history:[],at:0,pending:null};
+    var history=state.history.slice(-6), assets=state.assets.slice(0,2), question=q;
+    if(state.pending) {
+      var rank=/^(?:pilih\s+|select\s+)?([1-5])(?:[.:]\s*.*)?$/i.exec(q.trim());
+      var chosen=rank?state.pending.choices[Number(rank[1])-1]:state.pending.choices.find(function(c){return c.question===q;});
+      if(chosen) { question=chosen.question; assets=state.pending.assets; }
+    }
+    try {
+      var response=await fetch((S.bridge.local ? '' : API)+'/api/ask-v3',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({question:question,context:{assets:assets,history:history}}),signal:AbortSignal.timeout(45000)});
+      var b=await response.json();
+      if(response.status===429) return '<p>Too many requests. Try again in a minute.</p>';
+      if(!response.ok||typeof b.answer!=='string') throw Error('Ask V3 unavailable');
+      var choices=askCandidates(b,question);
+      var nextAssets=b.contextAction==='retain'?assets:[];
+      if(b.contextAction==='set') nextAssets=(b.receipt.entities||[]).slice(0,2).map(askReference).filter(Boolean);
+      ASK_V3_STATE={assets:nextAssets,at:Date.now(),pending:choices.length?{choices:choices,assets:assets}:null,
+        history:history.concat([{role:'user',content:question.slice(0,500)},{role:'assistant',content:b.answer.slice(0,900)}]).slice(-6)};
+      var html=renderAskPreview(b,choices);
+      if(b.answerMode==='grounded-ai'&&Array.isArray(b.evidence)) {
+        html+='<details class="brief-evidence"><summary>Verified facts</summary><ol>'+b.evidence.map(function(f,i){
+          return '<li><strong>F'+(i+1)+'</strong> '+esc(f.text)+'</li>';
+        }).join('')+'</ol></details>';
+        if(Array.isArray(b.gaps)&&b.gaps.length) html+='<p class="foot">Data gaps: '+esc(b.gaps.join('; '))+'</p>';
+      }
+      if(b.answerMode==='evidence-fallback') html+='<p class="foot">AI synthesis unavailable · verified evidence only</p>';
+      return html;
+    } catch(e) { return '<p>Ask V3 could not fetch an answer. No conclusion was made; your previous context is retained.</p>'; }
+  }
   function askAi(q) {
     return bridgeChat(q).then(renderAsk, function () {
       LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null;
@@ -1383,6 +1416,10 @@
     var activityShortcut = /^(?:what did you buy today|what did you do today)[?.!]*$/i.test(q);
     if (trendShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Saved CoinGecko trends'], trendAnswer(false), 'gen', false); return; }
     if (activityShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Guardian practice activity'], activityAnswer(false), 'agent', false); return; }
+    if (S.bridge && S.bridge.chat && new URLSearchParams(location.search).get('ask') === 'v3') {
+      say(['Understand conversation','Verify assets','Research and synthesize'], askAiConversation(q), null, false);
+      return;
+    }
     if (S.bridge && S.bridge.chat && new URLSearchParams(location.search).get('ask') === 'v2') {
       say(['Understand the question', 'Verify the asset', 'Check evidence'], askAiPreview(q), null, false);
       return;
