@@ -165,17 +165,17 @@ test('worker /api/chat: answers from Guardian facts with the footer; checks inpu
   });
   try {
     const post = (b: unknown, env = ENV) => mod.default.fetch(new Request('https://w.example/api/chat', { method: 'POST', body: JSON.stringify(b), headers: { origin: ORIGIN } }), env, {});
-    const r = await post({ question: 'Is QI safe?' });
+    const r = await post({ question: `Is ${MINT} safe?` });
     assert.equal(r.status, 200);
     const b = await r.json();
     assert.match(b.answer, /Simulation only · not financial advice · Data by CoinGecko API$/);
     assert.equal(b.mint, MINT);
-    assert.equal(sent.init.headers.authorization, `Bearer ${FAKE_AI}`);
-    const msg = JSON.parse(sent.init.body).messages[1].content;
-    assert.match(msg, /Verdict Balanced: Wait/);
-    assert.ok(!msg.includes(FAKE_CG) && !msg.includes(FAKE_AI));
+    assert.equal(b.resolution.code, 'snapshot-only');
+    assert.equal(Boolean(sent), false, 'missing live evidence never generates an improvised token answer');
     await post({ question: 'Why does low liquidity matter?' });
     const gen = JSON.parse(sent.init.body).messages[1].content;
+    assert.equal(sent.init.headers.authorization, `Bearer ${FAKE_AI}`);
+    assert.ok(!gen.includes(FAKE_CG) && !gen.includes(FAKE_AI));
     assert.match(gen, /No token is named/);
     assert.doesNotMatch(gen, /QI/);
     await post({ question: "What's trending today?" });
@@ -199,8 +199,8 @@ test('worker: the AI is given what Guardian did, held and sold, and always answe
   assert.match(w.agentFacts(six, null, null), /Holding now: FEPE/);
   const p = w.positionFacts(MINT, pf, { targets: [{ mint: MINT, level: 'EXIT', signals: [{ detail: 'Price -27% in 5 min' }] }] }, { tokens: { [MINT]: { sizes: [{ usd: 100, route: 'x', lossPct: 1.2 }, { usd: 10000, route: null }] } } });
   assert.match(p, /already sold it .* no longer holds it/);
-  assert.match(p, /Watch level: get out/);
-  assert.match(p, /\$100\.00 loses 1\.2%, \$10\.0K no route/);
+  assert.match(p, /Saved Watch status: exit alert recorded/);
+  assert.doesNotMatch(p, /Jupiter|no route/);
   assert.match(w.SYSTEM_PROMPT, /always answer in English/);
   assert.doesNotMatch(w.SYSTEM_PROMPT, /Indonesian/);
   // Guardian is an agent that paper-trades; the AI must never deny it.

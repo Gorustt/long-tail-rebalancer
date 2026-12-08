@@ -8,6 +8,8 @@
 // whose numbers are not in the facts. Nothing here feeds the books,
 // policy.json, the presets or a buy or sell decision.
 
+import { verifyPool, verifiedTradeSample } from './exit-evidence.mjs';
+
 const NET = '/onchain/networks/solana';
 const n = (x) => (x === null || x === undefined || x === '' || !isFinite(Number(x)) ? null : Number(x));
 const round = (x, d) => (x === null ? null : Math.round(x * 10 ** d) / 10 ** d);
@@ -23,15 +25,14 @@ export const DEEP_Q = /\b(deep|riset|mendalam|dive|still early|too late|late to|
 /** The extra CoinGecko reads Deep Research needs, beside the quick ones. */
 export async function deepGather(raw, one) {
   const tok = (raw && raw.token) || {};
-  const p0 = (tok.included || []).find((x) => x && x.type === 'pool');
-  const addr = p0 && p0.attributes && p0.attributes.address;
+  const addr = raw?.tradePool;
   const ta = (tok.data && tok.data.attributes) || {};
   const ia = ((raw && raw.info && raw.info.data) || {}).attributes || {};
   const cgid = ta.coingecko_coin_id || ia.coingecko_coin_id || null;
   const okId = typeof cgid === 'string' && /^[a-z0-9-]{1,64}$/.test(cgid);
   const [daily, trades, coin] = await Promise.all([
     addr ? one('Daily chart, 30 days', `${NET}/pools/${addr}/ohlcv/day`, 'limit=30') : null,
-    raw && raw.trades ? raw.trades : addr ? one('Latest trades', `${NET}/pools/${addr}/trades`, '') : null,
+    raw?.trades ?? null,
     okId ? one('Coin page: all-time high, 7d and 30d', `/coins/${cgid}`, 'community_data=false&developer_data=false&localization=false&sparkline=false&tickers=false') : null,
   ]);
   return { daily, trades, coin, cgid: okId ? cgid : null, poolAddr: addr || null };
@@ -64,18 +65,18 @@ export function dailyRead(json, volH24) {
 }
 
 /** The pool's latest trades (up to 300): buy and sell dollars, wallets, the biggest trade and flagged trades. */
-export function tradesRead(json) {
-  const list = ((json || {}).data || []).map((x) => (x && x.attributes) || {}).filter((a) => a.kind === 'buy' || a.kind === 'sell');
+export function tradesRead(json, pool) {
+  const verified = verifiedTradeSample(json, pool);
+  const list = verified?.rows ?? [];
   if (!list.length) return null;
-  const times = list.map((a) => Date.parse(a.block_timestamp)).filter(isFinite);
+  const times = list.map((a) => a.time).filter(isFinite);
   const by = new Map();
-  let buyUsd = 0, sellUsd = 0, big = 0, anomalous = 0, buys = 0;
+  let buyUsd = 0, sellUsd = 0, big = 0, buys = 0;
   for (const a of list) {
-    const v = n(a.volume_in_usd) || 0;
-    if (a.kind === 'buy') { buyUsd += v; buys += 1; } else sellUsd += v;
+    const v = a.volume;
+    if (a.side === 'buy') { buyUsd += v; buys += 1; } else sellUsd += v;
     if (v > big) big = v;
-    if (a.is_anomalous === true) anomalous += 1;
-    if (a.tx_from_address) by.set(a.tx_from_address, (by.get(a.tx_from_address) || 0) + v);
+    if (a.wallet) by.set(a.wallet, (by.get(a.wallet) || 0) + v);
   }
   const total = buyUsd + sellUsd;
   const topWallet = by.size ? Math.max(...by.values()) : 0;
@@ -88,7 +89,7 @@ export function tradesRead(json) {
     wallets: by.size,
     biggestUsd: round(big, 0),
     topWalletPct: total > 0 ? round((topWallet / total) * 100, 1) : null,
-    anomalousPct: round((anomalous / list.length) * 100, 1),
+    anomalousPct: null, // Filtered sample cannot estimate anomaly prevalence.
     spanMin: times.length >= 2 ? Math.round((Math.max(...times) - Math.min(...times)) / 60000) : null,
   };
 }
@@ -228,9 +229,10 @@ export function earlyLate(r, d) {
 
 /** The whole Deep Research object the site draws. */
 export function buildDeep(r, raw, deepRaw) {
+  const pool = verifyPool(raw?.pool?.data, r.mint);
   const d = {
-    daily: deepRaw ? dailyRead(deepRaw.daily, r.flow && r.flow.volH24) : null,
-    trades: tradesRead(deepRaw ? deepRaw.trades : raw && raw.trades),
+    daily: deepRaw && pool?.address === deepRaw.poolAddr && raw?.pool?.data?.relationships?.base_token?.data?.id === 'solana_' + r.mint ? dailyRead(deepRaw.daily, r.flow && r.flow.volH24) : null,
+    trades: pool && pool.address === raw?.tradePool ? tradesRead(raw.trades, pool) : null,
     coin: deepRaw ? coinRead(deepRaw.coin) : null,
   };
   const xc = crossChecks(r, raw, d);
@@ -265,7 +267,7 @@ export function deepFacts(sym, x) {
   const lines = [];
   if (x.on) {
     lines.push(`Early or late for ${sym}: ${pc(e.fromHi30Pct)} from the 30-day high; 7d ${pc(e.chg7d)}; 30d ${pc(e.chg30d)}; from all-time high ${pc(e.fromAthPct)}${e.athDate ? ' (set ' + e.athDate + ')' : ''}; 24h volume ${e.volTrend === null ? 'not available' : e.volTrend + 'x'} the 7-day daily average.`);
-    if (x.trades) lines.push(`Latest ${x.trades.n} trades: ${x.trades.buys} buys ${usd(x.trades.buyUsd)}, ${x.trades.sells} sells ${usd(x.trades.sellUsd)}, ${x.trades.wallets} wallets, biggest trade ${usd(x.trades.biggestUsd)}.`);
+    if (x.trades) lines.push(`Verified sides in ${x.trades.n} sampled swaps: ${x.trades.buys} buys ${usd(x.trades.buyUsd)}, ${x.trades.sells} sells ${usd(x.trades.sellUsd)}, ${x.trades.wallets} wallets, biggest trade ${usd(x.trades.biggestUsd)}.`);
   }
   const bull = x.findings.filter((f) => f.side === 'bull').map((f) => f.text);
   const bear = x.findings.filter((f) => f.side === 'bear').map((f) => f.text);
