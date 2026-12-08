@@ -487,7 +487,7 @@
     u.className = 'me'; u.textContent = 'Deep research' + (sym ? ' on ' + sym : ''); th.appendChild(u);
     th.scrollTop = th.scrollHeight;
     var DK = ['Token, pools and holders, CoinGecko API (live)', 'Daily chart, 30 days', 'Coin page: all-time high', 'Latest trades', 'Cross-checks between sources', 'Guardian\'s own Safety and Upside checks'];
-    say(DK, bridgeChat('deep research ' + mint, mint).then(function (b) { return b.research ? researchAnswer(b, D.by[b.research.mint]) : md(b.answer) + aiNote(b); }, function () {
+    say(DK, bridgeChat('Deep research on ' + (sym || 'this token'), mint).then(function (b) { return b.research ? researchAnswer(b, D.by[b.research.mint]) : md(b.answer) + aiNote(b); }, function () {
       return '<p>Deep research didn\'t answer just now. Try again in a minute.</p>';
     }), null, false);
   }
@@ -524,7 +524,7 @@
       var cf = function (x) { return isNum(x) ? Math.round(x) + '% of checks ran' : ''; };
       var need = ck.dangers && ck.dangers.length ? 'Danger: ' + ck.dangers.map(dangerWord).join(', ') + '.'
         : b.verdict === 'Not enough data' ? 'Under half of the checks could run on CoinGecko\'s live data, so Guardian makes no call.'
-        : b.verdict === 'Wait' ? String((ck.presets[S.preset] || {}).reason || '').replace(/Opportunity/g, 'Upside').replace(/\(confidence [^)]*\) /g, '').replace(/ < /, ', needs ') + '.' : 'Passes ' + NAMES[S.preset] + '.';
+        : b.verdict === 'Wait' ? String((ck.presets[S.preset] || {}).reason || '').replace(/Opportunity/g, 'Upside').replace(/\(confidence [^)]*\) /g, '').replace(/\d+\.\d+/g, function (m) { return String(Math.round(Number(m))); }).replace(/ < /, ', needs ') + '.' : 'Passes ' + NAMES[S.preset] + '.';
       verdictSec = '<div class="tiles t2">' + tile('Safety', Math.round(ck.safety) + '<small class="cf">' + cf(ck.safetyConfidence) + '</small>', ck.safety >= 70 ? 'up' : ck.safety < 50 ? 'dn' : '') +
         tile('Upside', Math.round(ck.opportunity) + '<small class="cf">' + cf(ck.opportunityConfidence) + '</small>') + '</div>' +
         '<p>' + esc(need) + '</p>' +
