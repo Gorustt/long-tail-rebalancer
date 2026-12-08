@@ -37,6 +37,16 @@ export function safeName(s) {
 /* ---------- which token a question names ---------- */
 
 const B58 = /[1-9A-HJ-NP-Za-km-z]{32,44}/;
+const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+/** A Solana address is 32 decoded bytes, not merely 32–44 base58 characters. */
+export function validChatAddress(s) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(s || ''))) return false;
+  let value = 0n;
+  for (const ch of s) value = value * 58n + BigInt(BASE58.indexOf(ch));
+  let bytes = (s.match(/^1+/)?.[0] || '').length;
+  while (value > 0n) { bytes++; value >>= 8n; }
+  return bytes === 32;
+}
 // Words that are never a token name in a question.
 const STOP = new Set(('is the a an for safe check about what whats how why token coin price of it its this that should i buy sell exit me tell on now today any risk risky ' +
   'can you please and ok good bad legit scam rug to do does did in at with my your is are was be will would could pump pumping dump dumping ' +
@@ -44,7 +54,11 @@ const STOP = new Set(('is the a an for safe check about what whats how why token
   'guardian agent rules rule decide decides works work trading trade trades preset presets balanced degen strategy ' +
   'trending trend today top best hot which tokens coins radar list bought pick new pairs pair launch launches ' +
   'aman ga gak cek ini itu apa bro gimana kenapa beli jual keluar masuk dong ya sih nih analisa analisis harga ' +
-  'riset mendalam telat peluang masih ada still early late too'
+  'riset mendalam telat peluang masih ada still early late too hold holding holds held own owns owned pegang portfolio posisi anything ' +
+  'doesn not again currently yesterday now give me this one that one still cut get out bought sold did past please status ' +
+  'aku kamu lu lo gue gw apakah dan dengan untuk hari sekarang risikonya harganya likuiditasnya bandingkan compare versus vs compared ' +
+  'about looks look like happened change changed next movement fell fall falling rise rising matter because real really now should ' +
+  'current hi hello hey thanks thank please already still was wasnt not checked verified verify data bukti buktinya dicek belum nggak jualnya yang wasn t wait avoid layak dipegang rugi untung bagaimana doing pulled removed withdrawal drain drained dicabut cabut solana sejak terakhir perubahan last since checked cekku berubah'
 ).split(/\s+/));
 
 /** Search words for a token name in a question: a $TICKER first, else the words that are left (at most 4). */
@@ -56,7 +70,8 @@ export function nameCandidates(q) {
   let words = s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w && !STOP.has(w) && !/^\d+[a-z]?$/.test(w));
   // "Why does low liquidity matter?" names no token: in a why/how question only a word typed with a capital
   // letter after the first word (TripleT, BONK) is taken as a name.
-  if (/^\s*(why|how|what(?:'?s| is| are| does| do)|explain|when|where|define)\b/i.test(s)) {
+  if (/^\s*(why|how|what(?:'?s| is| are| does| do)|explain|when|where|define)\b/i.test(s) &&
+      !/^\s*(how is|what about|why is|what(?:'s| is) the (?:current )?(?:price|liquidity|volume) of)\b/i.test(s)) {
     const caps = new Set(s.replace(/[^A-Za-z0-9\s]/g, ' ').split(/\s+/).slice(1).filter((w) => /[A-Z]/.test(w)).map((w) => w.toLowerCase()));
     words = words.filter((w) => caps.has(w));
   }
@@ -72,9 +87,8 @@ const n = (x) => (x === null || x === undefined || x === '' || !isFinite(Number(
 
 /**
  * Pick the token a name search means: pools whose base token's ticker or
- * name equals the words, the one with the most 24h volume (a copycat can
- * fake liquidity but rarely volume). Returns the mint and how many other
- * tokens use the same name, or null.
+ * name equals the words. Retain one activity example per mint and expose
+ * all found identities to the caller; ranking previews is not resolution.
  */
 export function pickFromSearch(json, cand) {
   const key = norm(cand);
@@ -83,17 +97,28 @@ export function pickFromSearch(json, cand) {
   const best = new Map();
   for (const p of json.data) {
     const id = p && p.relationships && p.relationships.base_token && p.relationships.base_token.data && p.relationships.base_token.data.id;
-    if (!id) continue;
+    if (typeof id !== 'string' || !id.startsWith('solana_') || !validChatAddress(id.slice(7))) continue;
     const t = toks.get(id) || {};
     const base = String((p.attributes && p.attributes.name) || '').split(' / ')[0];
     if (![norm(t.symbol), norm(t.name), norm(base)].includes(key)) continue;
-    const vol = n(p.attributes && p.attributes.volume_usd && p.attributes.volume_usd.h24) || 0;
+    const rawVol = n(p.attributes?.volume_usd?.h24);
+    const vol = rawVol !== null && rawVol >= 0 ? rawVol : 0;
     const cur = best.get(id);
-    if (!cur || vol > cur.vol) best.set(id, { mint: id.replace(/^solana_/, ''), sym: t.symbol || base, name: t.name || base, vol });
+    if (!cur || vol > cur.vol) {
+      const address = p.attributes?.address;
+      const quoteId = p.relationships?.quote_token?.data?.id;
+      const quote = typeof quoteId === 'string' && quoteId.startsWith('solana_') && validChatAddress(quoteId.slice(7)) && quoteId !== id
+        ? safeName(toks.get(quoteId)?.symbol) : null;
+      const dexId = p.relationships?.dex?.data?.id;
+      const dex = typeof dexId === 'string' && /^[a-z0-9_-]{1,40}$/i.test(dexId) ? dexId.replace(/[-_]/g,' ') : null;
+      const pool = p.type === 'pool' && validChatAddress(address) && p.id === 'solana_' + address
+        ? { address, quote, dex, volume24h: rawVol !== null && rawVol >= 0 ? vol : null } : null;
+      best.set(id, { mint: id.slice(7), sym: t.symbol || base, name: t.name || base, vol, pool });
+    }
   }
   const list = [...best.values()].sort((a, b) => b.vol - a.vol);
   if (!list.length) return null;
-  return { ...list[0], others: list.length - 1, mints: list.map((x) => x.mint) };
+  return { ...list[0], others: list.length - 1, mints: list.map((x) => x.mint), options: list.slice(0, 5).map(({ mint, sym, name, pool }) => ({ mint, sym, name, ...(pool ? {pool} : {}) })) };
 }
 
 /* ---------- numbers ---------- */
@@ -167,9 +192,12 @@ export function buildResearch(mint, raw, extra) {
   const pools = (tok.included || []).filter((x) => x && x.type === 'pool');
   const pool = (raw.pool && raw.pool.data) || pools[0] || null;
   const pa = (pool && pool.attributes) || {};
-  const dex = (pools[0] && pools[0].relationships && pools[0].relationships.dex && pools[0].relationships.dex.data && pools[0].relationships.dex.data.id) || null;
-  const mc = n(a.market_cap_usd) ?? n(pa.market_cap_usd);
-  const price = n(a.price_usd) ?? n(pa.base_token_price_usd);
+  const verifiedBase = validChatAddress(pa.address) && pool?.id === 'solana_' + pa.address &&
+    pool?.relationships?.base_token?.data?.id === 'solana_' + mint;
+  const flowAttrs = verifiedBase ? pa : {};
+  const dex = pool?.relationships?.dex?.data?.id ?? null;
+  const mc = n(a.market_cap_usd) ?? (verifiedBase ? n(pa.market_cap_usd) : null);
+  const price = n(a.price_usd) ?? (verifiedBase ? n(pa.base_token_price_usd) : null);
   const created = pa.pool_created_at ? Date.parse(pa.pool_created_at) : NaN;
   const holders = topHolders(raw.topHolders, pools.map((p) => p.attributes && p.attributes.address));
   // On a pump.fun bonding curve the curve account holds most of the supply and carries no label, so Top 10 can't be read.
@@ -203,15 +231,18 @@ export function buildResearch(mint, raw, extra) {
     others: e.others ?? null,
     copyTop: e.copyTop ?? null,
     dex,
+    poolAddress: /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(pa.address || '')) ? pa.address : null,
     price,
+    priceBasis: n(a.price_usd) !== null ? 'token-usd' : price !== null ? 'pool-usd' : null,
     mc: mc ?? n(a.fdv_usd),
     mcIsFdv: mc === null && n(a.fdv_usd) !== null,
-    liq: n(a.total_reserve_in_usd) ?? n(pa.reserve_in_usd),
-    chg: { h1: n(pa.price_change_percentage && pa.price_change_percentage.h1), h6: n(pa.price_change_percentage && pa.price_change_percentage.h6), h24: n(pa.price_change_percentage && pa.price_change_percentage.h24) },
+    liq: n(a.total_reserve_in_usd) ?? n(flowAttrs.reserve_in_usd),
+    liquidityBasis: n(a.total_reserve_in_usd) !== null ? 'token-total' : 'pool',
+    chg: { h1: n(flowAttrs.price_change_percentage && flowAttrs.price_change_percentage.h1), h6: n(flowAttrs.price_change_percentage && flowAttrs.price_change_percentage.h6), h24: n(flowAttrs.price_change_percentage && flowAttrs.price_change_percentage.h24) },
     ageH: isFinite(created) ? round((Date.now() - created) / 3600000, 1) : null,
-    flow: { h1: tx(pa.transactions && pa.transactions.h1), h24: tx(pa.transactions && pa.transactions.h24), volH1: n(pa.volume_usd && pa.volume_usd.h1), volH24: n(pa.volume_usd && pa.volume_usd.h24) },
+    flow: { h1: tx(flowAttrs.transactions && flowAttrs.transactions.h1), h24: tx(flowAttrs.transactions && flowAttrs.transactions.h24), volH1: n(flowAttrs.volume_usd && flowAttrs.volume_usd.h1), volH24: n(flowAttrs.volume_usd && flowAttrs.volume_usd.h24) },
     holders: { count: n(ia.holders && ia.holders.count), chg24: trend.chg24, chg7d: trend.chg7d, top10: bonding ? null : holders.top10, top: bonding ? null : holders.top, bonding },
-    chart: chartRead(raw.ohlcv),
+    chart: verifiedBase ? chartRead(raw.ohlcv) : null,
     traders: tradersRead(raw.topTraders),
     checks,
     rules: price !== null ? { ...EXIT_RULES, stopAt: price * (1 + EXIT_RULES.stopLossPct / 100), halfAt: price * (1 + EXIT_RULES.takeHalfPct / 100) } : { ...EXIT_RULES },
@@ -234,7 +265,7 @@ export function researchFacts(r) {
     `Live research for ${r.sym}, read from the CoinGecko API just now:`,
     `Price: ${usd(r.price)} · ${r.mcIsFdv ? 'FDV' : 'MC'}: ${usd(r.mc)} · Liquidity: ${usd(r.liq)} · Age: ${r.ageH === null ? 'not available' : r.ageH < 48 ? Math.round(r.ageH) + 'h' : Math.round(r.ageH / 24) + 'd'}`,
     `Price change: 1h ${pc(r.chg.h1)}, 6h ${pc(r.chg.h6)}, 24h ${pc(r.chg.h24)}`,
-    `Flow last hour: ${h1.buys ?? 'n/a'} buys vs ${h1.sells ?? 'n/a'} sells (${h1.buyers ?? 'n/a'} buyers, ${h1.sellers ?? 'n/a'} sellers); 24h: ${h24.buys ?? 'n/a'} buys vs ${h24.sells ?? 'n/a'} sells; volume 24h ${usd(f.volH24)}`,
+    `Reported pool counts last hour: ${h1.buys ?? 'n/a'} buys vs ${h1.sells ?? 'n/a'} sells (${h1.buyers ?? 'n/a'} buyers, ${h1.sellers ?? 'n/a'} sellers); 24h: ${h24.buys ?? 'n/a'} buys vs ${h24.sells ?? 'n/a'} sells; volume 24h ${usd(f.volH24)}`,
     `Holders: ${r.holders.count ?? 'not available'} (24h ${pc(r.holders.chg24)}, 7d ${pc(r.holders.chg7d)}); Top 10 without pools: ${r.holders.bonding ? 'not checked (still on the pump.fun bonding curve)' : r.holders.top10 === null ? 'not available' : r.holders.top10 + '%'}`,
     c ? `Chart (hourly, last ${c.hours}h): ${pc(c.fromHi24Pct)} from the 24h high, ${pc(c.fromPeakPct)} from the ${c.hours}h peak (${c.peakAgoH}h ago)` : 'Chart: not available',
     r.traders ? `Top ${r.traders.n} traders: bought ${usd(r.traders.buyUsd)}, sold ${usd(r.traders.sellUsd)}, realized profit ${usd(r.traders.realizedUsd)}` : 'Top traders: not available',
@@ -310,5 +341,5 @@ export async function gather(mint, one, sellQuote) {
     addr ? one('Latest trades', `${NET}/pools/${addr}/trades`, '') : null,
     price && dec !== null && sellQuote ? sellQuote(price, dec).catch(() => null) : null,
   ]);
-  return { raw: { token, info, topHolders, holdersChart, topTraders, pool, ohlcv, trades, trending }, sell };
+  return { raw: { token, info, topHolders, holdersChart, topTraders, pool, ohlcv, trades, tradePool: addr || null, trending }, sell };
 }

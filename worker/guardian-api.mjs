@@ -23,8 +23,17 @@
  * No dependencies. Read-only: nothing is signed, sent or traded.
  */
 
-import { gather, buildResearch, researchFacts, pickFromSearch, nameCandidates, splitAnswer, RESEARCH_STYLE, DEEP_STYLE } from './research.mjs';
+import { createCatalogReader, lookupAsset, namedAssetRoute, quickAssetSubject } from './asset-catalog.mjs';
+import { simpleTickerCheck, soleListedTicker, establishedTicker } from './ticker-identity.mjs';
+import { validChatAddress, gather, buildResearch, researchFacts, pickFromSearch, nameCandidates, safeName } from './research.mjs';
 import { deepGather, buildDeep, deepFacts, numberSet, numbersOk, guardSentences, DEEP_Q } from './deep.mjs';
+import { globalMarketIntent, historyIntent, findListedAssets, listedQuote, listedAth, listedHistory, listedAthGap, listedFollowUp, listedHistorySwitch, listedComparisonIntent, listedPairSelection, listedPairMetricFollowUp, validListedPairIds, compareListedQuotes, marketSelection, MARKET_ID, MARKET_TERM } from './global-market.mjs';
+import { marketPulseIntent, globalMarketStats, trendingAssets } from './market-pulse.mjs';
+import { contractPriceIntent, parseContractPrice } from './contract-price.mjs';
+import { movementIntent, closedPoolIntent, closedPoolTradeReport, buildMovement, planCandleCheck, candleMove, summarizeCandleCheck, sampledTradeActivity, movementContextWindow, sellingHypothesis } from './movement.mjs';
+import { exitIntent, exitSizeFollowUp, selectExitPools, verifiedTradeSample, buildExitEvidence, extendExitEvidence, verifyPool } from './exit-evidence.mjs';
+import { poolFollowUp, validPoolContext, matchesDex, summarizePoolRange, RANGE_PAGE, RANGE_PAGES } from './pool-range.mjs';
+import { buyRiskIntent, buildBuyRisk, buildHolderConcentration, buildHolderHistory } from './buy-risk.mjs';
 import { shieldCheck, inTrending, RADAR_CFG } from './shield.mjs';
 
 const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}';
@@ -50,9 +59,9 @@ export const CG_ROUTES = [
   { re: new RegExp(`^/onchain/wallets/(${B58})/balances$`), heavy: false, wallet: true },
   { re: new RegExp(`^${NET}/wallets/(${B58})/trades$`), heavy: true },
   // Deep Research only (never the public /api/cg): the coin page (all-time high, 7d and 30d) when CoinGecko lists the token as a coin.
-  { re: /^\/coins\/([a-z0-9-]{1,64})$/, heavy: true, internal: true },
+  { re: /^\/coins\/([a-z0-9][a-z0-9-]{0,95})$/, heavy: true, internal: true },
 ];
-const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 'currency', 'token', 'before_timestamp', 'holders', 'days', 'trade_volume_in_usd_greater_than', 'include_pnl_details', 'traders', 'sort', 'networks', 'per_page', 'token_type', 'value_usd_min', 'community_data', 'developer_data', 'localization', 'sparkline', 'tickers']);
+const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 'currency', 'token', 'before_timestamp', 'holders', 'days', 'trade_volume_in_usd_greater_than', 'include_pnl_details', 'traders', 'sort', 'networks', 'per_page', 'token_type', 'value_usd_min', 'community_data', 'developer_data', 'localization', 'sparkline', 'tickers', 'market_data']);
 
 /**
  * Check one /api/cg request. Returns the upstream path and query, or an
@@ -60,6 +69,56 @@ const CG_PARAMS = new Set(['include', 'page', 'duration', 'aggregate', 'limit', 
  */
 export function cgRoute(path, searchParams, opts) {
   const p = String(path || '').replace(/\/+$/, '');
+  if (p === '/coins/list') {
+    if (!opts?.internal) return { error: 'NOT_ALLOWED' };
+    const params = [...(searchParams || [])];
+    if (params.length !== 1 || params[0][0] !== 'include_platform' || params[0][1] !== 'true') return { error: 'BAD_QUERY' };
+    return { path: p, query: 'include_platform=true', heavy: true };
+  }
+  // CoinGecko listing endpoints are chat-internal, never exposed through the generic GET bridge.
+  if (p === '/global' || p === '/search/trending') {
+    if (!opts?.internal) return { error: 'NOT_ALLOWED' };
+    if ([...(searchParams || [])].length) return { error: 'BAD_QUERY' };
+    return { path: p, query: '', heavy: false };
+  }
+  if (p === '/search' || p === '/simple/price') {
+    if (!opts?.internal) return { error: 'NOT_ALLOWED' };
+    const pairs = [...(searchParams || [])];
+    if (pairs.length !== 1) return { error: 'BAD_QUERY' };
+    const [[key, val]] = pairs;
+    if (p === '/search' && key === 'query' && MARKET_TERM.test(val)) return { path: p, query: 'query=' + encodeURIComponent(val), heavy: false };
+    const ids = val.split(',');
+    if (p === '/simple/price' && key === 'ids' && ids.length <= (opts?.listedPair ? 2 : 1) &&
+        new Set(ids).size === ids.length && ids.every(id => MARKET_ID.test(id))) return { path: p, query: 'ids=' + encodeURIComponent(val) +
+      '&vs_currencies=usd&include_market_cap=true&include_24hr_vol=true&include_24hr_change=true&include_last_updated_at=true', heavy: false };
+    return { error: 'BAD_QUERY' };
+  }
+  if (/^\/coins\/[a-z0-9][a-z0-9-]{0,95}\/market_chart$/.test(p)) {
+    if (!opts?.internal) return { error: 'NOT_ALLOWED' };
+    const pairs = [...(searchParams || [])];
+    if (pairs.length !== 1 || pairs[0][0] !== 'days' || !['7','30'].includes(pairs[0][1])) return { error: 'BAD_QUERY' };
+    return { path: p, query: 'vs_currency=usd&days=' + pairs[0][1], heavy: true };
+  }
+  const exactQuote = /^\/onchain\/simple\/networks\/solana\/token_price\/([1-9A-HJ-NP-Za-km-z]{32,44})$/.exec(p);
+  const onchainParams = exactQuote ? [...(searchParams || [])] : [];
+  if (exactQuote && onchainParams.some(([key]) => key === 'include_24hr_price_change')) {
+    const allowed = new Set(['include_24hr_price_change', ...(opts?.catalogQuote ? ['include_24hr_vol','include_total_reserve_in_usd'] : [])]);
+    if (!opts?.internal || !validChatAddress(exactQuote[1]) || onchainParams.length !== allowed.size ||
+        new Set(onchainParams.map(([key]) => key)).size !== allowed.size ||
+        onchainParams.some(([key,value]) => !allowed.has(key) || value !== 'true')) return { error: 'BAD_QUERY' };
+    return { path:p, query:[...allowed].map(key => key + '=true').join('&'), heavy:false };
+  }
+  const range = new RegExp(`^${NET}/pools/(${B58})/trades/range$`).exec(p);
+  if (range) {
+    if (!opts?.internal || !validChatAddress(range[1])) return { error: 'NOT_ALLOWED' };
+    const params = [...(searchParams || [])], values = Object.fromEntries(params);
+    const { from, to, per_page, cursor } = values;
+    if (params.length !== Object.keys(values).length || params.some(([k]) => !['from','to','per_page','cursor'].includes(k)) ||
+      !/^\d{10}$/.test(from || '') || !/^\d{10}$/.test(to || '') ||
+      +to - +from < 7200 || +to - +from > 7201 || per_page !== String(RANGE_PAGE) ||
+      (cursor !== undefined && !/^[A-Za-z0-9_.=+\/-]{1,2048}$/.test(cursor))) return { error: 'BAD_QUERY' };
+    return { path:p, query:new URLSearchParams(values).toString(), heavy:true };
+  }
   const hit = CG_ROUTES.find((r) => r.re.test(p) && (!r.internal || (opts && opts.internal)));
   if (!hit) return { error: 'NOT_ALLOWED' };
   const q = [];
@@ -92,8 +151,27 @@ export function brakeLevel(key) {
 
 const mem = { hits: new Map(), quoteHits: new Map(), key: null, keyAt: 0, chat: { day: '', n: 0 }, deep: { day: '', n: 0 } };
 
+const catalogReaders = new Map();
+function readAssetCatalog(env, ip, ctx) {
+  if (!env.COINGECKO_API_KEY) return null;
+  // The catalog is public identity data. Share per CoinGecko host and pass
+  // bindings from the refreshing request, even if its env wrapper is new.
+  const host = cgBase(env).url;
+  if (!catalogReaders.has(host)) {
+    const route = cgRoute('/coins/list', new URLSearchParams({ include_platform:'true' }), { internal:true });
+    catalogReaders.set(host, createCatalogReader(async (req) => {
+      const response = await cgFetch(req.env, route, 'research:' + req.ip, req.ctx, 4200);
+      if (!response?.ok) return null;
+      const data = await response.text();
+      return data.length <= 10_000_000 ? JSON.parse(data) : null;
+    }));
+  }
+  return catalogReaders.get(host)({ env, ip, ctx });
+}
+
 /** Tests only: forget the per-isolate counters and the cached quota. */
 export function _resetForTests() {
+  catalogReaders.clear();
   mem.hits.clear();
   mem.quoteHits.clear();
   mem.key = null;
@@ -166,7 +244,7 @@ async function quota(env) {
 }
 
 /** One CoinGecko read through the allowlist, the cache and the brakes. */
-async function cgFetch(env, route, ip, ctx) {
+async function cgFetch(env, route, ip, ctx, timeoutMs = 10000) {
   if (!env.COINGECKO_API_KEY) return json({ error: 'NOT_CONFIGURED', fallback: 'snapshot' }, 503);
   const cacheKey = new Request(`https://guardian-cache.invalid/cg${route.path}${route.query ? '?' + route.query : ''}`);
   const cache = typeof caches !== 'undefined' ? caches.default : null;
@@ -181,7 +259,7 @@ async function cgFetch(env, route, ip, ctx) {
   const base = cgBase(env);
   let up;
   try {
-    up = await timed(`${base.url}${route.path}${route.query ? '?' + route.query : ''}`, { headers: { [base.header]: env.COINGECKO_API_KEY, accept: 'application/json' } }, 10000);
+    up = await timed(`${base.url}${route.path}${route.query ? '?' + route.query : ''}`, { headers: { [base.header]: env.COINGECKO_API_KEY, accept: 'application/json' } }, timeoutMs);
   } catch (_) {
     return json({ error: 'UPSTREAM_UNAVAILABLE', fallback: 'snapshot' }, 502);
   }
@@ -407,7 +485,99 @@ async function snapshot(env, name) {
 }
 const radarSnapshot = (env) => snapshot(env, 'radar');
 
-const AGENT_Q = /\b(did you|you do|activity|agent|portfolio|practice|balance|trades?|position|holding|hold|pnl|profit|loss|ngapain|lakukan|saldo|posisi|pegang|untung|rugi)\b/i;
+const OWN_Q = /\b(?:your (?:practice (?:wallet|book)|wallet|portfolio|balance|positions?|pnl|performance|activity|trades?)|(?:what|when) (?:did|do|have) (?:you|guardian) (?:buy|sell|bought|sold|hold|trade|do|done)|(?:do|are|did|does|can) (?:you|guardian) (?:hold|holding|own|buy|sell|trade)|(?:saldo|dompet|posisi|portofolio) (?:guardian|kamu|lo)|(?:guardian|kamu|lo) (?:pegang|beli|jual|ngapain))\b/i;
+const OWN_ONLY = /^(?:what (?:do|did) (?:you|guardian) (?:hold|buy|sell|trade|do)(?: (?:right now|now|today))?|how much is (?:your|guardian.s) (?:portfolio|wallet) worth|what (?:tokens|coins) (?:do|does) (?:you|guardian) hold|(?:show (?:me )?|tell me about )?(?:your|guardian.s) (?:practice (?:wallet|book)|wallet|portfolio|balance|positions?|pnl|performance|activity|trades?)(?: today)?|(?:do|does|can) (?:you|guardian) (?:paper.trade|trade(?: yourself)?|buy and sell(?: (?:tokens )?yourself)?|sell for me)|(?:kamu|lo|guardian) (?:pegang apa|ngapain(?: hari ini)?|beli apa(?: hari ini)?)|(?:saldo|dompet|posisi|portofolio) (?:guardian|kamu|lo))\s*[?.!]*$/i;
+const CONTEXT_Q = /\b(?:it|its|this|that|ini|itu|risikonya|harganya|likuiditasnya)\b|^\s*(?:what changed(?: since (?:i|we) last checked)?|apa yang berubah(?: sejak terakhir cek)?|what wasn.t checked|why wait|why avoid|what.s the risk|apa yang belum dicek)(?:\s*[?.!])?\s*$/i;
+const COMPARE_Q = /\b(?:compare|versus|vs|bandingkan|dibanding)\b/i;
+const CHAT_CHANGE_Q = /^(?:what changed|apa yang berubah)[?.!]*$|\b(?:what changed since (?:i|we) last checked|apa yang berubah sejak terakhir cek)\b/i;
+
+/** A bounded, explicit two-token comparison. Each name is resolved separately. */
+export function compareSelectors(q) {
+  const named = q.match(/^\s*(?:compare|bandingkan)\s+(.+?)\s+(?:vs\.?|versus|and|with|dan|dengan|dibanding)\s+(.+?)\s*[?!]?$/i);
+  const implicit = q.match(/^\s*(.+?)\s+(?:vs\.?|versus)\s+(.+?)\s*[?!]?$/i);
+  const pair = named || implicit;
+  if (!pair) return null;
+  const values = pair.slice(1).map(x => x.trim());
+  // Only explicit vs syntax without a comparison verb; do not absorb a multi-part sentence.
+  return values.every(x => validChatAddress(x) || /^\$[A-Za-z0-9]{2,20}$/.test(x) ||
+    (/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,31}$/.test(x) && !/^[A-Za-z0-9]{32}$/.test(x) && !/\b(?:vs|versus|and|with|dan|dengan|dibanding)\b/i.test(x))) ? values : null;
+}
+
+export function compareMarketRow(mint, payload) {
+  const d = payload?.data;
+  if (!d || d.type !== 'token' || d.id !== 'solana_' + mint || d.attributes?.address !== mint) return null;
+  const a = d.attributes;
+  const positive = (x) => {
+    const v = typeof x === 'number' || (typeof x === 'string' && x.trim()) ? Number(x) : null;
+    return num(v) && v >= 0 ? v : null;
+  };
+  return {
+    mint, symbol: safeName(a.symbol), liquidity: positive(a.total_reserve_in_usd),
+    volume24h: positive(a.volume_usd?.h24), marketCap: positive(a.market_cap_usd)
+  };
+}
+
+async function compareChat(env, ip, ctx, selectors, clarify) {
+  const read = async (path, params) => {
+    const route = cgRoute(path, new URLSearchParams(params), { internal: true });
+    if (route.error) return null;
+    const res = await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null);
+    return res?.ok ? { data: await res.json().catch(() => null), cached: res.headers.get('x-guardian-cache') === 'hit' } : null;
+  };
+  const resolved = await Promise.all(selectors.map(async (selector) => {
+    if (validChatAddress(selector)) return { mint: selector };
+    const cand = selector.replace(/^\$/, '');
+    const indexed = lookupAsset(await readAssetCatalog(env, ip, ctx), cand, { solana:true });
+    if (indexed.total === 1) return { mint:indexed.options[0].mint };
+    if (indexed.total > 1) return { code:'ambiguous', options:indexed.options.map(o => ({mint:o.mint, sym:o.symbol, name:o.name})) };
+    const res = await read('/onchain/search/pools', { query: cand, network: 'solana', include: 'base_token' });
+    if (!Array.isArray(res?.data?.data)) return { code: 'lookup-unavailable' };
+    const match = pickFromSearch(res.data, cand);
+    if (!match) return { code: 'not-found' };
+    return match.others ? { code: 'ambiguous', options: match.options } : { mint: match.mint };
+  }));
+  const unresolved = resolved.findIndex(x => x.code);
+  if (unresolved !== -1) {
+    const result = resolved[unresolved], which = unresolved === 0 ? 'first' : 'second';
+    const message = result.code === 'ambiguous' ? `Several Solana tokens match the ${which} name. Pick the exact address before I compare them.`
+      : result.code === 'not-found' ? `CoinGecko did not match the ${which} token. Use its exact Solana address.`
+      : `CoinGecko could not verify the ${which} token just now. Try again or use its exact Solana address.`;
+    const options = (result.options || []).map((o) => {
+      const pair = selectors.slice();
+      pair[unresolved] = o.mint;
+      pair[1 - unresolved] = resolved[1 - unresolved].mint || pair[1 - unresolved];
+      return { ...o, question: 'Compare ' + pair.join(' vs ') };
+    });
+    return clarify(result.code, message, { options });
+  }
+  if (resolved[0].mint === resolved[1].mint) return clarify('same-token', 'Both references match the same Solana token. Choose two different addresses.');
+  const rows = await Promise.all(resolved.map(async ({ mint }) => {
+    const res = await read(`${NET}/tokens/${mint}`, {});
+    const row = res && compareMarketRow(mint, res.data);
+    return row ? { ...row, status: res.cached ? 'cached' : 'ok' } : { mint, status: 'unavailable' };
+  }));
+  const [a, b] = rows;
+  const comparable = (k) => num(a[k]) && num(b[k]);
+  const fresh = rows.every(x => x.status === 'ok');
+  const name = (x) => x.symbol && x.symbol !== (x === a ? b.symbol : a.symbol)
+    ? x.symbol : x.mint.slice(0, 4) + '…' + x.mint.slice(-4);
+  // Match the card's display precision so the lead never contradicts its numbers.
+  const displayBucket = (v) => v >= 1e9 ? (v / 1e9).toFixed(1) + 'B'
+    : v >= 1e6 ? (v / 1e6).toFixed(1) + 'M'
+    : v >= 1e3 ? (v / 1e3).toFixed(1) + 'K'
+    : v >= 1 ? v.toFixed(2) : v.toPrecision(3);
+  const facts = [];
+  for (const [key, label] of [['liquidity', 'reported liquidity'], ['volume24h', 'reported 24h volume']]) {
+    if (!fresh || !comparable(key)) continue;
+    facts.push(displayBucket(a[key]) === displayBucket(b[key]) ? `Similar ${label} at the displayed precision.`
+      : `${name(a[key] > b[key] ? a : b)} has higher ${label}.`);
+  }
+  const answer = facts.join(' ') || (rows.some(x => x.status === 'cached')
+    ? 'At least one result came from cache. I won’t call a current leader from these reads.'
+    : 'There aren’t two matching reads for liquidity or volume. I won’t fill in the missing numbers.');
+  return json({ answer: withFooter(answer), mint: null, comparison: { lead: answer, rows, at: new Date().toISOString() } });
+}
+
 const EXIT_Q = /\b(exit|get out|sell|sold|cut|keluar|jual|cabut)\b/i;
 
 /** What Guardian itself did and holds (practice book, agent log, Watch), from its exported files. */
@@ -429,7 +599,7 @@ export function agentFacts(pf, agent, activity) {
 }
 
 /** Guardian's own state for one token: held, sold, Watch level, sell test. */
-export function positionFacts(mint, pf, watch, exitcheck) {
+export function positionFacts(mint, pf, watch) {
   const lines = [];
   const g = pf && pf.books && pf.books.guardian;
   const open = g && (g.open || []).find((o) => o.mint === mint);
@@ -437,9 +607,7 @@ export function positionFacts(mint, pf, watch, exitcheck) {
   if (open) lines.push(`Guardian holds it now: ${usd(open.valueUsd)} (${pct(open.pnlPct)})`);
   else if (sold) lines.push(`Guardian already sold it at ${sold.at} (reason: ${sold.reason}) and no longer holds it`);
   const w = watch && (watch.targets || []).find((x) => x.mint === mint);
-  if (w) lines.push(`Watch level: ${w.level === 'EXIT' ? 'get out' : w.level === 'WARN' ? 'careful' : 'hold'}${w.signals && w.signals[0] ? ' (' + w.signals[0].detail + ')' : ''}`);
-  const x = exitcheck && exitcheck.tokens && exitcheck.tokens[mint];
-  if (x && x.sizes) lines.push('Sell test (Jupiter quote only): ' + x.sizes.filter((q) => q && num(q.usd)).map((q) => q.route && num(q.lossPct) ? `${usd(q.usd)} loses ${q.lossPct.toFixed(1)}%` : `${usd(q.usd)} no route`).join(', '));
+  if (w) lines.push(`Saved Watch status: ${w.level === 'EXIT' ? 'exit alert recorded' : w.level === 'WARN' ? 'warning recorded' : w.level === 'HOLD' ? 'no exit alert in this snapshot' : 'not available'} (historical practice context, not a live trade recommendation)`);
   return lines.join('\n');
 }
 
@@ -456,7 +624,8 @@ async function chatCount(env) {
 
 /** Read one token for the Ask tab: every CoinGecko call timed and listed for "How Guardian checked". */
 async function runResearch(env, mint, ip, ctx, extra) {
-  const calls = [];
+  const calls = [], identityReads = new Map();
+  let identityMismatch = false;
   const one = async (name, path, query) => {
     const route = cgRoute(path, new URLSearchParams(query), { internal: true });
     if (route.error) return null;
@@ -465,25 +634,26 @@ async function runResearch(env, mint, ip, ctx, extra) {
     try { r = await cgFetch(env, route, 'research:' + ip, ctx); } catch (_) { r = null; }
     const ok = !!(r && r.ok);
     calls.push({ name, ok, ms: Date.now() - t0, cached: !!(r && r.headers && r.headers.get('x-guardian-cache') === 'hit'), status: r ? r.status : 0 });
-    return ok ? r.json().catch(() => null) : null;
+    const identityRoute = path === `${NET}/tokens/${mint}` || path === `${NET}/tokens/${mint}/info`;
+    if (identityRoute) identityReads.set(path, r?.status ?? 0);
+    const data = ok ? await r.json().catch(() => null) : null;
+    if (identityRoute && data) {
+      if (data.data?.id != null && data.data.id !== 'solana_' + mint ||
+          data.data?.attributes?.address != null && data.data.attributes.address !== mint) {
+        identityMismatch = true;
+        return null;
+      }
+      if (!data.data?.attributes || typeof data.data.attributes !== 'object' || Array.isArray(data.data.attributes)) return null;
+    }
+    return data;
   };
-  const sellQuote = async (price, dec) => {
-    const usdSize = 100;
-    const raw = (BigInt(Math.max(1, Math.round((usdSize / price) * 1e6))) * 10n ** BigInt(dec)) / 1000000n;
-    if (raw <= 0n) return null;
-    const route = { side: 'sell', mint, inputMint: mint, outputMint: USDC_MINT, amount: raw.toString() };
-    const params = new URLSearchParams({ amount: route.amount, excludeRouters: 'jupiterz', inputMint: mint, outputMint: USDC_MINT, slippageBps: '300' });
-    const headers = { accept: 'application/json' };
-    if (env.JUPITER_API_KEY) headers['x-api-key'] = env.JUPITER_API_KEY;
-    const t0 = Date.now();
-    const up = await timed(`${JUP_ORDER}?${params.toString()}`, { headers }, 8000).catch(() => null);
-    calls.push({ name: 'Honeypot check, Jupiter quote (nothing signed)', ok: !!(up && up.ok), ms: Date.now() - t0, jupiter: true, status: up ? up.status : 0 });
-    if (!up || up.status === 429 || up.status >= 500) return null;
-    const fill = up.ok ? quoteFill(route, await up.json().catch(() => null), { decimals: dec, priceUsd: price }) : { error: 'NO_ROUTE' };
-    return fill.error ? { usd: usdSize, noRoute: true, impactPct: null } : { usd: usdSize, noRoute: false, impactPct: fill.impactPct };
-  };
-  const { raw, sell } = await gather(mint, one, sellQuote);
-  if (!raw.token && !raw.info) return null;
+  // Chat uses CoinGecko evidence only; the practice-wallet quote route is separate.
+  const { raw, sell } = await gather(mint, one);
+  if (identityMismatch) return { identityProblem:'address-mismatch' };
+  if (!raw.token && !raw.info) {
+    return identityReads.size === 2 && [...identityReads.values()].every(code=>code===404)
+      ? { identityProblem:'address-not-indexed' } : null;
+  }
   const deepRaw = extra.deep ? await deepGather(raw, one) : null;
   let others = extra.others;
   let copyTop = extra.by === 'search' ? true : undefined;
@@ -503,7 +673,10 @@ async function runResearch(env, mint, ip, ctx, extra) {
   r.deep = buildDeep(r, raw, deepRaw);
   if (extra.deepSkipped) r.deep.skipped = extra.deepSkipped;
   // Guardian's own Safety and Upside checks on the live reads: the radar's locked rules, run now, read only (nothing logged).
-  try { r.check = shieldCheck(r, raw, raw.trades, inTrending(raw.trending, mint)); } catch (_) { r.check = null; }
+  try { const pool = verifyPool(raw.pool?.data, mint);
+    const sample = pool && pool.address === raw.tradePool ? verifiedTradeSample(raw.trades, pool) : null;
+    const verified = sample ? { data: sample.rows.map(x => ({ attributes: { kind: x.side, tx_from_address: x.wallet } })) } : null;
+    r.check = shieldCheck(r, raw, verified, inTrending(raw.trending, mint)); } catch (_) { r.check = null; }
   return r;
 }
 
@@ -574,6 +747,262 @@ export function guardAnswer(ai, facts) {
   return lead ? { lead, why, summary, dropped } : (why.length ? { lead: '', why, summary, dropped } : null);
 }
 
+const MISSING_GROUPS = [
+  ['sellability', ['honeypot check', 'honeypot flag']],
+  ['who holds the supply', ['top holder share', 'top-10 holder share', 'top holder', 'holder count', 'developer holding', 'early buyer concentration', 'holdergrowth']],
+  ['liquidity changes', ['liquiditytrend', 'liquidity reserve', 'lp locked or burned', 'lp lock/burn state']],
+  ['buying and selling activity', ['volumetrend', 'txtrend', 'uniquebuyers', 'buysellratio', 'trending']],
+  ['token permissions', ['mint', 'mint authority', 'freeze', 'freeze authority']],
+  ['token history', ['age']],
+  ['same-name tokens', ['copycat']],
+];
+
+function summarizeMissing(research) {
+  const missing = (research.check?.notChecked || []).concat((research.checks || []).filter((k) => k.s === 'na').map((k) => k.k));
+  const keys = new Set(missing.map((k) => String(k).trim().toLowerCase()).filter(Boolean));
+  const labels = [];
+  for (const [label, members] of MISSING_GROUPS) {
+    if (members.some((k) => keys.has(k))) labels.push(label);
+    for (const k of members) keys.delete(k);
+  }
+  if (keys.size) labels.push('additional checks');
+  if (!labels.length) return 'The listed checks report results. That does not mean every possible risk was checked.';
+  return 'Not verified: ' + labels.slice(0, 3).join(', ') + '.' +
+    (labels.length > 3 ? ' See Evidence and details for the rest.' : '');
+}
+
+/** A small set of factual follow-ups is answered in code, not by rewording unsigned digits. */
+export function evidenceFocus(q, research) {
+  if (/\b(?:what wasn.t checked|what was not checked|apa yang belum dicek)\b/i.test(q)) {
+    return summarizeMissing(research);
+  }
+  if (/\b(?:liquidity|likuiditas)\b/i.test(q) && /\b(?:pull(?:ed)?|remov(?:ed|al)|withdraw(?:n|al)?|drain(?:ed)?|dicabut|cabut)\b/i.test(q)) {
+    const change = research.chg?.h24;
+    const observed = num(change) ? `The checked pool’s 24h price change was ${pct(change)}. ` : '';
+    return observed + 'This check did not verify a liquidity withdrawal. A price move or a lower USD liquidity value does not prove that funds were removed.';
+  }
+  const price = /\b(?:what(?:.s| is) the (?:current )?price(?: of)?|current price|price now|berapa harga(?:nya)?|harganya berapa)\b/i.test(q);
+  if (price && !/\b(?:why|chart|ago|history|yesterday|before|change|compare|drops?|fell|rose|24h|5m|1h|when|kapan|kenapa|kemarin|selisih|and|dan)\b/i.test(q)) {
+    return num(research.price) ? `CoinGecko reported ${usd(research.price)} per token.` : 'CoinGecko did not return a price for this exact token.';
+  }
+  return null;
+}
+
+const EVIDENCE_SELECTOR = 'Select up to three evidence IDs relevant to the question. Reply with one JSON object {"evidenceIds":["id"]}. ' +
+  'Use only IDs in EVIDENCE. No prose, new numbers, verdicts, names, or causal explanations. Use an empty array if nothing applies.';
+
+export function collectAskEvidence(r) {
+  const rows = [];
+  const add = (id, text, source) => rows.push({ id, text, source });
+  if (num(r.price)) add('price', `CoinGecko reported ${usd(r.price)} per token.`, r.priceBasis === 'pool-usd' ? 'pool' : 'token');
+  if (num(r.chg?.h1)) add('price_1h', `The checked pool’s reported 1h price change was ${pct(r.chg.h1)}.`, 'pool');
+  if (num(r.chg?.h24)) add('price_24h', `The checked pool’s reported 24h price change was ${pct(r.chg.h24)}.`, 'pool');
+  if (num(r.liq)) add('liquidity', `${r.liquidityBasis === 'token-total' ? 'Reported token liquidity' : 'Reported liquidity in the checked pool'} was ${usd(r.liq)}. A USD value alone does not show a withdrawal.`, r.liquidityBasis === 'token-total' ? 'token' : 'pool');
+  const f = r.flow?.h24;
+  if (num(f?.buys) && num(f?.sells)) add('trade_count', `${f.buys} buys vs ${f.sells} sells in 24h in the checked pool.`, 'pool');
+  if (num(r.holders?.count)) add('holders', `CoinGecko reported ${r.holders.count} holder addresses.`, 'token');
+  const sell = (r.checks || []).find((c) => c.k === 'Honeypot check');
+  if (sell?.s === 'na') add('sell_unverified', 'Sellability was not verified on this read.', 'checks');
+  if (num(r.deep?.early?.fromHi30Pct)) add('chart_30d', `The checked pool’s price was ${pct(r.deep.early.fromHi30Pct)} from its 30-day high.`, 'pool');
+  return rows;
+}
+
+export function chooseAskEvidence(text, rows) {
+  if (typeof text !== 'string' || text.length > 800) return [];
+  let ids;
+  try {
+    const payload = JSON.parse(text.trim());
+    if (!payload || Object.keys(payload).length !== 1 || !Array.isArray(payload.evidenceIds)) return [];
+    ids = payload.evidenceIds;
+  } catch (_) { return []; }
+  const byId = new Map(rows.map((x) => [x.id, x]));
+  return [...new Set(ids.filter((id) => typeof id === 'string' && byId.has(id)))].slice(0, 3).map((id) => byId.get(id));
+}
+
+async function pulseChat(env, ip, ctx, mode, clarify) {
+  const read = async(path) => {
+    const route = cgRoute(path, new URLSearchParams(), { internal: true });
+    const r = env.COINGECKO_API_KEY && !route.error ? await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null) : null;
+    return r?.ok ? { body: await r.json().catch(() => null), cached: r.headers.get('x-guardian-cache') === 'hit' } : null;
+  };
+  const [g, t] = await Promise.all([mode !== 'attention' ? read('/global') : null, mode !== 'global' ? read('/search/trending') : null]);
+  const stats = globalMarketStats(g?.body), attention = trendingAssets(t?.body);
+  // An empty list is distinct from an unavailable response.
+  if (!stats && attention === null) return clarify('pulse-unavailable', 'CoinGecko did not return a usable market snapshot just now.');
+  return json({ source: 'coingecko-market-pulse', mint: null, pulse: { mode, stats, attention,
+    statsCached: g?.cached === true, attentionCached: t?.cached === true, checkedAt: new Date().toISOString() },
+    answer: withFooter('CoinGecko market snapshot and search trends. Search popularity is not a price or buy signal.') });
+}
+
+async function marketChat(env, ip, ctx, intent, clarify) {
+  const read = async (path, params) => {
+    const route = cgRoute(path, new URLSearchParams(params), { internal: true });
+    const r = env.COINGECKO_API_KEY && !route.error ? await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null) : null;
+    return r?.ok ? await r.json().catch(() => null) : null;
+  };
+  let id = intent.id, listing = intent.listing || null;
+  if (!id) {
+    const indexed = lookupAsset(await readAssetCatalog(env, ip, ctx), intent.term);
+    const out = indexed.total ? indexed : findListedAssets(await read('/search', { query: intent.term }), intent.term);
+    if (!out) return clarify('market-unavailable', 'CoinGecko market search is unavailable right now.');
+    if (!out.total) return clarify('market-not-found', 'No exact CoinGecko listing matched. Try the full asset name or its CoinGecko ID.');
+    if (out.total > 1) return clarify('market-ambiguous', 'More than one CoinGecko listing matches. Choose its exact listing.',
+      { marketOptions: out.options.map(o => ({ ...o, question: marketSelection(intent, o.id) })) });
+    listing = out.options[0]; id = listing.id;
+  }
+  if (['ath','ath-gap','history'].includes(intent.mode)) {
+    const ath = intent.mode !== 'history';
+    const endpoint = '/coins/' + id + (ath ? '' : '/market_chart');
+    const data = await read(endpoint, ath ? { localization: 'false', tickers: 'false',
+      market_data: 'true', community_data: 'false', developer_data: 'false', sparkline: 'false' } : { days: String(intent.days) });
+    if (!data) return clarify('market-unavailable', 'CoinGecko history is unavailable right now.');
+    const marketHistory = intent.mode === 'ath-gap' ? listedAthGap(id, listing, data) : ath ? listedAth(id, listing, data) : listedHistory(id, listing, data, intent.days);
+    if (!marketHistory) return clarify('market-no-data', ath
+      ? 'CoinGecko did not return a verified all-time high for this exact listing.'
+      : 'CoinGecko did not return enough usable price samples for that window.');
+    return json({ mint: null, source: 'coingecko-market-history', marketHistory,
+      answer: withFooter(intent.mode === 'ath-gap' ? 'Comparison with the all-time high for this exact CoinGecko listing.' : ath ? 'All-time high reported by CoinGecko for this listing.' : 'USD price history from CoinGecko for this listing.') });
+  }
+  const data = await read('/simple/price', { ids: id });
+  if (!data) return clarify('market-unavailable', 'CoinGecko market data is unavailable right now.');
+  const market = listedQuote(id, listing, data);
+  if (!market) return clarify('market-no-data', 'CoinGecko did not return market figures for that listing. No values were estimated.');
+  const label = market.name || market.id;
+  return json({ source: 'coingecko-market', mint: null, market,
+    answer: withFooter(market.price === null ? `CoinGecko did not report a USD price for ${label}.`
+      : `CoinGecko reported ${usd(market.price)} for ${label}. This is listing data, not a chain or pool check.`) });
+}
+
+async function listedPairChat(env, ip, ctx, request, clarify) {
+  if (request.invalid) return clarify('listed-pair-invalid', 'Name two CoinGecko listings to compare. For example: “Compare Bitcoin and Ethereum by market cap”.');
+  const { pair, metric } = request;
+  const read = async (path, params) => {
+    const route = cgRoute(path, new URLSearchParams(params), { internal: true, listedPair: true });
+    const r = env.COINGECKO_API_KEY && !route.error ? await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null) : null;
+    return r?.ok ? await r.json().catch(() => null) : null;
+  };
+  const resolved = [];
+  for (let i=0; i<2; i++) {
+    const side = pair[i];
+    if (side.id) { resolved.push(side); continue; }
+    const indexed = lookupAsset(await readAssetCatalog(env, ip, ctx), side.term);
+    const out = indexed.total ? indexed : findListedAssets(await read('/search', { query: side.term }), side.term);
+    if (!out) return clarify('market-unavailable', 'CoinGecko listing search is unavailable. I didn’t guess either asset.');
+    if (!out.total) return clarify('market-not-found', 'No exact CoinGecko listing matched “' + side.term + '”. Try its full name or exact CoinGecko ID.');
+    if (out.total > 1) return clarify('market-ambiguous', 'Multiple CoinGecko listings match “' + side.term + '”. Choose one before comparing.',
+      { marketOptions: out.options.map(o => ({ ...o, question: listedPairSelection(pair.map((x,j) => j===i ? o : resolved[j] || x),metric) })) });
+    resolved.push(out.options[0]);
+  }
+  if (resolved[0].id === resolved[1].id) return clarify('listed-pair-same', 'Both names refer to the same CoinGecko listing. Choose two different assets.');
+  const raw = await read('/simple/price', { ids: resolved.map(x=>x.id).join(',') });
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return clarify('market-unavailable', 'The two-asset CoinGecko read is unavailable.');
+  const now = Date.now();
+  const quotes = resolved.map(x => listedQuote(x.id,x,raw,now) || { id:x.id, name:x.name || null, symbol:x.symbol || null });
+  const marketPair = { ...compareListedQuotes(quotes,metric), fromContext: request.fromContext === true };
+  return json({ mint:null, source:'coingecko-listed-comparison', marketPair,
+    answer:withFooter('Two exact CoinGecko listings compared using USD market data only. Not a pool or contract check.') });
+}
+
+async function comparePinnedPool(env, ip, ctx, context, request, clarify) {
+  const now = Date.now();
+  if (!validPoolContext(context, now)) {
+    return clarify('need-pool-hours', 'I need the original pool and comparison hours first. Start with an exact-pool sell activity check.');
+  }
+  const read = async (path, params = {}) => {
+    const route = cgRoute(path, new URLSearchParams(params), { internal:true });
+    const r = env.COINGECKO_API_KEY && !route.error ? await cgFetch(env, route, 'research:' + ip, ctx, 3200).catch(()=>null) : null;
+    return { status:r?.status, body:r?.ok ? await r.json().catch(()=>null) : null,
+      cached:r?.headers?.get('x-guardian-cache') === 'hit' };
+  };
+  let address = request.address;
+  if (request.dex) {
+    const found = await read(`${NET}/tokens/${context.mint}/pools`, {page:'1'});
+    const candidates = (Array.isArray(found.body?.data) ? found.body.data : []).slice(0,20)
+      .filter(r => matchesDex(request.dex, r?.relationships?.dex?.data?.id))
+      .map(r => verifyPool(r,context.mint)).filter(p => p?.other === context.other);
+    if (candidates.length !== 1) {
+      return clarify('need-exact-comparison-pool', candidates.length > 1
+        ? 'More than one pool matches this venue and pair. Paste the exact pool address to use the same hours.'
+        : 'CoinGecko didn’t return one verified pool for this venue and pair. Paste its exact pool address; I didn’t guess.',
+        { options:[...new Set(candidates.map(p=>p.address))].slice(0,5).map(mint=>({mint,sym:request.dex,question:'Compare the same hours in pool '+mint})) });
+    }
+    address = candidates[0].address;
+  }
+  const meta = await read(`${NET}/pools/${address}`);
+  const pair = verifyPool(meta.body?.data, context.mint);
+  if (!pair || pair.address !== address || pair.other !== context.other ||
+      (request.dex && !matchesDex(request.dex,meta.body?.data?.relationships?.dex?.data?.id))) {
+    return clarify('comparison-pool-mismatch', 'I couldn’t verify that exact pool with the same two token addresses. No trade comparison was made.');
+  }
+  const items = [], seen = new Set();
+  let cursor, complete = false, cached = false, reason = 'The page budget was reached before CoinGecko confirmed the end.';
+  for (let i=0; i<RANGE_PAGES; i++) {
+    const page = await read(`${NET}/pools/${address}/trades/range`, {
+      from:String(Math.floor(context.start/1000)), to:String(Math.ceil(context.end/1000)),
+      per_page:String(RANGE_PAGE), ...(cursor ? {cursor} : {}),
+    });
+    if (!Array.isArray(page.body?.data) || page.body.data.length > RANGE_PAGE) {
+      reason = [401,403].includes(page.status) ? 'CoinGecko did not grant access to the exact-range trade read.' :
+        'CoinGecko did not return a usable page for this time range.';
+      break;
+    }
+    cached ||= page.cached;
+    items.push(...page.body.data);
+    const next = page.body.meta?.next_cursor;
+    if (next === null) { complete = true; break; }
+    if (typeof next !== 'string' || !/^[A-Za-z0-9_.=+\/-]{1,2048}$/.test(next) || seen.has(next) || !page.body.data.length) {
+      reason = 'CoinGecko’s pagination could not be verified.';
+      break;
+    }
+    seen.add(next); cursor = next;
+  }
+  const poolRange = summarizePoolRange({pair,start:context.start,end:context.end,rows:items,complete,reason:complete?null:reason,cached});
+  return json({mint:null,source:'coingecko-pinned-pool-range',poolRange,answer:withFooter([poolRange.lead,poolRange.reason,poolRange.limit].filter(Boolean).join(' '))});
+}
+
+async function establishedMarketChat(env, ip, ctx, match, clarify) {
+  const path = `${NET}/pools/${match.address}`;
+  const route = cgRoute(path, new URLSearchParams());
+  const response = !route.error ? await cgFetch(env, route, 'research:' + ip, ctx, 4000).catch(()=>null) : null;
+  const data = response?.ok ? await response.json().catch(()=>null) : null;
+  const verified = verifyPool(data?.data, match.mint);
+  if (!verified || verified.address !== match.address || verified.other !== match.quote ||
+      data.data.relationships?.base_token?.data?.id !== 'solana_' + match.mint) {
+    return clarify('ticker-pool-not-verified', 'I found a leading Solana match, but couldn’t verify its exact pool. Paste the mint to retry; I didn’t switch to another token.');
+  }
+  const a = data.data.attributes;
+  const value = x => (typeof x === 'number' || typeof x === 'string' && x.trim()) && Number.isFinite(Number(x)) && Number(x) >= 0 ? Number(x) : null;
+  const price = value(a.base_token_price_usd);
+  const vol = value(a.volume_usd?.h24);
+  const liq = value(a.reserve_in_usd);
+  const chgRaw = a.price_change_percentage?.h24;
+  const change24h = (typeof chgRaw === 'number' || typeof chgRaw === 'string' && chgRaw.trim()) &&
+    Number.isFinite(Number(chgRaw)) && Number(chgRaw) >= -100 ? Number(chgRaw) : null;
+  const market = { ...match, price:price > 0 ? price : null, volume24h:vol, liquidity:liq,change24h,
+    checkedAt:new Date().toISOString(),cached:response.headers.get('x-guardian-cache') === 'hit' };
+  return json({mint:match.mint,source:'coingecko-established-solana-match',establishedMarket:market,
+    answer:withFooter(match.listing
+      ? 'CoinGecko’s listing confirms the exact Solana contract. Listing does not mean this token is safe to buy.'
+      : 'I used the established Solana match that leads the same-ticker results on liquidity and activity, with another active mature pool. This does not prove originality or safety.')});
+}
+
+async function contractPriceChat(env, ip, ctx, mint, clarify, listing = null) {
+  const route = cgRoute(`/onchain/simple/networks/solana/token_price/${mint}`,
+    new URLSearchParams({ include_24hr_price_change:'true', ...(listing ? { include_24hr_vol:'true', include_total_reserve_in_usd:'true' } : {}) }),
+    { internal:true, catalogQuote:!!listing });
+  const r = env.COINGECKO_API_KEY && !route.error ? await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null) : null;
+  if (!r?.ok) return clarify('contract-price-unavailable', 'CoinGecko on-chain pricing is unavailable right now.');
+  const payload = await r.json().catch(() => null);
+  if (!payload || payload.data?.type !== 'simple_token_price') return clarify('contract-price-unavailable', 'CoinGecko returned no usable on-chain price response.');
+  const contractPrice = parseContractPrice(payload, mint, Date.now(), { marketStats:!!listing });
+  if (!contractPrice) return clarify('contract-price-no-data', 'CoinGecko did not return a price for this exact Solana address. It was not estimated.');
+  const label = listing ? [listing.name, listing.symbol ? '(' + listing.symbol.toUpperCase() + ')' : ''].filter(Boolean).join(' ') : null;
+  return json({ source: 'coingecko-solana-contract-price', mint,
+    contractPrice: { ...contractPrice, ...(listing ? { listing:listing.id, label } : {}), cached: r.headers.get('x-guardian-cache') === 'hit' },
+    answer: withFooter(label ? 'CoinGecko maps ' + label + ' to this Solana address. The price is from its on-chain quote, not a safety check.'
+      : 'CoinGecko’s routed on-chain quote for this Solana address.') });
+}
+
 async function handleChat(req, env, ip, ctx) {
   if (!env.CHAT_API_KEY) return json({ error: 'NOT_CONFIGURED', fallback: 'snapshot' }, 503);
   let body;
@@ -587,53 +1016,310 @@ async function handleChat(req, env, ip, ctx) {
   const q = String((body && body.question) || '').trim();
   if (!q || q.length > 300) return json({ error: 'BAD_QUESTION', max: 300 }, 400);
   const preset = ['safe', 'balanced', 'degen'].includes(body && body.preset) ? body.preset : 'balanced';
-  const hint = body && typeof body.mint === 'string' && MINT_RE.test(body.mint) ? body.mint : null;
+  const hint = body && typeof body.mint === 'string' && validChatAddress(body.mint) ? body.mint : null;
   if (!(await allowed(env.CHAT_LIMITER, mem.hits, 'chat:' + ip, 6))) return json({ error: 'CHAT_RATE_LIMITED', retryAfterSec: 60 }, 429, { 'retry-after': '60' });
   const limit = Number(env.CHAT_DAILY_LIMIT || 300);
   const count = await chatCount(env);
   if (count.n >= limit) return json({ error: 'CHAT_DAILY_LIMIT', limitReached: true, fallback: 'snapshot' }, 429);
 
-  let radar = { tokens: [] };
-  try { radar = await radarSnapshot(env); } catch (_) { /* answer from live data or say it is not available */ }
-  const tokens = Array.isArray(radar.tokens) ? radar.tokens : [];
-  const extra = async (names) => Promise.all(names.map((nm) => snapshot(env, nm).catch(() => null)));
-  const ca = q.match(new RegExp(B58));
+  const addresses = [...new Set([...q.matchAll(new RegExp(`(?:^|[^A-Za-z0-9])(${B58})(?![A-Za-z0-9])`, 'g'))].map((m) => m[1]))];
+  const deepCard = body && body.deep === true && hint;
   const wantDeep = (body && body.deep === true) || DEEP_Q.test(q);
-  let t = ca ? tokens.find((x) => x && x.mint === ca[0]) || null : findToken(q, tokens);
-  let target = ca ? { mint: ca[0], by: 'ca' } : t ? { mint: t.mint, by: 'radar' } : null;
-  // The Deep research button on a card sends that card's mint.
-  if (!ca && body && body.deep === true && hint) {
-    target = { mint: hint, by: 'context' };
-    t = tokens.find((x) => x && x.mint === hint) || null;
+  const clarify = (code, answer, detail = {}) => json({ answer: withFooter(answer), mint: null, resolution: { code, ...detail } });
+  // A chain address is not a fuzzy listing name; enforce this before interpreting market text.
+  if (/\b0x[0-9a-f]{40}\b/i.test(q)) {
+    return clarify('unsupported-chain-address', 'Contract checks currently support Solana only. Ask for the asset by CoinGecko name or ID to see market data.');
   }
+  // Explicit labels and truncated addresses must never become token names or
+  // take the user's previous mint. Check this before market/name routing.
+  const markedAddress = /\b(?:contract\s+address|mint\s+address|alamat\s+(?:kontrak|mint)|ca)\s*[:=]\s*/i.exec(q);
+  const tail = markedAddress ? q.slice(markedAddress.index + markedAddress[0].length) : '';
+  const markedValue = markedAddress ? (tail.match(/^[`"“']?([^\s`"”',?!;)]+)/)?.[1] || '') : '';
+  const mintedValue = markedValue.endsWith('.') && !markedValue.endsWith('..') ? markedValue.slice(0,-1) : markedValue;
+  const truncated = /\b(?=[A-Za-z0-9]{0,43}\d)[A-Za-z0-9]{8,44}(?:\.{2,}|…)(?:[A-Za-z0-9]{0,12})/.test(q);
+  if (truncated || (markedAddress && !validChatAddress(mintedValue)) ||
+      addresses.some(mint => !validChatAddress(mint)) || (!addresses.length && /\b[A-Za-z0-9]{32,80}\b/.test(q))) {
+    return clarify('invalid-address', 'That doesn’t look like a complete Solana token contract address. Copy the full token (mint) address, not the shortened label, pool address, or wallet address. I didn’t switch to another token.');
+  }
+  const buyRisk = !OWN_Q.test(q) ? buyRiskIntent(q) : null;
+  const followSize = !wantDeep && !addresses.length ? exitSizeFollowUp(q) : null;
+  const pinnedExit = validChatAddress(hint) && body.exitContext?.mint === hint &&
+    validChatAddress(body.exitContext.address) && validChatAddress(body.exitContext.other) &&
+    body.exitContext.other !== hint ? body.exitContext : null;
+  if (followSize && !followSize.invalidSize && !pinnedExit) return clarify('need-exit-context', 'Which Solana token and pool should I check? Start with an Exit Check, then ask about another amount.');
+  const sellCheck = !OWN_Q.test(q) ? followSize || exitIntent(q) : null;
+  const newPool = !buyRisk && !sellCheck && !wantDeep ? poolFollowUp(q) : null;
+  if (newPool) return comparePinnedPool(env,ip,ctx,body?.poolContext,newPool,clarify);
+  if (sellCheck?.invalidSize) return clarify('exit-size', 'Use one USD size, for example: “Can I sell $500 of this token?”');
+  const pulse = !buyRisk && !sellCheck && !wantDeep && !addresses.length ? marketPulseIntent(q) : null;
+  if (pulse) return pulseChat(env, ip, ctx, pulse, clarify);
+  const marketFollowUp = !hint && !addresses.length && !buyRisk && !sellCheck && !wantDeep && !OWN_Q.test(q) ? listedFollowUp(q) : null;
+  if (marketFollowUp) {
+    const marketId = body?.marketContext;
+    if (typeof marketId !== 'string' || !MARKET_ID.test(marketId)) {
+      return clarify('need-market-context', 'Which CoinGecko listing do you mean? Ask for its market data by full name, then follow up.');
+    }
+    return marketChat(env, ip, ctx, { ...marketFollowUp, id: marketId }, clarify);
+  }
+  const nextListing = !hint && !addresses.length && !buyRisk && !sellCheck && !wantDeep && !OWN_Q.test(q) ? listedHistorySwitch(q, body?.marketDays) : null;
+  if (nextListing) {
+    if (!nextListing.days || typeof body?.marketContext !== 'string' || !MARKET_ID.test(body.marketContext)) {
+      return clarify('need-market-window', 'Which time window for this CoinGecko listing: 7 or 30 days?');
+    }
+    return marketChat(env, ip, ctx, nextListing, clarify);
+  }
+  const pairMetric = !hint && !addresses.length && !buyRisk && !sellCheck && !wantDeep && !OWN_Q.test(q)
+    ? listedPairMetricFollowUp(q) : null;
+  if (pairMetric && !body?.marketContext) {
+    const ids = body?.marketPairContext;
+    if (!validListedPairIds(ids)) {
+      return clarify('need-listed-pair', 'Which asset or pair do you mean? Name the asset, or start with “Compare Bitcoin and Ethereum by market cap”.');
+    }
+    return listedPairChat(env, ip, ctx, { pair: ids.map(id => ({ id })), metric: pairMetric, fromContext:true }, clarify);
+  }
+  const marketIntent = !buyRisk && !sellCheck && !wantDeep && !OWN_Q.test(q) ? (historyIntent(q) || globalMarketIntent(q)) : null;
+  if (marketIntent && (marketIntent.id || !addresses.length)) return marketChat(env, ip, ctx, marketIntent, clarify);
+  const exactPrice = !buyRisk && !sellCheck && !wantDeep ? contractPriceIntent(q) : null;
+  if (exactPrice) {
+    if (!exactPrice.mint) return clarify('invalid-address', 'Use the full Solana token address for a contract price check.');
+    return contractPriceChat(env, ip, ctx, exactPrice.mint, clarify);
+  }
+  const closedPool = !buyRisk && !sellCheck && !wantDeep ? closedPoolIntent(q) : null;
+  if (closedPool) {
+    const address = closedPool.address;
+    if (!address) return clarify('invalid-pool', 'Paste the exact Solana pool address.');
+    const readPool = async (path) => {
+      const route = cgRoute(path, new URLSearchParams());
+      const res = env.COINGECKO_API_KEY && !route.error ? await cgFetch(env, route, 'research:' + ip, ctx, 4000).catch(() => null) : null;
+      return { body: res?.ok ? await res.json().catch(() => null) : null, cached: res?.headers?.get('x-guardian-cache') === 'hit' };
+    };
+    const first = await readPool(`${NET}/pools/${address}`);
+    const now = Date.now();
+    if (!closedPoolTradeReport(address, first.body, null, now)) {
+      return clarify('pool-not-verified', 'I couldn’t verify that exact Solana pool and its token pair. I didn’t substitute a different pool.');
+    }
+    const trades = await readPool(`${NET}/pools/${address}/trades`);
+    const poolHours = closedPoolTradeReport(address, first.body, trades.body, now, trades.cached);
+    return json({ mint: null, source: 'coingecko-pool-hours', poolHours, answer: withFooter(poolHours.trend.lead + ' ' + poolHours.limit) });
+  }
+  const listedPair = !buyRisk && !sellCheck && !wantDeep ? listedComparisonIntent(q) : null;
+  if (listedPair) return listedPairChat(env, ip, ctx, listedPair, clarify);
+  const selectors = !deepCard && COMPARE_Q.test(q) ? compareSelectors(q) : null;
+  if (selectors) return compareChat(env, ip, ctx, selectors, clarify);
+  if (addresses.length > 1 || (!sellCheck && new Set((q.match(/\$[A-Za-z0-9]{2,20}\b/g) || []).map((x) => x.toLowerCase())).size > 1) || (COMPARE_Q.test(q) && !deepCard)) {
+    return clarify('compare-unsupported', 'Use two Solana token names, tickers or addresses. Example: Compare $BONK vs $WIF.');
+  }
+  const moveIntent = !buyRisk && !sellCheck && !wantDeep ? movementIntent(q) : null;
+  const moveContext = moveIntent && /^(?:|it|this|that|itself|the price|its price|price|ini|itu|token ini|token itu|harganya)$/i.test(moveIntent.subject);
+  const moving = movementContextWindow(moveIntent, hint, body?.movementContext, { contextual: moveContext, hasAddress: addresses.length > 0 });
+  let radar = { tokens: [] };
+  const loadRadar = async () => { try { radar = await radarSnapshot(env); } catch (_) {} };
+  const listed = (mint) => Array.isArray(radar.tokens) ? radar.tokens.find(x => x?.mint === mint) || null : null;
+  const extra = async (names) => Promise.all(names.map((nm) => snapshot(env, nm).catch(() => null)));
+  const ca = addresses[0];
+  const wantsRank = !moving && !sellCheck && !buyRisk && !ca && !deepCard && /#\s?1\b|number one|nomor satu/i.test(q);
+  if (wantsRank) await loadRadar();
+  const ranked = wantsRank && Array.isArray(radar.tokens) ? radar.tokens.find(x => x?.mint && x.trendingRank === 1) : null;
+  let target = ca ? { mint: ca, by: 'ca' } : deepCard ? { mint: hint, by: 'context' } : ranked ? { mint: ranked.mint, by: 'radar' } : null;
+  let t = target ? listed(target.mint) : null;
   let facts = null;
-  if (!target && (AGENT_Q.test(q) || EXIT_Q.test(q))) {
+  const searched = [];
+  const shortCheck = quickAssetSubject(q);
+  const candidates = target ? [] : buyRisk ? (buyRisk.subject ? [buyRisk.subject.replace(/^\$/, '')] : []) : sellCheck ? (sellCheck.subject ? [sellCheck.subject.replace(/^\$/, '')] : []) : moving
+    ? (moveContext ? [] : [moving.subject.replace(/^\$/, '')])
+    : !wantDeep && !OWN_Q.test(q) && shortCheck && nameCandidates(q).length
+      ? [shortCheck.replace(/^\$/, '')] : nameCandidates(q);
+  const named = namedAssetRoute({ holderHistory:buyRisk?.holderHistory, holders:buyRisk?.holders,
+    buyRisk, exit:sellCheck, movement:moving, deep:wantDeep, quick:shortCheck,
+    solana:/\b(?:on|di) solana[?.!]*$/i.test(q) });
+  if (!target && candidates.length && !OWN_Q.test(q) && (named.kind !== 'general')) {
+    const subject = named.kind === 'quick' ? shortCheck : candidates[0];
+    const catalog = await readAssetCatalog(env, ip, ctx);
+    const indexed = lookupAsset(catalog, subject, { solana:named.scope === 'solana' });
+    const globalMatch = named.scope === 'solana' && !indexed.total ? lookupAsset(catalog, subject) : null;
+    if (globalMatch?.total === 1 && globalMatch.options[0].mint === null && named.kind !== 'quick') {
+      return clarify('no-listed-solana-contract', 'This CoinGecko listing has no Solana contract mapping. That is not proof it lacks a Solana asset. Paste the exact Solana mint for this check, or ask for its global market data.');
+    }
+    const options = indexed.options;
+    if (indexed.total > 1) {
+      if (named.scope === 'any') return clarify('market-ambiguous', 'More than one CoinGecko listing matches. Choose the exact asset.',
+        { marketOptions:options.map(o => ({ ...o, question:o.mint ? 'Contract price ' + o.mint : 'Market cg:' + o.id })) });
+      const question = o => named.kind === 'holder-history' ? 'Check holder count for ' + o.mint :
+        named.kind === 'holders' ? 'Check holder concentration for ' + o.mint :
+        named.kind === 'risk' ? 'Buy risk check for ' + o.mint :
+        named.kind === 'exit' ? 'Exit check for ' + o.mint + (sellCheck.size === null ? '' : ' $' + sellCheck.size) :
+        named.kind === 'movement' ? 'Check ' + moving.window + (moving.activity ? ' trade activity for ' : ' price move for ') + o.mint :
+        named.kind === 'deep' ? 'Deep research ' + o.mint : 'Contract price ' + o.mint;
+      return clarify('ambiguous', 'CoinGecko lists more than one matching Solana contract. Pick the exact one.',
+        { options:options.map(o => ({ mint:o.mint, sym:o.symbol, name:o.name, question:question(o) })), total:indexed.total });
+    }
+    if (indexed.total === 1) {
+      const one = options[0];
+      if (named.kind === 'quick') return one.mint ? contractPriceChat(env, ip, ctx, one.mint, clarify, one)
+        : marketChat(env, ip, ctx, { id:one.id, listing:one }, clarify);
+      target = { mint:one.mint, by:'catalog', sym:one.symbol, name:one.name, others:0 };
+      t = listed(one.mint);
+    }
+  }
+  if (!target && candidates.length) {
+    let hadUnavailable = !env.COINGECKO_API_KEY;
+    if (env.COINGECKO_API_KEY) for (const cand of candidates) {
+      const route = cgRoute('/onchain/search/pools', new URLSearchParams({query:cand,network:'solana',include:'base_token,quote_token'}));
+      if (route.error) { hadUnavailable = true; continue; }
+      const t0 = Date.now();
+      const r = await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null);
+      const data = r && r.ok ? await r.json().catch(() => null) : null;
+      const ok = !!(data && Array.isArray(data.data));
+      searched.push({ name: 'Name search', ok, ms: Date.now() - t0, status: r ? r.status : 0 });
+      if (!ok) { hadUnavailable = true; continue; }
+      const pick = pickFromSearch(data, cand);
+      if (!pick) continue;
+      const ticker = !buyRisk && !sellCheck && !moving && !wantDeep && !OWN_Q.test(q) ? simpleTickerCheck(q) : null;
+      const listedMatch = ticker ? soleListedTicker(data,ticker,pick) : null;
+      if (listedMatch) {
+        const listingRoute = cgRoute('/coins/' + listedMatch.listing, new URLSearchParams({
+          localization:'false',community_data:'false',developer_data:'false',market_data:'false',tickers:'false',sparkline:'false',
+        }), {internal:true});
+        const lr = !listingRoute.error ? await cgFetch(env,listingRoute,'research:'+ip,ctx,3500).catch(()=>null) : null;
+        const listing = lr?.ok ? await lr.json().catch(()=>null) : null;
+        if (listing?.id === listedMatch.listing && listing.platforms?.solana === listedMatch.mint) {
+          return establishedMarketChat(env,ip,ctx,listedMatch,clarify);
+        }
+        // Fail closed on a conflicting listing; a timeout is not an identity denial.
+        if (listing && listing.platforms?.solana && listing.platforms.solana !== listedMatch.mint) {
+          return clarify('ambiguous','CoinGecko’s listing and pool search don’t agree on the Solana contract. Choose the exact mint rather than relying on activity.',
+            {options:pick.options,total:pick.others+1});
+        }
+      }
+      const dominant = ticker ? establishedTicker(data,ticker,pick) : null;
+      if (dominant) return establishedMarketChat(env,ip,ctx,dominant,clarify);
+      if (pick.others) {
+        const options = buyRisk ? pick.options.map(o => ({ ...o, question: `${buyRisk.holderHistory ? "Check holder count" : buyRisk.holders ? "Check holder concentration" : "Buy risk check"} for ${o.mint}` })) : sellCheck ? pick.options.map(o => ({ ...o, question: `Exit check for ${o.mint}${sellCheck.size === null ? '' : ' $' + sellCheck.size}` })) : moving ? pick.options.map(o => ({ ...o, question: `Check ${moving.window} ${moving.activity ? "trade activity" : "price move"} for ${o.mint}` })) : pick.options;
+        return clarify('ambiguous', 'More than one Solana token matches. Pick the exact address before I check it.', { options, total: pick.others + 1 });
+      }
+      target = { mint: pick.mint, by: 'search', others: 0, sym: pick.sym, name: pick.name };
+      t = listed(pick.mint);
+      break;
+    }
+    if (!target) return clarify(hadUnavailable ? 'lookup-unavailable' : 'not-found', hadUnavailable
+      ? 'CoinGecko search could not verify the token just now. Paste the exact address or try again.'
+      : 'CoinGecko didn’t return an exact Solana match for “' + safeName(candidates[0]) + '”. Check the spelling or paste the full token contract address. I didn’t pick a similar name.');
+  }
+  if (!target && hint && (buyRisk || sellCheck || moveContext || CONTEXT_Q.test(q))) {
+    target = { mint: hint, by: 'context' };
+    t = listed(hint);
+  }
+  if (buyRisk) {
+    if (!target) return clarify('need-token', 'Which Solana token do you want to check? Paste its exact address or type its name.');
+    const read = async (path, params) => {
+      const route = cgRoute(path, new URLSearchParams(params));
+      return !route.error && env.COINGECKO_API_KEY ? cgFetch(env, route, 'research:' + ip, ctx, 4000).catch(() => null) : null;
+    };
+    if (buyRisk.holderHistory) {
+      const response = await read(`${NET}/tokens/${target.mint}/holders_chart`, { days: '7' });
+      const holderHistory = buildHolderHistory(target.mint, response?.ok ? await response.json().catch(() => null) : null, {
+        symbol: target.sym, cached: response?.headers?.get('x-guardian-cache') === 'hit',
+      });
+      const sourceTimes = holderHistory.latest ? 'Latest observation: ' + holderHistory.latest.at +
+        (holderHistory.older ? ' (over 24 hours old).' : '.') +
+        (holderHistory.earlier ? ' Earlier observation: ' + holderHistory.earlier.at + '.' : '') : '';
+      return json({ mint: target.mint, source: 'coingecko-holder-history', ai: null, holderHistory,
+        answer: withFooter([holderHistory.lead, sourceTimes, holderHistory.limit].filter(Boolean).join(' ')) });
+    }
+    if (buyRisk.holders) {
+      const info = await read(`${NET}/tokens/${target.mint}/info`, {});
+      const holderCheck = buildHolderConcentration(target.mint, info?.ok ? await info.json().catch(() => null) : null, {
+        symbol: target.sym, cached: info?.headers?.get('x-guardian-cache') === 'hit',
+      });
+      return json({ mint: target.mint, source: 'coingecko-holder-concentration', ai: null, holderCheck,
+        answer: withFooter([holderCheck.lead, holderCheck.meaning, holderCheck.dataNote, holderCheck.limit].filter(Boolean).join(' ')) });
+    }
+    const [info, pools] = await Promise.all([
+      read(`${NET}/tokens/${target.mint}/info`, {}),
+      read(`${NET}/tokens/${target.mint}/pools`, { page: '1' }),
+    ]);
+    const readBody = async (response) => response?.ok ? response.json().catch(() => null) : null;
+    const [infoData, poolData] = await Promise.all([readBody(info), readBody(pools)]);
+    const checked = buildBuyRisk(target.mint, infoData, poolData, {
+      symbol: target.sym, cached: [info, pools].some(r => r?.headers?.get('x-guardian-cache') === 'hit'),
+    });
+    return json({ mint: target.mint, source: 'coingecko-buy-risk', ai: null, buyRisk: checked,
+      answer: withFooter([checked.lead, checked.meaning, checked.limit, checked.next].filter(Boolean).join(' ')) });
+  }
+  if (sellCheck) {
+    if (!target) return clarify('need-token', 'Which Solana token do you want to check? Use its name or exact contract address.');
+    const read = async (path, params) => {
+      const route = cgRoute(path, new URLSearchParams(params));
+      return !route.error && env.COINGECKO_API_KEY ? cgFetch(env, route, 'research:' + ip, ctx, 4000).catch(() => null) : null;
+    };
+    const pools = sellCheck.pinned ? await read(`${NET}/pools/${pinnedExit.address}`, {}) :
+      await read(`${NET}/tokens/${target.mint}/pools`, { page: '1' });
+    const data = pools?.ok ? await pools.json().catch(() => null) : null;
+    const candidate = sellCheck.pinned ? verifyPool(data?.data,target.mint) : null;
+    if (sellCheck.pinned && (!candidate || candidate.address !== pinnedExit.address || candidate.other !== pinnedExit.other)) {
+      return clarify('exit-pool-not-verified', 'I couldn’t reverify the original pool and pair. I didn’t switch to another pool.');
+    }
+    const [pool, backup] = sellCheck.pinned ? [candidate] : selectExitPools(data, target.mint);
+    const readTrades = (p) => read(`${NET}/pools/${p.address}/trades`, {});
+    const trades = pool ? await readTrades(pool) : null;
+    const now = Date.now();
+    const sample = trades?.ok ? verifiedTradeSample(await trades.json().catch(() => null), pool, now) : null;
+    const fromCache = (r) => r?.headers?.get('x-guardian-cache') === 'hit';
+    const options = { cached: [pools, trades].some(fromCache), now, symbol: target.sym, poolUnavailable: !Array.isArray(data?.data) };
+    let exitCheck = buildExitEvidence(sellCheck, pool, sample, options);
+    // No extra read after an upstream/rate failure or once we have a useful example.
+    if (backup && sample && !exitCheck.examples.length) {
+      const response = await readTrades(backup);
+      const next = response?.ok ? verifiedTradeSample(await response.json().catch(() => null), backup, now) : null;
+      if (next) next.comparisonSignatures = sample.signatures;
+      exitCheck = extendExitEvidence(exitCheck, buildExitEvidence(sellCheck, backup, next, { ...options, cached: [pools, response].some(fromCache) }));
+    }
+    exitCheck.samePool = sellCheck.pinned === true;
+    return json({ mint: target.mint, source: 'coingecko-exit-evidence', ai: null, exitCheck,
+      answer: withFooter([exitCheck.lead, exitCheck.gap].join(' ')) });
+  }
+  if (moving) {
+    if (!target) return clarify('need-token', 'Which Solana token do you mean? Paste its name or contract address.');
+    const route = cgRoute(`${NET}/tokens/${target.mint}/pools`, new URLSearchParams({ include: 'base_token,quote_token', page: '1' }));
+    const r = !route.error && env.COINGECKO_API_KEY ? await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null) : null;
+    const payload = r?.ok ? await r.json().catch(() => null) : null;
+    const movement = buildMovement(payload, target.mint, moving.window, { cached: r?.headers?.get('x-guardian-cache') === 'hit', symbol: target.sym });
+    movement.windowFromContext = moving.windowFromContext === true && target.mint === hint && target.by === 'context';
+    if (moving.activity) {
+      const address = movement.rows[0]?.address;
+      const route = address ? cgRoute(`${NET}/pools/${address}/trades`, new URLSearchParams()) : null;
+      const res = route && !route.error ? await cgFetch(env, route, 'research:' + ip, ctx, 4000).catch(() => null) : null;
+      movement.activity = sampledTradeActivity(res?.ok ? await res.json().catch(() => null) : null, movement, address, {
+        now: Date.parse(movement.at), cached: res?.headers?.get('x-guardian-cache') === 'hit',
+      });
+      movement.hypothesis = sellingHypothesis(movement, movement.activity);
+    }
+    const plan = !moving.activity && planCandleCheck(movement);
+    if (plan) {
+      const summary = await Promise.all(plan.addresses.map(async (address) => {
+        const route = cgRoute(`${NET}/pools/${address}/ohlcv/${plan.interval}`, new URLSearchParams({
+          aggregate: String(plan.aggregate), limit: String(plan.limit), before_timestamp: String(plan.end - 1), currency: 'usd', token: 'base'
+        }));
+        const r = !route.error ? await cgFetch(env, route, 'research:' + ip, ctx, 4000).catch(() => null) : null;
+        const data = r?.ok ? await r.json().catch(() => null) : null;
+        return { address, change: candleMove(data, target.mint, movement.quoteMint, plan) };
+      }));
+      movement.crossCheck = summarizeCandleCheck(plan, summary);
+    }
+    return json({ mint: target.mint, source: 'pool-comparison', ai: null, movement,
+      answer: withFooter([movement.hypothesis?.text, movement.lead, movement.crossCheck?.lead, movement.activity?.lead, movement.activity?.trend?.lead, movement.activity?.scope || movement.gap].filter(Boolean).join(' ')) });
+  }
+  if (!target && OWN_ONLY.test(q)) {
     const [pf, agent, activity] = await extra(['portfolio', 'agent', 'activity']);
     facts = agentFacts(pf, agent, activity);
   }
-  const general = /\b(trend\w*|today|top|best|hot|which|tokens|radar|list|bought|pick)\b/i.test(q);
-  if (!target && !facts && hint && /\b(it|its|this|that|ini|itu)\b/i.test(q)) {
-    target = { mint: hint, by: 'context' };
-    t = tokens.find((x) => x && x.mint === hint) || null;
+  if (!target && !facts && (EXIT_Q.test(q) || CONTEXT_Q.test(q) || OWN_Q.test(q))) {
+    return clarify('need-token', 'Which Solana token do you mean? Paste its name or contract address.');
   }
-  const searched = [];
-  if (!target && !facts && env.COINGECKO_API_KEY) {
-    // A token named by its ticker or name: find it with CoinGecko's search, not only on Guardian's radar.
-    for (const cand of nameCandidates(q)) {
-      const route = cgRoute('/onchain/search/pools', new URLSearchParams(`query=${encodeURIComponent(cand)}&network=solana&include=base_token`));
-      if (route.error) continue;
-      const t0 = Date.now();
-      const r = await cgFetch(env, route, 'research:' + ip, ctx).catch(() => null);
-      searched.push({ name: 'Name search', ok: !!(r && r.ok), ms: Date.now() - t0, status: r ? r.status : 0 });
-      const pick = r && r.ok ? pickFromSearch(await r.json().catch(() => null), cand) : null;
-      if (pick) {
-        target = { mint: pick.mint, by: 'search', others: pick.others, sym: pick.sym, name: pick.name };
-        t = tokens.find((x) => x && x.mint === pick.mint) || null;
-        break;
-      }
-    }
-  }
+  const general = /\b(trend\w*|today|top|best|hot|which|tokens|radar|list|picked)\b/i.test(q);
 
+  if (!wantsRank && (target || general) && !facts) await loadRadar();
+  if (target) t = listed(target.mint);
   let research = null;
   let verdict = null;
   let deepRun = null;
@@ -644,35 +1330,61 @@ async function handleChat(req, env, ip, ctx) {
   }
   if (target && env.COINGECKO_API_KEY) {
     research = await runResearch(env, target.mint, ip, ctx, { by: target.by, others: target.others, sym: target.sym, name: target.name, top10: t ? t.top10Pct : null, deep: !!deepRun, deepSkipped }).catch(() => null);
+    if (research?.identityProblem === 'address-not-indexed' && t) research = null; // Keep a dated same-address Radar snapshot as a clearly labeled fallback.
+    if (research?.identityProblem) {
+      const code = research.identityProblem;
+      return clarify(code, code === 'address-mismatch'
+        ? 'CoinGecko returned data for a different token address. I didn’t use it. Recheck the contract address or try again.'
+        : 'This has the format of a Solana address, but CoinGecko didn’t find a token for it. Check the network and copy the token mint, not a wallet or pool address. An unindexed token may also be missing.');
+    }
     if (research) research.calls = searched.concat(research.calls);
     if (research && deepRun) { const b = deepRun.bump(); if (ctx && ctx.waitUntil) ctx.waitUntil(b); else await b; }
   }
   if (target) {
     const check = !t && research && research.check ? research.check : null;
     verdict = t ? verdictWord(t, preset) : check ? verdictWord(check, preset) : 'Not enough data';
-    const [pf, watch, exitcheck] = await extra(['portfolio', 'watch', 'exitcheck']);
-    const pos = positionFacts(target.mint, pf, watch, exitcheck);
+    let pos = '';
+    if (OWN_Q.test(q)) {
+      const [pf, watch] = await extra(['portfolio', 'watch']);
+      pos = positionFacts(target.mint, pf, watch);
+      const book = pf && pf.books && pf.books.guardian;
+      const hold = book && Array.isArray(book.open) ? book.open.some((x) => x.mint === target.mint) : null;
+      if (research) research.practicePosition = hold === null ? 'Guardian’s practice wallet snapshot is unavailable.'
+        : hold ? 'Guardian holds this exact token in its practice wallet.' : 'This exact token is not in Guardian’s open practice positions.';
+    }
     facts = (t ? tokenFacts(t) + `\nThe visitor uses the ${NAMES[preset]} preset: lead with the Verdict ${NAMES[preset]} line.`
       : check ? checkFacts(check, preset)
       : 'Guardian\'s verdict: Not enough data. Guardian has not scored this token, so it makes no buy call. The card shows this on its own line: do not lead with it.') +
       (research && t ? '\n' + staleNote(radar.generatedAt, t, research) : '') +
       (research ? '\n' + researchFacts(research) : '') +
       (research && research.deep ? '\n' + deepFacts(research.sym, research.deep) : '') + (pos ? '\n' + pos : '');
-    if (!research && !t) facts = `Mint ${target.mint.slice(0, 4)}…${target.mint.slice(-4)}: no data available right now.`;
+    if (!research) {
+      // With no token card, never let generic model prose substitute another token.
+      const answer = t ? `Guardian’s saved Radar verdict for this exact address is ${verdict} under ${NAMES[preset]}. Live research was unavailable.`
+        : 'I couldn’t verify this exact token right now. Check the mint and network, or try again shortly. No other token was substituted.';
+      return json({ answer: withFooter(answer), mint: target.mint, source: t ? 'radar' : 'live', verdict, preset,
+        radarAt: t ? (radar.generatedAt || null) : null, resolution: { code: t ? 'snapshot-only' : 'no-data' } });
+    }
   }
   if (!facts) {
-    // One source of truth: every answer that names no token sees the same radar verdicts and the agent's own trades.
-    const [pf, agent, activity] = await extra(['portfolio', 'agent', 'activity']);
-    facts = (general || /\bbuy\b/i.test(q)
-      ? trendingFacts(radar)
-      : 'No token is named in this question. Name a token only if the question asks about trending, the best token, or what Guardian bought, holds or sold.') +
-      '\n' + agentFacts(pf, agent, activity);
+    facts = general ? trendingFacts(radar)
+      : 'No token is named. Explain the concept only. Do not name, recommend or report a holding, price or market fact for any token.';
+  }
+
+  if (research && !wantDeep && CHAT_CHANGE_Q.test(q)) {
+    return json({ mint: target.mint, verdict, preset, radarAt: radar.generatedAt || null, source: t ? 'radar' : research.check ? 'live-check' : 'live',
+      answer: withFooter('Check this report against the previous check for this token.'), focusMode: 'compare', ai: null, research });
+  }
+  const focus = research && !wantDeep ? evidenceFocus(q, research) : null;
+  if (focus) {
+    return json({ mint: target.mint, verdict, preset, radarAt: radar.generatedAt || null, source: t ? 'radar' : research.check ? 'live-check' : 'live',
+      answer: withFooter(focus), focus, ai: null, research });
   }
 
   const base = String(env.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '');
   const model = env.CHAT_MODEL || 'gemini-3.1-flash-lite';
-  const isDeep = !!(research && research.deep && research.deep.on);
-  const system = research ? SYSTEM_PROMPT.split('Style:')[0] + RESEARCH_STYLE + (isDeep ? DEEP_STYLE : '') : SYSTEM_PROMPT;
+  const evidence = research ? collectAskEvidence(research) : [];
+  const system = research ? EVIDENCE_SELECTOR : SYSTEM_PROMPT;
   const fallbackLead = research ? (t ? `Guardian says ${verdict} under ${NAMES[preset]}.` : research.check ? checkLead(research.sym, research.check, preset) : researchLead(research)) : null;
   const done = async (payload) => {
     const bump = count.bump();
@@ -684,7 +1396,7 @@ async function handleChat(req, env, ip, ctx) {
     r = await timed(`${base}/chat/completions`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${env.CHAT_API_KEY}` },
-      body: JSON.stringify({ model, temperature: 0.2, max_tokens: isDeep ? 500 : 350, messages: [{ role: 'system', content: system }, { role: 'user', content: `QUESTION: ${q}\n\nFACTS\n${facts}` }] }),
+      body: JSON.stringify({ model, temperature: 0.2, max_tokens: research ? 110 : 350, messages: [{ role: 'system', content: system }, { role: 'user', content: research ? `QUESTION: ${q}\n\nFACTS\n${facts}\n\nEVIDENCE\n${JSON.stringify(evidence)}` : `QUESTION: ${q}\n\nFACTS\n${facts}` }] }),
     }, 20000);
   } catch (_) {
     r = null;
@@ -693,10 +1405,10 @@ async function handleChat(req, env, ip, ctx) {
   const text = out && out.choices && out.choices[0] && out.choices[0].message && out.choices[0].message.content;
   const meta = { model, mint: target ? target.mint : null, radarAt: radar.generatedAt || null, source: t ? 'radar' : research && research.check ? 'live-check' : 'live', verdict, preset };
   if (research) {
-    // The card works without the AI: every number on it comes from `research`, never from the AI's text.
-    const ai = text ? guardAnswer(splitAnswer(text), facts) : null;
-    const lead = (ai && ai.lead) || fallbackLead;
-    return done({ ...meta, answer: withFooter([lead].concat((ai && ai.why) || []).join('\n')), ai, research });
+    // The model selects IDs only. No model-written claims or numbers reach a token card.
+    const selected = chooseAskEvidence(text, evidence);
+    return done({ ...meta, answer: withFooter([fallbackLead, ...selected.map((x) => x.text)].join('\n')), ai: null,
+      research: { ...research, selectedEvidence: selected } });
   }
   if (!r) return json({ error: 'AI_UNAVAILABLE', fallback: 'snapshot' }, 502);
   if (!r.ok) return json({ error: r.status === 429 ? 'AI_BUSY' : 'AI_UNAVAILABLE', fallback: 'snapshot' }, r.status === 429 ? 429 : 502);

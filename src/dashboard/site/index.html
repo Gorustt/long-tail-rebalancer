@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Guardian AI: an agent that trades Solana meme tokens on paper</title>
-<meta name="description" content="Guardian AI tells you why a token is dangerous before you buy. Simulation only, it never trades with real funds.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<title>Guardian AI: test claims about Solana tokens</title>
+<meta name="description" content="Test claims about Solana tokens with CoinGecko pool evidence and clearly labeled trade samples.">
 <meta name="theme-color" content="#0D1311">
 <meta name="guardian-api" content="">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath d='M32 4 55 12v18c0 15-10 26-23 30C19 56 9 45 9 30V12z' fill='%235BC06A'/%3E%3Crect x='20' y='24' width='24' height='19' rx='5' fill='%230D1311'/%3E%3Cpath d='M32 24v-6h5' stroke='%230D1311' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3Crect x='26' y='30' width='3' height='6' rx='1.5' fill='%235BC06A'/%3E%3Crect x='35' y='30' width='3' height='6' rx='1.5' fill='%235BC06A'/%3E%3C/svg%3E">
@@ -28,26 +28,32 @@
 
 <main>
 <!-- AI CHAT -->
-<section class="view" id="v-home" aria-label="Ask">
+<section class="view on" id="v-home" aria-label="Ask">
 <div class="card fresh" id="chat">
 <div id="thread" aria-live="polite"></div>
 <div class="composer">
-<div class="hi" id="hello"><span class="hi-av"><svg width="22" height="22" aria-hidden="true"><use href="#logo"/></svg></span><div><b>Hi, I'm Guardian</b><small>I check Solana tokens before you buy.</small></div></div>
-<form id="ask" autocomplete="off"><input id="q" maxlength="300" placeholder="Ask anything or paste a CA…" aria-label="Ask Guardian"><button class="send" type="submit" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#06100A" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form>
-<div class="cats" id="cats"><p class="try">Try asking</p>
-<button class="cat" type="button" data-q="Is today's #1 trending token safe?"><span>Is today's #1 trending token safe?</span></button>
-<button class="cat" type="button" id="cat-exit" data-q="Should I exit my token?"><span id="cat-exit-t">Should I exit my token?</span></button>
-<button class="cat" type="button" data-q="What did you buy today?"><span>What did you buy today?</span></button>
+<div class="ask-intro" id="hello">
+<h1>Ask Guardian</h1>
+<p>Research a crypto market or check what could make a Solana token hard to sell.</p>
+</div>
+<form id="ask" autocomplete="off"><input id="q" maxlength="300" enterkeyhint="send" placeholder="Ask about a market or Solana token…" aria-label="Ask Guardian"><button class="send" type="submit" aria-label="Send"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#06100A" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form>
+<div class="cats" id="cats" aria-label="Examples">
+<button class="cat cat-exit" type="button" data-exit-replay="wif-500"><span>Replay Exit Check: WIF $500</span></button>
+<button class="cat" type="button" data-exit-replay="bonk-500"><span>Try the BONK case</span></button>
+<button class="cat" type="button" id="cat-case" data-case="triplet"><span>Replay a real case: TripleT</span></button>
+<button class="cat" type="button" data-q="Is this token safe to buy?"><span>Is this token safe to buy?</span></button>
 </div>
 <p class="disc">Simulation only · not financial advice</p>
 </div>
 </div>
+<details class="ask-activity" id="ask-activity"><summary>Explore market activity</summary>
 <div class="car" id="car">
 <div class="card"><div class="hd"><b>Trending #1</b><small class="hd-r" id="c1t"></small></div><div id="c1"></div></div>
 <div class="card"><div class="hd"><b>What I just did</b></div><div id="c2"></div></div>
 <div class="card"><div class="hd"><b>Watch alerts</b></div><div id="c3"></div></div>
 </div>
 <div class="dots" id="dots"><button type="button" class="arr" data-step="-1" aria-label="Previous card">&#8249;</button><i class="on" data-i="0"></i><i data-i="1"></i><i data-i="2"></i><button type="button" class="arr" data-step="1" aria-label="Next card">&#8250;</button></div>
+</details>
 </section>
 
 <!-- TOKEN RADAR -->
@@ -60,7 +66,7 @@
 </section>
 
 <!-- AGENT -->
-<section class="view on" id="v-agent" aria-label="Home">
+<section class="view" id="v-agent" aria-label="Agent">
 <div class="card intro" id="intro">
 <p class="intro-t">Guardian is an AI agent. It checks new Solana tokens, buys and sells a <b>practice wallet</b> by fixed rules, and proves every step on Solana devnet.</p>
 <ol class="intro-steps" aria-label="How Guardian works"><li><small>1</small>Find</li><li><small>2</small>Check</li><li><small>3</small>Decide</li><li><small>4</small>Prove</li></ol>
@@ -89,8 +95,8 @@
 </main>
 
 <nav class="tabs" id="tabs" aria-label="Sections">
-<button type="button" data-v="agent" class="on"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="9" width="14" height="11" rx="3"/><path d="M12 9V5h3.5"/><path d="M3 13v3M21 13v3"/><path d="M9.8 13.5v2M14.2 13.5v2" stroke-width="2.2"/></svg></span>Home</button>
-<button type="button" data-v="home"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></span>Ask</button>
+<button type="button" data-v="home" class="on" aria-current="page"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="2" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg></span>Ask</button>
+<button type="button" data-v="agent"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="9" width="14" height="11" rx="3"/><path d="M12 9V5h3.5"/><path d="M3 13v3M21 13v3"/><path d="M9.8 13.5v2M14.2 13.5v2" stroke-width="2.2"/></svg></span>Agent</button>
 <button type="button" data-v="radar"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg></span>Radar</button>
 <button type="button" data-v="watch"><span class="ic"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7V5.5A1.5 1.5 0 0 0 15.3 4L5 5.6A2 2 0 0 0 3.5 7.5"/><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M21 11.5h-4a2 2 0 0 0 0 4h4"/><circle cx="17" cy="13.5" r=".6" fill="currentColor"/></svg></span>Wallet</button>
 </nav>
