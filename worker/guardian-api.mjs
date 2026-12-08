@@ -1,6 +1,7 @@
 import { explainPricePools, explainTradeSample } from './ask-movement-copy.mjs';
 import { tokenOverview } from './ask-overview.mjs';
 import { ask as askV2, intents as askV2Intents, readPlan } from './ask-v2.mjs';
+import { evidenceKinds, evidenceRequests, memoizeRead, collectEvidence } from './ask-evidence-plan.mjs';
 import {sanitizeConversation, interpretConversation, validateNarrative, planMessages, synthesisMessages} from './ask-conversation.mjs';
 import { selectExitPool } from './exit-evidence.mjs';
 /**
@@ -1471,7 +1472,7 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   } catch { return json({error:'BAD_JSON'},400); }
   if(!(await allowed(env.CHAT_LIMITER,mem.hits,'chat:'+ip,6)))
     return json({error:'CHAT_RATE_LIMITED'},429);
-  const read=async(path,params={},internal=false)=>{
+  const providerRead=async(path,params={},internal=false)=>{
     const route=cgRoute(path,new URLSearchParams(params),{internal});
     const r=env.COINGECKO_API_KEY&&!route.error && await cgFetch(env,route,'research:'+ip,ctx,4500).catch(()=>null);
     if(r?.status===404 && path.startsWith(NET+'/tokens/') && !path.slice((NET+'/tokens/').length).includes('/')) return {data:null,source:null};
@@ -1481,6 +1482,7 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     const url=sol?'https://www.geckoterminal.com/solana/'+sol[1]+'/'+sol[2]:'https://www.coingecko.com/en/api';
     return {data,source:{url,endpoint:path,retrievedAt:new Date().toISOString(),cached:r.headers.get('x-guardian-cache')==='hit'}};
   };
+  const read=conversationMode?memoizeRead(providerRead,12):providerRead;
   const callAskModel=async(messages,schema,name,maxTokens,timeout)=>{
     if(!env.CHAT_API_KEY) return null;
     const count=await chatCount(env);
@@ -1498,10 +1500,11 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   const model=async question=>callAskModel(
     [{role:'system',content:'Classify the question; copy only literal token names, tickers, or mints from user text into subjects, without a $ prefix. No invented identities. Ordinary check means overview, price cause means movement.'},{role:'user',content:question}],
     {type:'object',additionalProperties:false,required:['intent','subjects'],properties:{intent:{type:'string',enum:askV2Intents},subjects:{type:'array',maxItems:2,items:{type:'string'}}}},'ask_intent',180,6000);
-  const conversationSchema={type:'object',additionalProperties:false,required:['reference','intent','subjects','contextRefs','window'],properties:{
+  const conversationSchema={type:'object',additionalProperties:false,required:['reference','intent','subjects','contextRefs','window','requests'],properties:{
     reference:{type:'string',enum:['active','explicit','mixed','general','clarify']},intent:{type:'string',enum:askV2Intents},
     subjects:{type:'array',maxItems:2,items:{type:'string'}},contextRefs:{type:'array',maxItems:2,items:{type:'string'}},
-    window:{type:'string',enum:['1h','24h','7d','30d','none']}}};
+    window:{type:'string',enum:['1h','24h','7d','30d','none']},
+    requests:{type:'array',maxItems:4,items:{type:'object',additionalProperties:false,required:['kind','window'],properties:{kind:{type:'string',enum:evidenceKinds},window:{type:'string',enum:['1h','24h','7d','30d','none']}}}}}};
   const synthesisSchema={type:'object',additionalProperties:false,required:['paragraphs'],properties:{paragraphs:{type:'array',minItems:1,maxItems:4,items:{type:'object',additionalProperties:false,required:['text','refs'],properties:{text:{type:'string'},refs:{type:'array',maxItems:6,items:{type:'integer'}}}}}}};
   const context=sanitizeConversation(conversationMode?body?.context:null);
   const compose=async(question,plan,entities,facts,gaps,general=false)=>{
@@ -1662,11 +1665,11 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   const question=body?.question;
   if(typeof question!=='string'||!question.trim()||question.length>500) return json({status:'invalid_question',answer:'Enter a question.',contextAction:'retain'});
   let draft=null;
-  try { draft=await callAskModel(planMessages(question,context),conversationSchema,'ask_conversation_plan',350,8000); } catch { /* explicit-only fallback */ }
+  try { draft=await callAskModel(planMessages(question,context),conversationSchema,'ask_conversation_plan',500,8000); } catch { /* explicit-only fallback */ }
   let plan=interpretConversation(question,context,draft);
   if(!draft) {
     const direct=await readPlan(question,null);
-    if(direct && direct.subjects.every(s=>s.startsWith('cg:')||validChatAddress(s))) plan={...direct,reference:'explicit'};
+    if(direct && direct.subjects.every(s=>s.startsWith('cg:')||validChatAddress(s))) plan={...direct,reference:'explicit',requests:evidenceRequests(direct.intent,direct.window)};
     else return json({status:'context_unavailable',answer:'The AI planner is unavailable. I cannot safely interpret this question right now; please retry.',contextAction:'retain',answerMode:'unavailable'});
   }
   if(!plan||plan.reference==='clarify') return json({status:'clarify',answer:'I could not identify the intended asset or comparison confidently. Which token or listing do you mean?',contextAction:'retain'});
@@ -1675,7 +1678,8 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     try { answer=await compose(question,plan,[],[],[],true); } catch { /* no market answer invented */ }
     return json({status:answer?'ok':'unavailable',answer:answer||'The AI answer service is unavailable right now.',contextAction:'retain',answerMode:answer?'general-ai':'unavailable'});
   }
-  const result=await askV2(question,{planned:plan,resolve,research,synthesize:async({question,plan,entities,evidence,gaps})=>compose(question,plan,entities,evidence,gaps)});
+  if(!plan.requests) return json({status:'unsupported',answer:'This research window or capability is not available yet.',contextAction:'retain'});
+  const result=await askV2(question,{planned:plan,resolve,research:(p,entities,q)=>collectEvidence(p,entities,q,research),synthesize:async({question,plan,entities,evidence,gaps})=>compose(question,plan,entities,evidence,gaps)});
   return json({...result,contextAction:result.receipt?.entities?.length?'set':plan.reference==='active'&&result.status==='unavailable'?'retain':'clear'});
 }
 
