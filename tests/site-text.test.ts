@@ -296,8 +296,10 @@ test('design D: chat templates go after the first question, the carousel turns o
   const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(dir, 'style.css'), 'utf8');
-  // Four templates above the ask box; each is a question to the chat, not a tab switch.
-  assert.equal((html.match(/class="cat"[^>]*data-q=/g) || []).length, 4);
+  // Ask opener option 8: three "Try asking" questions under the ask box; each is a question to the chat, not a tab switch.
+  assert.equal((html.match(/class="cat"[^>]*data-q=/g) || []).length, 3);
+  assert.match(html, /Hi, I'm Guardian/);
+  assert.match(html, /<p class="disc">Simulation only · not financial advice<\/p>/);
   const ask = app.slice(app.indexOf('  function ask('), app.indexOf('/* ---------- carousel'));
   assert.match(ask, /\$\('hello'\)[^;]*;\s*if \(h\) h\.remove\(\)/);
   assert.match(ask, /\$\('cats'\)[^;]*;\s*if \(cs\) cs\.remove\(\)/);
