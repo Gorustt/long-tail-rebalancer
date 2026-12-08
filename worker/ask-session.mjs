@@ -19,11 +19,20 @@ export function ordinalPick(q) {
   return ORD[m[1].toLowerCase()] || Number(m[1]);
 }
 
-/** The candidate list the client says is on screen: valid Solana mints, in order, at most 5. */
+/**
+ * The candidate list the client says is on screen, in order, at most 5: each entry is
+ * a Solana mint or the question that option's button sends (exactly what a tap would send).
+ */
 export function activeCandidates(body) {
   const list = Array.isArray(body?.candidates) ? body.candidates : null;
   if (!list || !list.length || list.length > 5) return null;
-  return list.every((m) => typeof m === 'string' && validChatAddress(m)) && new Set(list).size === list.length ? list : null;
+  const ok = list.every((x) => typeof x === 'string' && x.trim().length > 0 && x.length <= 160 && !/[\u0000-\u001f]/.test(x));
+  return ok && new Set(list).size === list.length ? list.map((x) => x.trim()) : null;
+}
+
+/** What picking that entry asks: "Check <mint>" for a mint, else the option's own question. */
+export function candidateQuestion(entry) {
+  return validChatAddress(entry) ? `Check ${entry}` : entry;
 }
 
 const OTHER = '(\\$?[A-Za-z0-9][A-Za-z0-9_.-]{1,43})';
