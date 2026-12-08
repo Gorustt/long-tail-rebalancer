@@ -4,7 +4,7 @@ import worker from './worker/guardian-api.mjs';
 const mihao='7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8UHYmW2hr'.replace('C8U','C8u'), troll='5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2';
 const other='So11111111111111111111111111111111111111112', pool='3WY9N19nTtPSqrbWTeaFn2HfJ9MfdyLRSrRvy97GnDgY';
 const original=globalThis.fetch, requests=[];
-const env={ASK_V2_PREVIEW:'1',CHAT_API_KEY:'fixture-ai',COINGECKO_API_KEY:'fixture-cg',COINGECKO_TIER:'pro'};
+const env={ASK_V2_PREVIEW:'1',CHAT_API_KEY:'mock',COINGECKO_API_KEY:'test',COINGECKO_TIER:'pro'};
 let disableModel=false;
 globalThis.fetch=async (input,options)=>{
  const u=new URL(input), p=u.pathname.replace(/^\/api\/v3/,'');
