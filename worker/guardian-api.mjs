@@ -1,3 +1,5 @@
+import { explainPricePools, explainTradeSample } from './ask-movement-copy.mjs';
+import { tokenOverview } from './ask-overview.mjs';
 import { ask as askV2, intents as askV2Intents } from './ask-v2.mjs';
 import { selectExitPool } from './exit-evidence.mjs';
 /**
@@ -1519,7 +1521,7 @@ async function handleAskV2(req, env, ip, ctx) {
     return {status:'verified',entity:{id:found.mint,mint:found.mint,name:found.name||found.sym||subject}};
   };
   const research=async(plan,entities,question)=>{
-    const facts=[],gaps=[];
+    const facts=[],gaps=[]; let overview;
     await Promise.all(entities.map(async e=>{
       try {
         const pools=()=>read(NET+'/tokens/'+e.mint+'/pools',{include:'base_token,quote_token',page:'1'});
@@ -1601,12 +1603,12 @@ async function handleAskV2(req, env, ip, ctx) {
           const r=await read(NET+'/tokens/'+e.mint+'/pools',{include:'base_token,quote_token',page:'1'});
           const movement=buildMovement(r.data,e.mint,frame,{cached:r.source.cached,symbol:e.symbol});
           if(!movement.rows.some(x=>x.status==='ok')){gaps.push('pool yang terverifikasi');return;}
-          facts.push({text:'Periode yang dicek: '+frame+'. '+movement.lead,source:r.source});
+          facts.push({text:explainPricePools(movement,question),source:r.source});
           const address=movement.rows.find(x=>x.status==='ok')?.address;
           try {
             const t=await read(NET+'/pools/'+address+'/trades');
             const flow=sampledTradeActivity(t.data,movement,address,{now:Date.parse(movement.at),cached:t.source.cached});
-            if(flow.status==='sample') facts.push({text:flow.lead,source:t.source});
+            if(flow.status==='sample') facts.push({text:explainTradeSample(flow,frame,question),source:t.source});
             else gaps.push('aktivitas perdagangan yang memadai');
           } catch { gaps.push('aktivitas perdagangan pool'); }
           return;
@@ -1614,6 +1616,16 @@ async function handleAskV2(req, env, ip, ctx) {
         if(!['overview','price','compare'].includes(plan.intent)
             || (plan.window&&plan.intent!=='overview')){
           gaps.push('cek '+plan.intent+' untuk periode ini belum tersambung');return;
+        }
+        if(plan.intent==='overview'){
+          const onchain=Boolean(e.mint);
+          const {data,source}=onchain?await read(NET+'/tokens/'+e.mint):
+            await read('/simple/price',{ids:e.id},true);
+          overview=tokenOverview(e,data,{source,onchain});
+          if(!overview){gaps.push('harga untuk identitas '+e.name);return;}
+          facts.push(...overview.facts);
+          gaps.push(...overview.gaps);
+          return;
         }
         if(e.mint) {
           const {data,source}=await read(NET+'/tokens/'+e.mint);
@@ -1629,7 +1641,7 @@ async function handleAskV2(req, env, ip, ctx) {
         }
       } catch { gaps.push('data untuk '+(e.name||e.id)); }
     }));
-    return {facts,gaps:[...new Set(gaps)]};
+    return {facts,gaps:[...new Set(gaps)],lead:overview?.lead,followups:overview?.followups};
   };
   return json(await askV2(body?.question,{model,resolve,research}));
 }

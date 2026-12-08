@@ -1232,23 +1232,83 @@
     }
     return md(b.answer) + aiNote(b);
   }
-  function renderAskPreview(b, question) {
+  var ASK_V2_CONTEXT = null;
+  var ASK_V2_TTL = 10 * 60 * 1000;
+  function askReference(row) {
+    if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(row && row.mint || '')) return row.mint;
+    if (/^[a-z0-9][a-z0-9-]{0,95}$/.test(row && row.id || '')) return 'cg:' + row.id;
+    return null;
+  }
+  function askCandidates(b, question) {
+    var subject = b.plan && b.plan.subjects && b.plan.subjects[b.candidateIndex];
+    if (typeof subject !== 'string' || !subject.trim() || subject.length > 100) return [];
+    var escaped = subject.replace(/[.*+?^$${}()|[\]\\]/g, '\\$&');
+    var m = new RegExp('(?:^|[^\\p{L}\\p{N}_])(' + escaped + ')(?![\\p{L}\\p{N}_])', 'iu').exec(question);
+    if (!m) return [];
+    var index = m.index + m[0].length - m[1].length;
+    if (question.charAt(index-1) === '$') index--;
+    var end = m.index + m[0].length;
+    var seen = new Set();
+    return (Array.isArray(b.candidates) ? b.candidates : []).slice(0, 5).flatMap(function (row) {
+      var ref = askReference(row);
+      if (!ref || seen.has(ref)) return [];
+      var next = question.slice(0,index) + ref + question.slice(end);
+      if (next.length > 500) return [];
+      seen.add(ref);
+      var network = row.mint ? 'Solana' : (Array.isArray(row.chains) ? row.chains.slice(0,2).join(', ') : '') || 'CoinGecko listing';
+      return [{label:row.name || row.symbol || row.sym || ref,ref:ref,network:network,question:next}];
+    });
+  }
+  function askPreviewContext(b, question, choices, now) {
+    if (b.status === 'ambiguous' && choices.length) return {at:now, choices:choices};
+    if (b.status !== 'ok' && b.status !== 'partial') return null;
+    var assets = (Array.isArray(b.receipt && b.receipt.entities) ? b.receipt.entities : []).slice(0,2).map(askReference);
+    return assets.length && assets.every(Boolean) && new Set(assets).size === assets.length ? {at:now,assets:assets} : null;
+  }
+  function askPreviewRequest(question, state, now) {
+    var q = question.trim().replace(/[?!.,]+$/,'').trim();
+    var active = state && Number.isFinite(state.at) && now >= state.at && now - state.at <= ASK_V2_TTL ? state : null;
+    var ord = /^(?:(?:yang\s+)?(pertama|kedua|ketiga|keempat|kelima|ke\s*-?\s*[1-5]|[1-5])(?:\s+(?:gimana|bagaimana|dong))?|(?:what about\s+)?(?:the\s+)?(first|second|third|fourth|fifth)(?:\s+one)?)$/i.exec(q);
+    if (ord) {
+      var rank = {pertama:1,kedua:2,ketiga:3,keempat:4,kelima:5,first:1,second:2,third:3,fourth:4,fifth:5};
+      var n = rank[(ord[1]||ord[2]).toLowerCase()] || Number((ord[1]||'').replace(/\D/g,''));
+      var choice = active && active.choices && active.choices[n-1];
+      var compared = active && active.assets && active.assets.length > 1 && active.assets[n-1];
+      return choice ? {q:choice.question} : compared ? {q:compared} : {error:'Pilihan itu nggak ada di daftar terakhir. Sebutkan nama token atau alamatnya.'};
+    }
+    var focus = active && active.assets && active.assets.length === 1 ? active.assets[0] : null;
+    var compare = /^(?:(?:kalau\s+)?dibanding(?:kan)?(?:\s+(?:sama|dengan))?|compare\s+(?:it\s+)?(?:to|with)|versus|vs)\s+(\$?[\p{L}\p{N}][\p{L}\p{N} ._-]{0,47})$/iu.exec(q);
+    if (compare) return focus ? {q:'Bandingkan '+focus+' vs '+compare[1]} : {error:'Mau dibandingkan dengan token apa? Sebutkan kedua nama atau alamatnya.'};
+    var turns = [
+      [/^(?:apa\s+)?risikonya(?:\s+apa)?$|^(?:what about|what are) (?:its|the) risks?$/i,'Cek risiko '],
+      [/^(?:berapa\s+)?harganya(?:\s+(?:sekarang|berapa))?$|^(?:what(?:’s|'s| is) )?its price(?: now)?$/i,'Berapa harga '],
+      [/^(?:gimana|bagaimana)\s+kondisinya$|^how is it doing$/i,'Cek '],
+      [/^(?:kenapa|mengapa) (?:harganya |dia )?(?:naik|turun)$|^why did it (?:rise|fall|drop)$/i,'Kenapa harga '],
+    ];
+    for (var i=0;i<turns.length;i++) {
+      if (!turns[i][0].test(q)) continue;
+      if (!focus) return {error:'Token mana yang lo maksud? Sebutkan nama atau alamatnya dulu.'};
+      var suffix = i===3 ? (/\b(?:naik|rise)\b/i.test(q)?' naik':' turun') : '';
+      return {q:turns[i][1]+focus+suffix};
+    }
+    return {q:question};
+  }
+  function renderAskPreview(b, choices) {
     var lines = String(b.answer || '').split('\n');
     var result = '<p class="lead">' + esc(lines.shift()) + '</p>' + lines.filter(Boolean).map(function (x) {
       return '<p>' + esc(x) + '</p>';
     }).join('');
-    // A token choice is a new read. Keep the original intent; don't search only the ticker again.
-    var subject = b.plan && b.plan.subjects && b.plan.subjects[b.candidateIndex];
-    var index = subject ? question.toLowerCase().indexOf(subject.toLowerCase()) : -1;
-    (Array.isArray(b.candidates) ? b.candidates : []).slice(0, 5).forEach(function (c) {
-      var ref = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(c.mint || '') ? c.mint :
-        /^[a-z0-9][a-z0-9-]{0,95}$/.test(c.id || '') ? 'cg:' + c.id : null;
-      if (!ref) return;
-      var next = index < 0 ? ref : question.slice(0, index) + ref + question.slice(index + subject.length);
-      result += '<button type="button" class="lnk ask-mint-option" data-q="' + esc(next) +
-        '" data-ask-label="' + esc('Use ' + (c.name || c.sym || ref)) + '"><strong>' +
-        esc(c.name || c.sym || ref) + '</strong><span class="foot">' + esc(ref) + '</span></button>';
+    choices.forEach(function (choice, n) {
+      result += '<button type="button" class="lnk ask-mint-option" data-q="' + esc(choice.question) +
+        '" data-ask-label="' + esc('Pilih ' + (n+1) + ': ' + choice.label) + '"><strong>' +
+        esc((n+1) + '. ' + choice.label + ' · ' + choice.network) + '</strong><span class="foot">' +
+        esc(choice.ref) + '</span></button>';
     });
+    if (Array.isArray(b.followups)) {
+      result += '<div class="chips">' + b.followups.slice(0, 3).map(function (item) {
+        return '<button type="button" class="lnk" data-q="' + esc(item.question) + '">' + esc(item.label) + '</button>';
+      }).join('') + '</div>';
+    }
     if (Array.isArray(b.evidence) && b.evidence.length) {
       var src = [...new Map(b.evidence.map(function (f) { return [f.source.endpoint, f.source]; })).values()];
       result += '<details class="brief-evidence"><summary>CoinGecko sources</summary><ul>' + src.map(function (f) {
@@ -1260,14 +1320,18 @@
     return result;
   }
   async function askAiPreview(q) {
+    var next = askPreviewRequest(q,ASK_V2_CONTEXT,Date.now());
+    if (next.error) return '<p>' + esc(next.error) + '</p>';
+    ASK_V2_CONTEXT = null;
     try {
       var r = await fetch((S.bridge.local ? '' : API) + '/api/ask-v2', {method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({question:q}),signal:AbortSignal.timeout(25000)});
+        body:JSON.stringify({question:next.q}),signal:AbortSignal.timeout(25000)});
       var b = await r.json();
-      if (r.status === 404) return '<p>Ask v2 is not enabled on this backend.</p>';
       if (r.status === 429) return '<p>Too many requests. Try again in a minute.</p>';
       if (!r.ok || !b.answer) throw new Error('Ask unavailable');
-      return renderAskPreview(b,q);
+      var choices=askCandidates(b,next.q);
+      ASK_V2_CONTEXT=askPreviewContext(b,next.q,choices,Date.now());
+      return renderAskPreview(b,choices);
     } catch (e) { return '<p>Ask could not fetch an answer. No conclusion was made.</p>'; }
   }
   function askAi(q) {

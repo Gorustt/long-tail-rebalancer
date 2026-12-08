@@ -221,14 +221,17 @@ export function sampledTradeActivity(payload, movement, address, { now = Date.no
   const trades = sample.rows.filter(r => r.time >= base.start && r.time < now);
   const count = trades.length, capped = sample.observed === 300;
   if (!count) return { ...base, count, capped, status: 'empty', lead: 'No swap direction could be verified inside this window. That does not mean nobody traded.' };
-  let buyUsd = 0, sellUsd = 0;
-  for (const r of trades) if (r.side === 'buy') buyUsd += r.volume; else sellUsd += r.volume;
+  let buyUsd = 0, sellUsd = 0, buys = 0, sells = 0;
+  for (const r of trades) {
+    if (r.side === 'buy') {buyUsd += r.volume;buys++;}
+    else {sellUsd += r.volume;sells++;}
+  }
   if (!Number.isFinite(buyUsd) || !Number.isFinite(sellUsd)) return { ...base, lead: 'Trade sizes in this sample could not be summarized reliably.' };
   const times = trades.map(r => r.time);
   const lead = Math.abs(sellUsd - buyUsd) < 0.005
     ? 'Verified buy and sell values were similar at the shown precision.'
     : sellUsd > buyUsd ? 'More value was observed on the sell side in this sample.' : 'More value was observed on the buy side in this sample.';
-  return { ...base, status: 'sample', lead, count, capped, buyUsd, sellUsd, firstAt: Math.min(...times), lastAt: Math.max(...times),
+  return { ...base, status: 'sample', lead, count, capped, buyUsd, sellUsd, buys, sells, firstAt: Math.min(...times), lastAt: Math.max(...times),
     trend: movement.window === '1h' ? compareObservedHours(sample.rows, now) : null };
 
 }
