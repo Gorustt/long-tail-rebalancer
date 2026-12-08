@@ -575,6 +575,7 @@
     if (S.view !== 'home') go('home');
     var h = $('hello'); if (h) h.remove();
     var cs = $('cats'); if (cs) cs.remove();
+    var ch = $('chat'); if (ch) ch.classList.remove('fresh');
     var th = $('thread'), u = document.createElement('div');
     u.className = 'me'; u.textContent = q; th.appendChild(u);
     th.scrollTop = th.scrollHeight;
@@ -631,7 +632,14 @@
   }
   function carousel() {
     var t1 = D.T.filter(function (t) { return t.rank === 1; })[0];
-    $('c1').innerHTML = t1 ? '<div class="pad">' + tokenCard(t1, { flat: true }) + '</div>' : '<div class="empty">No trending token in my latest check.</div>';
+    // Under the #1 card, the next trending tokens (same verdicts as Radar) fill the card, then a link to the full list.
+    var more = D.T.filter(function (t) { return isNum(t.rank) && t.rank > 1; }).sort(function (a, b) { return a.rank - b.rank; }).slice(0, 9).map(function (t) {
+      var sv = shown(t);
+      return '<button type="button" class="mrow" data-tok="' + esc(t.mint) + '">' + avatar(t, 'timg ' + sv.cls) + '<span class="mnm">' + esc(nameOf(t)) + '<small>#' + t.rank + '</small></span>' +
+        '<span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span><span class="mono mchg ' + (isNum(t.chg) ? (t.chg >= 0 ? 'up' : 'dn') : '') + '">' + (isNum(t.chg) ? pct(t.chg) : '—') + '</span></button>';
+    }).join('');
+    var tail = more ? '<div class="mt"><p class="mt-h">More trending · 24h %</p>' + more + '<button type="button" class="lnk" data-go="radar">See all on Radar →</button></div>' : '';
+    $('c1').innerHTML = t1 ? '<div class="pad">' + tokenCard(t1, { flat: true }) + '</div>' + tail : '<div class="empty">No trending token in my latest check.</div>';
     $('c1t').textContent = D.raw.radar ? 'checked ' + ago(D.raw.radar.generatedAt) : '';
     $('c2').innerHTML = D.feed.slice(0, 6).map(feedRow).join('') || '<div class="empty">Nothing yet.</div>';
     $('c3').innerHTML = D.alerts.slice(0, 6).map(alertRow).join('') || '<div class="empty">No Watch alert right now.</div>';
