@@ -128,3 +128,18 @@ test('worker /api/chat: Gemini down still finds the token; English questions ski
     assert.ok(h.models.every((m) => !/read one question about Solana tokens/.test(m.messages[0].content)));
   } finally { h.restore(); }
 });
+
+test('worker /api/chat: "Kenapa harga BONK turun?" checks BONK, not "harga BONK"; "cek koin troll" goes to the reader', async () => {
+  const mod = await W();
+  mod._resetForTests();
+  const asked: string[] = [];
+  const h = harness((body) => { asked.push(body.messages[1].content); return null; });
+  try {
+    const post = (b: unknown) => mod.default.fetch(new Request('https://w.example/api/chat', { method: 'POST', body: JSON.stringify(b), headers: { origin: ORIGIN } }), ENV, {});
+    const b = await (await post({ question: 'Kenapa harga BONK turun?' })).json();
+    assert.doesNotMatch(b.answer, /harga BONK/);
+    assert.ok(h.searched.length >= 1 && h.searched.every((s) => s.toLowerCase() === 'bonk'), JSON.stringify(h.searched));
+    await post({ question: 'cek koin troll' });
+    assert.deepEqual(asked, ['QUESTION: cek koin troll']);
+  } finally { h.restore(); }
+});
