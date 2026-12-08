@@ -12,8 +12,8 @@ const nameFor=m=>m===A?'Fixture Alpha':'Fixture Beta';
 const allow={limit:async()=>({success:true})};
 const env={ASK_V2_PREVIEW:'1',COINGECKO_API_KEY:'fixture-key',COINGECKO_TIER:'pro',CHAT_API_KEY:'fixture-key',CHAT_DAILY_LIMIT:'300',CHAT_LIMITER:allow,CG_LIMITER:allow};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
-const plan=(reference,intent,subjects=[],contextRefs=[],window='none')=>({reference,intent,subjects,contextRefs,window});
-let nextPlan,mode='ok',lastPlanInput,answerCalls=0,marketReads=[];
+const plan=(reference,intent,subjects=[],contextRefs=[],window='none',requests)=>({reference,intent,subjects,contextRefs,window,...(requests===undefined?{}:{requests})});
+let nextPlan,mode='ok',lastPlanInput,lastAnswerInput,answerCalls=0,marketReads=[];
 const original=globalThis.fetch;
 globalThis.fetch=async(input,options)=>{
   const u=new URL(input),path=u.pathname.replace(/^\/api\/v3/,'');
@@ -27,6 +27,7 @@ globalThis.fetch=async(input,options)=>{
     }
     assert.equal(type,'ask_answer');
     answerCalls++;
+    lastAnswerInput=payload;
     if(mode==='answer-down')return json({},429);
     const paragraphs=mode==='invent-number'?[{text:'99,999,999 sells.',refs:[1]}]:
       payload.evidence.length?[{text:payload.evidence[0].text,refs:[1]}]:
@@ -51,6 +52,7 @@ globalThis.fetch=async(input,options)=>{
     if(kind==='pools')return json({data:[{type:'pool',id:'solana_'+POOL,attributes:{address:POOL,pool_created_at:'2020-01-01T00:00:00Z',reserve_in_usd:'100000',volume_usd:{h24:'80000',h1:'4000'},price_change_percentage:{h24:'-13.5',h1:'-2.5'}},relationships:{base_token:{data:{id:'solana_'+mint}},quote_token:{data:{id:'solana_'+SOL}}}}]});
     return json({data:{id:'solana_'+mint,type:'token',attributes:{address:mint,name:nameFor(mint),price_usd:mint===A?'0.01':'0.02',market_cap_usd:'1000000',volume_usd:{h24:'80000'},total_reserve_in_usd:'100000'}}});
   }
+  if(path.endsWith('/trades')&&mode==='flow-down')return json({},503);
   if(path.endsWith('/trades'))return json({data:[{type:'trade',id:'fixture-sell',attributes:{tx_hash:'A'.repeat(64),block_timestamp:new Date(Date.now()-60000).toISOString(),volume_in_usd:'1200',from_token_address:A,to_token_address:SOL}},{type:'trade',id:'fixture-buy',attributes:{tx_hash:'B'.repeat(64),block_timestamp:new Date(Date.now()-120000).toISOString(),volume_in_usd:'400',from_token_address:SOL,to_token_address:A}}]});
   throw Error('Unexpected fixture: '+path);
 };
@@ -118,4 +120,51 @@ test('multi-turn: selected token, unseen follow-up, switch, general question, fa
 test('preview remains gated when disabled',async()=>{
   const r=await worker.fetch(new Request('https://preview.invalid/api/ask-v3',{method:'POST',body:'{}'}),{});
   assert.equal(r.status,404);
+});
+
+test('explicit multi-tool plan combines snapshot, risk and flow; deduplicates provider reads',async()=>{
+  mode='ok';state={assets:[A],history:[]};marketReads=[];
+  const requested=[{kind:'snapshot',window:'none'},{kind:'risk',window:'none'},{kind:'flow',window:'24h'}];
+  const b=await turn('Harga, holder dan tekanan jualnya gimana?',plan('active','overview',[],[A],'none',requested));
+  assert.equal(b.answerMode,'grounded-ai',JSON.stringify(b));
+  assert.deepEqual(new Set(b.evidence.map(f=>f.capability)),new Set(['snapshot','risk','flow']));
+  assert.ok(b.evidence.every(f=>f.asset.mint===A&&f.asset.scope==='Solana DEX'));
+  assert.deepEqual(lastAnswerInput.plan.requests,requested);
+  assert.ok(lastAnswerInput.evidence.some(f=>f.capability==='flow'&&f.asset.mint===A));
+  for(const endpoint of ['/tokens/'+A,'/tokens/'+A+'/pools','/tokens/'+A+'/info','/pools/'+POOL+'/trades']){
+    assert.equal(marketReads.filter(p=>p.endsWith(endpoint)).length,1,endpoint);
+  }
+});
+test('failed capability keeps successful evidence, missing data, and active token',async()=>{
+  mode='flow-down';state={assets:[A],history:[]};
+  const b=await turn('Cek harga dan tekanan jualnya',plan('active','overview',[],[A],'24h',[{kind:'snapshot',window:'none'},{kind:'flow',window:'24h'}]));
+  assert.equal(b.status,'partial',JSON.stringify(b));
+  assert.ok(b.evidence.some(f=>f.capability==='snapshot'));
+  assert.ok(b.gaps.some(g=>g.includes('flow')&&g.includes('aktivitas perdagangan')));
+  assert.deepEqual(state.assets,[A]);
+  assert.equal(b.evidence.filter(f=>f.source.endpoint.endsWith('/trades')).length,0);
+  mode='ok';
+});
+test('multi-asset comparison attaches each fact to the correct asset',async()=>{
+  state={assets:[A],history:[]};
+  const b=await turn('Bandingkan dengan '+B,plan('mixed','compare',[B],[A],'none',[{kind:'snapshot',window:'none'},{kind:'risk',window:'none'}]));
+  assert.equal(b.answerMode,'grounded-ai',JSON.stringify(b));
+  assert.deepEqual(state.assets,[A,B]);
+  for(const mint of [A,B]){
+    const facts=b.evidence.filter(f=>f.asset.mint===mint);
+    assert.deepEqual(new Set(facts.map(f=>f.capability)),new Set(['snapshot','risk']));
+    assert.ok(facts.every(f=>f.text.startsWith(nameFor(mint)+' (Solana DEX): ')));
+    assert.ok(facts.some(f=>f.capability==='snapshot'&&f.text.includes(mint===A?'0.01':'0.02')));
+  }
+  assert.equal(b.followups,undefined);
+});
+test('malformed tool plan never reaches CoinGecko',async()=>{
+  state={assets:[A],history:[]};marketReads=[];
+  const count=answerCalls;
+  for(const requests of [[{kind:'flow',window:'30d'}],[{kind:'raw_http',window:'none'}],[{kind:'spot',window:'none',url:'https://untrusted.invalid'}],[]]){
+    const b=await turn('Cek datanya',plan('active','overview',[],[A],'none',requests),{keep:false});
+    assert.equal(b.status,'clarify',JSON.stringify(b));
+  }
+  assert.equal(marketReads.length,0);
+  assert.equal(answerCalls,count);
 });
