@@ -87,11 +87,14 @@ export async function ask(question, {model,resolve,research}) {
   const evidence=facts.filter(f=>f?.text&&f?.source?.url&&f?.source?.retrievedAt);
   const name=entities.map(e=>e.name??e.id).join(' dan ');
   if(!evidence.length) return {status:'no_data',receipt,intent:plan.intent,answer:['Belum ada bukti CoinGecko yang cukup untuk menjawab soal '+name+'.',...gaps].join('\n'),gaps};
-  const lead=(plan.intent==='movement'
-   ? 'Ini yang terlihat untuk '+name+'. Aktivitas pool saja belum membuktikan penyebab perubahan harga.'
+  const lead=(plan.intent==='overview' && record.lead ? record.lead : plan.intent==='movement'
+   ? (/\b(?:why|because|rise|drop|fell|fall)\b/i.test(question)&&!/\b(?:kenapa|mengapa|karena|naik|turun)\b/i.test(question)
+       ? 'Here’s what the pools show for '+name+'. This doesn’t establish what caused the move.'
+       : 'Ini yang terlihat untuk '+name+'. Aktivitas pool saja belum membuktikan penyebab perubahan harga.')
    : plan.intent==='compare'&&new Set(entities.map(e=>Boolean(e.mint))).size>1
       ? 'Ini data '+name+'. Satu memakai cakupan DEX Solana dan satu memakai listing global; angkanya tidak bisa dibandingkan langsung.'
       : 'Ini yang bisa dicek untuk '+name+'.');
   return {status:gaps.length?'partial':'ok',receipt,intent:plan.intent,answer:[lead,...evidence.map(f=>f.text),...(gaps.length?['Sebagian data belum tersedia: '+gaps.join(', ')+'.']:[])].join('\n'),evidence,gaps,
+    ...(plan.intent==='overview'&&Array.isArray(record.followups)?{followups:record.followups}:{}),
     ...(plan.intent==='entry'&&record.verdict?{verdict:record.verdict}:{})};
 }
