@@ -19,7 +19,9 @@ export function movementIntent(q) {
     return { window, subject: '', activity: true, implicitWindow: !suffix };
   }
   const natural = body.match(/^(?:(?:why (?:is|was|did|has))|kenapa|mengapa)\s+(.+?)\s+(?:up|down|fall|falling|fell|drop|dropping|dropped|rise|rising|rose|pump|pumping|dump|dumping|move|moving|moved|naik|turun|anjlok|meroket)$/i);
-  return natural ? { window, subject: natural[1], implicitWindow: !suffix } : null;
+  // "harga BONK", "koin BONK", "the price of BONK": the token is the rest, not the filler word.
+  const subject = natural ? natural[1].replace(/^(?:(?:the )?price of|harga|koin|coin|token)\s+(?=\S)/i, '') : '';
+  return natural ? { window, subject, implicitWindow: !suffix } : null;
 }
 
 // Explicit pool language opts in to this route; a pool key is not a token mint.

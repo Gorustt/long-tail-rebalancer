@@ -35,7 +35,7 @@ import { exitIntent, exitSizeFollowUp, selectExitPools, verifiedTradeSample, bui
 import { poolFollowUp, validPoolContext, matchesDex, summarizePoolRange, RANGE_PAGE, RANGE_PAGES } from './pool-range.mjs';
 import { buyRiskIntent, buildBuyRisk, buildHolderConcentration, buildHolderHistory } from './buy-risk.mjs';
 import { shieldCheck, inTrending, RADAR_CFG } from './shield.mjs';
-import { readQuestion } from './question-reader.mjs';
+import { readQuestion, ID_WORDS } from './question-reader.mjs';
 
 const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}';
 const NET = '/onchain/networks/solana';
@@ -1025,8 +1025,10 @@ async function handleChat(req, env, ip, ctx) {
   // Gemini reads a non-English question first and puts it in the router's own words; the checks below are unchanged.
   const askedAddresses = [...new Set([...asked.matchAll(new RegExp(`(?:^|[^A-Za-z0-9])(${B58})(?![A-Za-z0-9])`, 'g'))].map((m) => m[1]))];
   // Only a question the router's own phrasings don't already cover is sent to the reader.
+  // A subject that still carries Indonesian filler ("koin troll") means the router only half read it.
+  const cleanSubject = (s) => typeof s !== 'string' || !s.toLowerCase().split(/\s+/).some((w) => ID_WORDS.has(w.replace(/^\$/, '')));
   const routerKnows = askedAddresses.length > 0 || /\$[A-Za-z0-9]{2,20}\b/.test(asked) || OWN_Q.test(asked) || DEEP_Q.test(asked) || CONTEXT_Q.test(asked.replace(/\bhari ini\b/gi, 'today')) || CHAT_CHANGE_Q.test(asked) ||
-    [buyRiskIntent, exitIntent, exitSizeFollowUp, movementIntent, quickAssetSubject, marketPulseIntent, historyIntent, globalMarketIntent,
+    [buyRiskIntent, exitIntent, exitSizeFollowUp, (x) => cleanSubject(movementIntent(x)?.subject) && movementIntent(x), (x) => cleanSubject(quickAssetSubject(x)) && quickAssetSubject(x), marketPulseIntent, historyIntent, globalMarketIntent,
       contractPriceIntent, closedPoolIntent, listedComparisonIntent, listedFollowUp, poolFollowUp, listedPairMetricFollowUp,
       (x) => listedHistorySwitch(x, body?.marketDays)].some((f) => { try { return !!f(asked); } catch (_) { return false; } });
   const reading = (body && body.deep === true) || routerKnows ? null : await readQuestion(env, asked, askedAddresses, timed);
