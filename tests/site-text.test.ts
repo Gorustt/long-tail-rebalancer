@@ -363,7 +363,7 @@ test('design D: a token Guardian holds shows the position first, not an entry ve
   assert.match(js, /As a new entry today: /);
 });
 
-test('design D: one label set on screen, bars follow the verdict, masked tickers keep their stars', () => {
+test('design D: one label set on screen, the Safety number follows the verdict colour, masked tickers keep their stars', () => {
   const fs = require('fs') as typeof import('fs');
   const dir = path.join(process.cwd(), 'src', 'dashboard', 'site');
   const js = fs.readFileSync(path.join(dir, 'app.js'), 'utf8');
@@ -371,7 +371,8 @@ test('design D: one label set on screen, bars follow the verdict, masked tickers
   assert.match(js, /v: t\.v === 'Pass' \? 'Entry OK' : t\.v/);
   assert.match(html, /data-f="Pass">Entry OK</);
   assert.doesNotMatch(html, />Pass</);
-  assert.match(js, /background:' \+ verdictColor\(sv\.cls\)/);
+  assert.match(js, /col = verdictColor\(sv\.cls\)/);
+  assert.match(js, /style="color:' \+ col \+ '">Safety ' \+ sf/);
   assert.match(js, /function nameOf\(t\) \{ return masked\(t\.sym\) \? \(t\.sym\.indexOf\('·'\) > 0 \? t\.sym/);
 });
 

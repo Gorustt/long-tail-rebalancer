@@ -238,7 +238,7 @@
       var ageH = isNum(x.ageHours) ? x.ageHours + Math.max(0, (Date.now() - Date.parse(x.ts || rd.generatedAt)) / 3600000) : null;
       var t = {
         raw: x, mint: x.mint, sym: x.symbol || x.name, img: x.imageUrl, rank: isNum(x.trendingRank) && genMs - Date.parse(x.ts) <= 20 * 60000 ? x.trendingRank : null,
-        mc: isNum(mc) ? mc : fdv, fdv: isNum(fdv), liq: x.liquidityUsd, chg: m.chg24h, age: ageH,
+        mc: isNum(mc) ? mc : fdv, fdv: isNum(fdv), liq: x.liquidityUsd, chg: m.chg24h, vol: isNum(m.volumeH24Usd) ? m.volumeH24Usd : null, age: ageH,
         holders: isNum(i.holdersCount) ? i.holdersCount : x.holders, top10: isNum(x.top10Pct) ? x.top10Pct : i.top10Pct,
         dev: i.devHoldingPct, devAddr: i.devAddress, insiders: x.insidersPct, snipers: x.holderPills ? x.holderPills.snipersPct : null, snipersFloor: !!(x.holderPills && x.holderPills.snipersFloor), mintAuth: i.mintAuthority, freezeAuth: i.freezeAuthority,
         buys: m.buysH1, sells: m.sellsH1, safety: x.safety, up: x.opportunity,
@@ -657,12 +657,18 @@
 
   /* ---------- radar ---------- */
   function verdictColor(c) { return c === 'Pass' || c === 'Enter' ? 'var(--g)' : c === 'Wait' ? 'var(--a)' : c === 'Nod' ? 'var(--s)' : 'var(--r)'; }
+  /* One radar row. Phone: logo, symbol and 24h %, then verdict, Safety (coloured by the verdict) and age; MC and Liq on the right.
+     Desktop (Ringkas): the same row becomes table cells, Token · Verdict · Safety · Age · MC · Liq · 24h · Vol 24h. */
   function trow(t, rank) {
     var sv = shown(t), rk = isNum(rank) ? rank : S.rf === 'trend' ? t.rank : null;
-    return '<button type="button" class="trow" data-tok="' + esc(t.mint) + '">' + avatar(t, 'timg ' + sv.cls) + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>' + (isNum(rk) ? '#' + rk : '') + '</span></div>' +
-      '<div class="tsub"><span>' + age(t.age) + '</span><i></i><span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span>' + (isNum(t.chg) ? '<span class="' + (t.chg >= 0 ? 'up' : 'dn') + '">' + pct(t.chg) + '</span>' : '') + '</div>' +
-      '<div class="meter" title="Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + ', coloured by the verdict"><i style="width:' + (isNum(t.safety) ? Math.round(t.safety) : 0) + '%;background:' + verdictColor(sv.cls) + '"></i></div></div>' +
-      '<div class="tr"><b class="mono">' + usd(t.mc) + '</b><small>' + (t.fdv ? 'FDV' : 'MC') + ' · Liq ' + usd(t.liq) + '</small><small>Safety ' + (isNum(t.safety) ? Math.round(t.safety) : '—') + '</small></div></button>';
+    var sf = isNum(t.safety) ? Math.round(t.safety) : '—', col = verdictColor(sv.cls), pill = '<span class="pill ' + sv.cls + '">' + esc(sv.v) + '</span>';
+    var chg = isNum(t.chg) ? '<span class="tchg ' + (t.chg >= 0 ? 'up' : 'dn') + '">' + pct(t.chg) + '</span>' : '';
+    var nm = t.raw && t.raw.name && !masked(t.sym) && t.raw.name !== t.sym ? '<span class="tnm">' + esc(t.raw.name) + '</span>' : '';
+    return '<button type="button" class="trow" data-tok="' + esc(t.mint) + '">' + avatar(t, 'timg ' + sv.cls) + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>' + (isNum(rk) ? '#' + rk : '') + '</span>' + chg + nm + '</div>' +
+      '<div class="tsub">' + pill + '<b class="mono" style="color:' + col + '">Safety ' + sf + '</b><span>' + age(t.age) + '</span></div></div>' +
+      '<span class="dk">' + pill + '</span><b class="dk mono" style="color:' + col + '">' + sf + '</b><span class="dk">' + age(t.age) + '</span>' +
+      '<div class="tr"><b class="mono">' + usd(t.mc) + '</b><small>' + (t.fdv ? 'FDV · ' : '') + 'Liq ' + usd(t.liq) + '</small></div>' +
+      '<span class="dk mono">' + usd(t.liq) + '</span><span class="dk mono ' + (isNum(t.chg) ? (t.chg >= 0 ? 'up' : 'dn') : '') + '">' + (isNum(t.chg) ? pct(t.chg) : '—') + '</span><span class="dk mono">' + (isNum(t.vol) ? usd(t.vol) : '—') + '</span></button>';
   }
   /* CoinGecko trending for one window (5m, 1h, 6h, 24h), as the collector last read it. */
   function trendItems(w) {
@@ -675,15 +681,18 @@
     return { mint: it.mint, sym: it.symbol || it.name, img: it.imageUrl, liq: it.reserveUsd, vol: it.volumeH24Usd, chg1h: it.chg1h, chg24h: it.chg24h, price: it.priceUsd, age: isNum(ageH) && ageH >= 0 ? ageH : null, rank: it.rank, lite: true };
   }
   function lrow(it, w) {
-    var t = liteTok(it), c = w === 'm5' || w === 'h1' ? t.chg1h : t.chg24h, cl = w === 'm5' || w === 'h1' ? '1h' : '24h';
-    return '<button type="button" class="trow" data-lite="' + esc(t.mint) + '">' + avatar(t, 'timg Nod') + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>#' + t.rank + '</span></div>' +
-      '<div class="tsub"><span>' + age(t.age) + '</span><i></i><span class="pill Nod">Not scored yet</span>' + (isNum(c) ? '<span class="' + (c >= 0 ? 'up' : 'dn') + '">' + pct(c) + ' ' + cl + '</span>' : '') + '</div></div>' +
-      '<div class="tr"><b class="mono">Liq ' + usd(t.liq) + '</b><small>Vol 24h ' + usd(t.vol) + '</small></div></button>';
+    var t = liteTok(it), c = w === 'm5' || w === 'h1' ? t.chg1h : t.chg24h, cl = w === 'm5' || w === 'h1' ? '1h' : '24h', pill = '<span class="pill Nod">Not scored yet</span>';
+    return '<button type="button" class="trow" data-lite="' + esc(t.mint) + '">' + avatar(t, 'timg Nod') + '<div class="tmid"><div class="tsym">' + esc(nameOf(t)) + '<span>#' + t.rank + '</span>' + (isNum(c) ? '<span class="tchg ' + (c >= 0 ? 'up' : 'dn') + '">' + pct(c) + ' ' + cl + '</span>' : '') + '</div>' +
+      '<div class="tsub">' + pill + '<span>' + age(t.age) + '</span></div></div>' +
+      '<span class="dk">' + pill + '</span><b class="dk mono">—</b><span class="dk">' + age(t.age) + '</span>' +
+      '<div class="tr"><b class="mono">—</b><small>Liq ' + usd(t.liq) + '</small></div>' +
+      '<span class="dk mono">' + usd(t.liq) + '</span><span class="dk mono ' + (isNum(t.chg24h) ? (t.chg24h >= 0 ? 'up' : 'dn') : '') + '">' + (isNum(t.chg24h) ? pct(t.chg24h) : '—') + '</span><span class="dk mono">' + usd(t.vol) + '</span></button>';
   }
   function radar() {
     var f = S.rf;
     $('twin').hidden = f !== 'trend';
     [].forEach.call($('twin').querySelectorAll('[data-w]'), function (b) { b.className = b.getAttribute('data-w') === S.tw ? 'on' : ''; });
+    if ($('twsel')) $('twsel').value = S.tw;
     if (f === 'trend') {
       var tw = trendItems(S.tw);
       if (!tw) { $('rlist').innerHTML = '<div class="empty">No data yet.</div>'; return; }
@@ -1178,7 +1187,7 @@
   function rlist(k) {
     S.rs = k;
     [].forEach.call($('rseg').children, function (b) { var on = b.getAttribute('data-r') === k; b.className = on ? 'on' : ''; b.setAttribute('aria-selected', String(on)); });
-    $('filters').hidden = k !== 'trend';
+    $('filters').hidden = k !== 'trend'; $('rtop').hidden = k !== 'trend';
     $('rcard').hidden = k !== 'trend';
     $('scout-root').hidden = k !== 'scout';
     window.scrollTo(0, 0);
@@ -1195,6 +1204,10 @@
     $('twin').addEventListener('click', function (e) {
       var b = e.target.closest('[data-w]'); if (!b) return;
       S.tw = b.getAttribute('data-w'); radar(); $('rlist').scrollTop = 0;
+    });
+    $('twin').addEventListener('change', function (e) {
+      if (e.target.id !== 'twsel') return;
+      S.tw = e.target.value; radar(); $('rlist').scrollTop = 0;
     });
     $('filters').addEventListener('click', function (e) {
       var b = e.target.closest('[data-f]'); if (!b) return;

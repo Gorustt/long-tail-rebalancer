@@ -51,8 +51,7 @@
   /* ---------------- shell ---------------- */
 
   function shell() {
-    return '<div class="vtitle"><h2>What Guardian did</h2><p class="sub">Every 15 minutes Guardian runs one cycle. Watch the last one, see the rules it follows, and every decision it made. Paper money only.</p></div>' +
-      '<div class="ag-seg" role="tablist" aria-label="Agent pages">' +
+    return '<div class="ag-seg" role="tablist" aria-label="Agent pages">' +
       ['run:Running', 'strat:Strategies', 'hist:History'].map(function (t) {
         var k = t.split(':');
         return '<button type="button" role="tab" data-ag="' + k[0] + '" aria-selected="' + (A.tab === k[0]) + '" class="' + (A.tab === k[0] ? 'on' : '') + '">' + k[1] + '</button>';
@@ -216,10 +215,11 @@
       if (num(p.halfAtPrice)) marks.push('Half at ' + usd(p.halfAtPrice));
       if (num(p.trailStopPrice)) marks.push('Trailing stop ' + usd(p.trailStopPrice));
       marks.push('Stop ' + usd(p.stopPrice));
-      return '<div class="ag-pos"><div class="ag-pt"><b>' + esc(sym(p)) + '</b><span class="ag-bk">' + esc(p.bookName || BOOK[p.book] || p.book) + '</span>' +
+      // Ringkas: one compact row (symbol, book, entry, now, stop, PnL); the exit plan folds under it.
+      return '<details class="ag-pos"><summary><div class="ag-pt"><b>' + esc(sym(p)) + '</b><span class="ag-bk">' + esc(p.bookName || BOOK[p.book] || p.book) + '</span>' +
         '<b class="mono ag-pl ' + cls(p.pnlPct) + '">' + pct(p.pnlPct) + '</b></div>' +
-        '<div class="ag-pm mono">Bought ' + usd(p.entryPrice) + ' · now ' + usd(p.priceUsd) + ' · ' + hhmm(p.entryAt) + '</div>' +
-        '<div class="ag-plan">' + esc(p.plan) + '</div><div class="ag-pm mono">' + esc(marks.join(' · ')) + '</div></div>';
+        '<div class="ag-pm mono">Entry ' + usd(p.entryPrice) + ' · now ' + usd(p.priceUsd) + ' · Stop ' + usd(p.stopPrice) + ' · ' + hhmm(p.entryAt) + '</div></summary>' +
+        '<div class="ag-plan">' + esc(p.plan) + '</div><div class="ag-pm mono">' + esc(marks.join(' · ')) + '</div></details>';
     }).join('') + '</div>';
   }
 
