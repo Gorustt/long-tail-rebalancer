@@ -2008,6 +2008,11 @@ test('Ask follow-ups: "yang kedua" picks from the list on screen; "dibanding X" 
     // A listing list sends each button's own question; a pick sends that question.
     const listing = await post({ question: 'the second one', candidates: ['Market cg:troll', 'Check ' + REAL] });
     assert.equal(listing.mint, REAL);
+    // A list shown for an entry question keeps the entry call when the visitor picks from it.
+    const entryPick = await post({ question: 'yang kedua gimana?', candidates: [`Is ${COPY} a good entry right now?`, `Is ${REAL} a good entry right now?`] });
+    assert.equal(entryPick.mint, REAL);
+    assert.notEqual(entryPick.overview, true, 'a pick from an entry list gets the entry call');
+    assert.ok(entryPick.verdict, 'the entry call is shown');
     const stale = await post({ question: 'yang kedua gimana?' });
     assert.equal(stale.resolution.code, 'need-token');
     assert.match(stale.answer, /no longer on screen/);

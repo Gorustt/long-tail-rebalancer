@@ -1050,8 +1050,8 @@ async function handleChat(req, env, ip, ctx) {
       (x) => listedHistorySwitch(x, body?.marketDays)].some((f) => { try { return !!f(asked); } catch (_) { return false; } });
   const reading = (body && body.deep === true) || routerKnows ? null : await readQuestion(env, asked, askedAddresses, timed);
   const q = reading ? reading.question : asked;
-  // The entry call is read from the visitor's own words, so it holds when the model is down.
-  const entryAsk = entryIntent(typed);
+  // The entry call is read from the visitor's own words (or the entry list they picked from), so it holds when the model is down.
+  const entryAsk = entryIntent(typed) || (pickAt ? entryIntent(asked) : false);
 
   const addresses = [...new Set([...q.matchAll(new RegExp(`(?:^|[^A-Za-z0-9])(${B58})(?![A-Za-z0-9])`, 'g'))].map((m) => m[1]))];
   const deepCard = body && body.deep === true && hint;
