@@ -35,6 +35,7 @@ import { exitIntent, exitSizeFollowUp, selectExitPools, verifiedTradeSample, bui
 import { poolFollowUp, validPoolContext, matchesDex, summarizePoolRange, RANGE_PAGE, RANGE_PAGES } from './pool-range.mjs';
 import { buyRiskIntent, buildBuyRisk, buildHolderConcentration, buildHolderHistory } from './buy-risk.mjs';
 import { shieldCheck, inTrending, RADAR_CFG } from './shield.mjs';
+import { readQuestion } from './question-reader.mjs';
 
 const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}';
 const NET = '/onchain/networks/solana';
@@ -1013,14 +1014,23 @@ async function handleChat(req, env, ip, ctx) {
   } catch (_) {
     return json({ error: 'BAD_JSON' }, 400);
   }
-  const q = String((body && body.question) || '').trim();
-  if (!q || q.length > 300) return json({ error: 'BAD_QUESTION', max: 300 }, 400);
+  const asked = String((body && body.question) || '').trim();
+  if (!asked || asked.length > 300) return json({ error: 'BAD_QUESTION', max: 300 }, 400);
   const preset = ['safe', 'balanced', 'degen'].includes(body && body.preset) ? body.preset : 'balanced';
   const hint = body && typeof body.mint === 'string' && validChatAddress(body.mint) ? body.mint : null;
   if (!(await allowed(env.CHAT_LIMITER, mem.hits, 'chat:' + ip, 6))) return json({ error: 'CHAT_RATE_LIMITED', retryAfterSec: 60 }, 429, { 'retry-after': '60' });
   const limit = Number(env.CHAT_DAILY_LIMIT || 300);
   const count = await chatCount(env);
   if (count.n >= limit) return json({ error: 'CHAT_DAILY_LIMIT', limitReached: true, fallback: 'snapshot' }, 429);
+  // Gemini reads a non-English question first and puts it in the router's own words; the checks below are unchanged.
+  const askedAddresses = [...new Set([...asked.matchAll(new RegExp(`(?:^|[^A-Za-z0-9])(${B58})(?![A-Za-z0-9])`, 'g'))].map((m) => m[1]))];
+  // Only a question the router's own phrasings don't already cover is sent to the reader.
+  const routerKnows = askedAddresses.length > 0 || /\$[A-Za-z0-9]{2,20}\b/.test(asked) || OWN_Q.test(asked) || DEEP_Q.test(asked) || CONTEXT_Q.test(asked.replace(/\bhari ini\b/gi, 'today')) || CHAT_CHANGE_Q.test(asked) ||
+    [buyRiskIntent, exitIntent, exitSizeFollowUp, movementIntent, quickAssetSubject, marketPulseIntent, historyIntent, globalMarketIntent,
+      contractPriceIntent, closedPoolIntent, listedComparisonIntent, listedFollowUp, poolFollowUp, listedPairMetricFollowUp,
+      (x) => listedHistorySwitch(x, body?.marketDays)].some((f) => { try { return !!f(asked); } catch (_) { return false; } });
+  const reading = (body && body.deep === true) || routerKnows ? null : await readQuestion(env, asked, askedAddresses, timed);
+  const q = reading ? reading.question : asked;
 
   const addresses = [...new Set([...q.matchAll(new RegExp(`(?:^|[^A-Za-z0-9])(${B58})(?![A-Za-z0-9])`, 'g'))].map((m) => m[1]))];
   const deepCard = body && body.deep === true && hint;
