@@ -562,9 +562,11 @@ jobs:
           since=$(date -u -d "@$(( start + 60 ))" +%Y-%m-%dT%H:%M:%SZ)
           newer=$(gh api "$api?created=%3E%3D$since&per_page=20" --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length")
           if [ "${newer:-0}" -gt 0 ]; then echo "A newer collector run already started; the keep-alive stands down."; exit 0; fi
+          # A run GitHub left "queued" for more than 30 minutes is stuck (7 Dec 19:26 UTC:
+          # it could not be cancelled or deleted) and must not block the chain.
           busy=0
           for s in queued in_progress waiting pending requested; do
-            n=$(gh api "$api?status=$s&per_page=20" --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length")
+            n=$(gh api "$api?status=$s&per_page=20" --jq "[.workflow_runs[] | select(.id != $RUN_ID and (.created_at | fromdateiso8601) > (now - 1800))] | length")
             busy=$(( busy + ${n:-0} ))
           done
           if [ "$busy" -gt 0 ]; then echo "Another collector run is already queued or running; not starting a second one."; exit 0; fi
