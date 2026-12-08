@@ -58,7 +58,9 @@ const STOP = new Set(('is the a an for safe check about what whats how why token
   'doesn not again currently yesterday now give me this one that one still cut get out bought sold did past please status ' +
   'aku kamu lu lo gue gw apakah dan dengan untuk hari sekarang risikonya harganya likuiditasnya bandingkan compare versus vs compared ' +
   'about looks look like happened change changed next movement fell fall falling rise rising matter because real really now should ' +
-  'current hi hello hey thanks thank please already still was wasnt not checked verified verify data bukti buktinya dicek belum nggak jualnya yang wasn t wait avoid layak dipegang rugi untung bagaimana doing pulled removed withdrawal drain drained dicabut cabut solana sejak terakhir perubahan last since checked cekku berubah'
+  'current hi hello hey thanks thank please already still was wasnt not checked verified verify data bukti buktinya dicek belum nggak jualnya yang wasn t wait avoid layak dipegang rugi untung bagaimana doing pulled removed withdrawal drain drained dicabut cabut solana sejak terakhir perubahan last since checked cekku berubah ' +
+  'naik turun anjlok meroket karena gara banyak sedikit tolong tolongin koin sudah udah lagi kok berapa bisa mau harus kalau kalo atau tapi saja aja ' +
+  'banget lihat liat kasih tau tahu jam kemarin coba deh mending tekanan pembeli penjual holdernya gan kak mengapa kapan siapa mana tidak enggak bagus jelek'
 ).split(/\s+/));
 
 /** Search words for a token name in a question: a $TICKER first, else the words that are left (at most 4). */
@@ -75,9 +77,14 @@ export function nameCandidates(q) {
     const caps = new Set(s.replace(/[^A-Za-z0-9\s]/g, ' ').split(/\s+/).slice(1).filter((w) => /[A-Z]/.test(w)).map((w) => w.toLowerCase()));
     words = words.filter((w) => caps.has(w));
   }
-  if (!words.length || words.length > 4) return [];
+  // A word typed in capitals after the first word (MIHAO, BONK) is the likeliest name: try it on its own early.
+  const caps = s.replace(/[^A-Za-z0-9\s]/g, ' ').split(/\s+/).filter((w, i) => w.length >= 2 && (i > 0 ? /[A-Z]/.test(w) : /^[A-Z0-9]+$/.test(w)))
+    .map((w) => w.toLowerCase()).filter((w) => words.includes(w));
+  if (!words.length || (words.length > 4 && !caps.length)) return [];
+  if (words.length > 4) return [...new Set(caps)].slice(0, 2);
   const out = [];
   if (words.length > 1) out.push(words.join(' '));
+  for (const w of caps) if (!out.includes(w)) out.push(w);
   for (const w of [...words].sort((a, b) => b.length - a.length)) if (w.length >= 2 && !out.includes(w)) out.push(w);
   return out.slice(0, 2);
 }
