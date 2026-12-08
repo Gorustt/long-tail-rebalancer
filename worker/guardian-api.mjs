@@ -37,7 +37,7 @@ import { buyRiskIntent, buildBuyRisk, buildHolderConcentration, buildHolderHisto
 import { shieldCheck, inTrending, RADAR_CFG } from './shield.mjs';
 import { readQuestion, ID_WORDS } from './question-reader.mjs';
 import { entryIntent } from './ask-intent.mjs';
-import { ordinalPick, activeCandidates, compareWithActive } from './ask-session.mjs';
+import { ordinalPick, activeCandidates, candidateQuestion, compareWithActive } from './ask-session.mjs';
 
 const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}';
 const NET = '/onchain/networks/solana';
@@ -1034,7 +1034,7 @@ async function handleChat(req, env, ip, ctx) {
   if (pickAt && !shownList) return ask0('need-token', 'Which token do you mean? The earlier list is no longer on screen. Ask for the token again or paste its address.');
   if (pickAt && pickAt > shownList.length) return ask0('need-token', `The last list had ${shownList.length} token${shownList.length === 1 ? '' : 's'}. Pick one of those or paste the address.`);
   if (versus && !hint) return ask0('need-token', `Compare ${safeName(versus.replace(/^\$/, ''))} with which token? Ask about one token first, then ask to compare.`);
-  const asked = pickAt ? `Check ${shownList[pickAt - 1]}` : versus ? `Compare ${hint} vs ${versus}` : typed;
+  const asked = pickAt ? candidateQuestion(shownList[pickAt - 1]) : versus ? `Compare ${hint} vs ${versus}` : typed;
   if (!(await allowed(env.CHAT_LIMITER, mem.hits, 'chat:' + ip, 6))) return json({ error: 'CHAT_RATE_LIMITED', retryAfterSec: 60 }, 429, { 'retry-after': '60' });
   const limit = Number(env.CHAT_DAILY_LIMIT || 300);
   const count = await chatCount(env);

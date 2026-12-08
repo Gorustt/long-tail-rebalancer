@@ -1194,14 +1194,16 @@
     if (code) {
       var options = b.resolution.options || [];
       var marketOptions = Array.isArray(b.resolution.marketOptions) ? b.resolution.marketOptions : [];
-      if (marketOptions.length) return md(b.answer) + marketOptions.slice(0,5).filter(function (m) {
+      var shownMarkets = marketOptions.slice(0,5).filter(function (m) {
         return m && /^[a-z0-9][a-z0-9-]{0,95}$/.test(String(m.id || ''));
-      }).map(function (m) {
+      });
+      if (shownMarkets.length > 1) LAST_CANDS = { mints: shownMarkets.map(function (m) { return m.question || ('Market cg:' + m.id); }), at: Date.now() };
+      if (marketOptions.length) return md(b.answer) + shownMarkets.map(function (m) {
         return '<button type="button" class="lnk ask-mint-option" data-q="' + esc(m.question || ('Market cg:' + m.id)) + '">' +
           esc(m.name || m.id) + (m.symbol ? ' (' + esc(m.symbol) + ')' : '') + ' · ' + esc(m.id) + '</button>';
       }).join('');
       var validOptions = options.slice(0, 5).filter(function (c) { return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(c.mint || '')); });
-      if (validOptions.length > 1) LAST_CANDS = { mints: validOptions.map(function (c) { return c.mint; }), at: Date.now() };
+      if (validOptions.length > 1) LAST_CANDS = { mints: validOptions.map(function (c) { return c.question || c.mint; }), at: Date.now() };
       var total = b.resolution.total, ambiguity = code === 'ambiguous';
       var note = ambiguity && Number.isSafeInteger(total) && total >= validOptions.length && validOptions.length
         ? '<p class="foot">Showing ' + Math.min(2, validOptions.length) + ' of ' + total +

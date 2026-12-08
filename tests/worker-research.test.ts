@@ -2005,12 +2005,15 @@ test('Ask follow-ups: "yang kedua" picks from the list on screen; "dibanding X" 
     assert.deepEqual(readerCalls, [], 'a pick from the list needs no model call');
     const entry = await post({ question: 'yang kedua layak dibeli?', candidates: [COPY, REAL] });
     assert.notEqual(entry.mint, COPY, 'a sentence with more in it is not a bare pick');
+    // A listing list sends each button's own question; a pick sends that question.
+    const listing = await post({ question: 'the second one', candidates: ['Market cg:troll', 'Check ' + REAL] });
+    assert.equal(listing.mint, REAL);
     const stale = await post({ question: 'yang kedua gimana?' });
     assert.equal(stale.resolution.code, 'need-token');
     assert.match(stale.answer, /no longer on screen/);
     const outside = await post({ question: 'yang ketiga', candidates: [COPY, REAL] });
     assert.match(outside.answer, /The last list had 2 tokens/);
-    assert.equal((await post({ question: 'the second one', candidates: ['not-a-mint', REAL] })).resolution.code, 'need-token', 'a broken list is not used');
+    assert.equal((await post({ question: 'the second one', candidates: [123, REAL] })).resolution.code, 'need-token', 'a broken list is not used');
     // "dibanding X" compares the token in focus with X; with nothing in focus it asks which token.
     searched.length = 0;
     const cmp = await post({ question: 'dibanding TripleT?', mint: COPY });
