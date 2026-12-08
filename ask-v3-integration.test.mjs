@@ -29,8 +29,22 @@ globalThis.fetch=async(input,options)=>{
     answerCalls++;
     lastAnswerInput=payload;
     if(mode==='answer-down')return json({},429);
+    // Mock successful synthesis covers every asset/capability/window group.
+    // Separate negative mode deliberately omits groups to test the guard.
+    const groups=new Map();
+    for(const f of payload.evidence){
+      const key=JSON.stringify([f.asset?.mint||f.asset?.id,f.capability,f.window]);
+      if(!groups.has(key))groups.set(key,f);
+    }
+    const selected=[...groups.values()];
+    const complete=[];
+    for(let i=0;i<selected.length;i+=2){
+      const pair=selected.slice(i,i+2);
+      complete.push({text:pair.map(f=>f.text).join(' '),refs:pair.map(f=>f.id)});
+    }
     const paragraphs=mode==='invent-number'?[{text:'99,999,999 sells.',refs:[1]}]:
-      payload.evidence.length?[{text:payload.evidence[0].text,refs:[1]}]:
+      mode==='omit-groups'?[{text:payload.evidence[0].text,refs:[1]}]:
+      payload.evidence.length?complete:
       [{text:'Slippage is the difference between the expected and actual execution price.',refs:[]}];
     return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({paragraphs})}}]});
   }
@@ -167,4 +181,22 @@ test('malformed tool plan never reaches CoinGecko',async()=>{
   }
   assert.equal(marketReads.length,0);
   assert.equal(answerCalls,count);
+});
+
+test('incomplete synthesis falls back without dropping risk and flow evidence',async()=>{
+  state={assets:[A],history:[]};mode='omit-groups';
+  const b=await turn('Layak masuk? Cek harga, holder dan arus jual beli.',plan('active','entry',[],[A],'none',[{kind:'snapshot',window:'none'},{kind:'risk',window:'none'},{kind:'flow',window:'24h'}]));
+  assert.equal(b.answerMode,'evidence-fallback');
+  assert.ok(b.answer.includes('dibekukan'));
+  assert.ok(b.answer.includes('1,200'));
+  assert.deepEqual(state.assets,[A]);
+  mode='ok';
+});
+test('incomplete comparison cannot hide the second asset',async()=>{
+  state={assets:[A],history:[]};mode='omit-groups';
+  const b=await turn('Compare with '+B,plan('mixed','compare',[B],[A],'none',[{kind:'snapshot',window:'none'}]));
+  assert.equal(b.answerMode,'evidence-fallback');
+  assert.ok(b.answer.includes('Fixture Alpha')&&b.answer.includes('Fixture Beta'));
+  assert.deepEqual(state.assets,[A,B]);
+  mode='ok';
 });
