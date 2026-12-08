@@ -62,10 +62,10 @@ export async function readPlan(q, model) {
   if(subjects.length!==(intent==='compare'?2:1)) return null;
   return {intent,subjects,window:windowFor(q),chain:/\bsolana\b/i.test(q)?'solana':null,reader:clean.length?'model':refs.length?'explicit':'fallback'};
 }
-export async function ask(question, {model,resolve,research}) {
+export async function ask(question, {model,resolve,research,planned,synthesize}) {
   if(typeof question!=='string'||!question.trim()||question.length>500)
     return {status:'invalid_question',answer:'Masukkan pertanyaan yang bisa gue cek.'};
-  const plan=await readPlan(question,model);
+  const plan=planned ?? await readPlan(question,model);
   if(!plan) return {status:'clarify',answer:'Token mana yang mau lo cek? Kirim nama, jaringan, atau mint lengkap.'};
   const entities=[];
   for(const subject of plan.subjects){
@@ -94,7 +94,10 @@ export async function ask(question, {model,resolve,research}) {
    : plan.intent==='compare'&&new Set(entities.map(e=>Boolean(e.mint))).size>1
       ? 'Ini data '+name+'. Satu memakai cakupan DEX Solana dan satu memakai listing global; angkanya tidak bisa dibandingkan langsung.'
       : 'Ini yang bisa dicek untuk '+name+'.');
-  return {status:gaps.length?'partial':'ok',receipt,intent:plan.intent,answer:[lead,...evidence.map(f=>f.text),...(gaps.length?['Sebagian data belum tersedia: '+gaps.join(', ')+'.']:[])].join('\n'),evidence,gaps,
+  const fallback=[lead,...evidence.map(f=>f.text),...(gaps.length?['Sebagian data belum tersedia: '+gaps.join(', ')+'.']:[])].join('\n');
+  let narrative=null;
+  if(synthesize) { try { narrative=await synthesize({question,plan,entities,evidence,gaps}); } catch { /* safe evidence fallback */ } }
+  return {status:gaps.length?'partial':'ok',receipt,intent:plan.intent,answer:narrative||fallback, ...(synthesize?{answerMode:narrative?'grounded-ai':'evidence-fallback'}:{}),evidence,gaps,
     ...(plan.intent==='overview'&&Array.isArray(record.followups)?{followups:record.followups}:{}),
     ...(plan.intent==='entry'&&record.verdict?{verdict:record.verdict}:{})};
 }
