@@ -10,9 +10,13 @@ export function buyRiskIntent(q) {
     || clean.match(/^how concentrated (?:is|are)\s+(.+)$/i);
   const match = history || holders || clean.match(/^(?:buy risk check|check buy risk|cek risiko beli)(?:\s+(?:(?:for|untuk)\s+)?(.+))?$/i)
     || clean.match(/^is\s+(.+?)\s+safe to buy(?:\s+(?:right now|now|today))?$/i)
-    || clean.match(/^(?:apakah\s+)?(.+?)\s+aman\s+(?:untuk\s+)?(?:dibeli|di beli|beli)(?:\s+sekarang)?$/i);
+    || clean.match(/^(?:apakah\s+)?(.+?)\s+aman\s+(?:untuk\s+)?(?:dibeli|di beli|beli)(?:\s+sekarang)?$/i)
+    // "is BONK safe?", "BONK aman gak?", "apakah TROLL masih aman?"
+    || clean.match(/^is\s+(.+?)\s+(?:still\s+)?safe(?:\s+(?:right now|now|today))?$/i)
+    || clean.match(/^(?:apakah\s+)?(.+?)\s+(?:masih\s+)?aman(?:\s+(?:gak|ga|nggak|ngga|enggak|tidak|kah|ya|sih|nih|bro|gan|kak|sekarang|gk|g))*$/i);
   if (!match) return null;
-  const subject = (match[1] || '').trim().replace(/^(?:the token|token)\s+(?=[$a-z0-9])/i, '');
+  // Leading filler ("tolong cek koin X") is not part of the token name.
+  const subject = (match[1] || '').trim().replace(/^(?:(?:tolong|coba|please|cek|check|lihat|the token|token|koin|coin)\s+)+(?=[$a-z0-9])/i, '');
   const contextual = /^(?:it|this|this token|that|that token|my token|token ini|token itu|ini|itu)$/i.test(subject) ||
     (holders && /^(?:the supply|ownership|its ownership|its supply)$/i.test(subject));
   return { subject: contextual ? '' : subject, ...(history ? { holderHistory: true } : holders ? { holders: true } : {}) };

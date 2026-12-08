@@ -36,6 +36,8 @@ import { poolFollowUp, validPoolContext, matchesDex, summarizePoolRange, RANGE_P
 import { buyRiskIntent, buildBuyRisk, buildHolderConcentration, buildHolderHistory } from './buy-risk.mjs';
 import { shieldCheck, inTrending, RADAR_CFG } from './shield.mjs';
 import { readQuestion, ID_WORDS } from './question-reader.mjs';
+import { entryIntent } from './ask-intent.mjs';
+import { ordinalPick, activeCandidates, compareWithActive } from './ask-session.mjs';
 
 const B58 = '[1-9A-HJ-NP-Za-km-z]{32,44}';
 const NET = '/onchain/networks/solana';
@@ -737,6 +739,11 @@ export function researchLead(r) {
   return `${r.sym}: live numbers below. Guardian's checks could not run on this read, so it makes no call.`;
 }
 
+/** The first line of a token overview: live numbers, no entry call (the visitor did not ask for one). */
+export function overviewLead(r) {
+  return `${r.sym}: live CoinGecko numbers below. Guardian gives an entry call only when you ask, for example "Is ${r.sym} a good entry?".`;
+}
+
 /** The number guard: a line or sentence with a number that isn't in the facts is dropped. */
 export function guardAnswer(ai, facts) {
   if (!ai) return null;
@@ -1014,10 +1021,20 @@ async function handleChat(req, env, ip, ctx) {
   } catch (_) {
     return json({ error: 'BAD_JSON' }, 400);
   }
-  const asked = String((body && body.question) || '').trim();
-  if (!asked || asked.length > 300) return json({ error: 'BAD_QUESTION', max: 300 }, 400);
+  const typed = String((body && body.question) || '').trim();
+  if (!typed || typed.length > 300) return json({ error: 'BAD_QUESTION', max: 300 }, 400);
   const preset = ['safe', 'balanced', 'degen'].includes(body && body.preset) ? body.preset : 'balanced';
   const hint = body && typeof body.mint === 'string' && validChatAddress(body.mint) ? body.mint : null;
+  // Follow-ups on what is on screen: "yang kedua gimana?" picks from the list shown last,
+  // "dibanding BONK?" compares the token in focus. Both become the router's own phrasing.
+  const pickAt = ordinalPick(typed);
+  const shownList = pickAt ? activeCandidates(body) : null;
+  const versus = !pickAt ? compareWithActive(typed) : null;
+  const ask0 = (code, answer) => json({ answer: withFooter(answer), mint: null, resolution: { code } });
+  if (pickAt && !shownList) return ask0('need-token', 'Which token do you mean? The earlier list is no longer on screen. Ask for the token again or paste its address.');
+  if (pickAt && pickAt > shownList.length) return ask0('need-token', `The last list had ${shownList.length} token${shownList.length === 1 ? '' : 's'}. Pick one of those or paste the address.`);
+  if (versus && !hint) return ask0('need-token', `Compare ${safeName(versus.replace(/^\$/, ''))} with which token? Ask about one token first, then ask to compare.`);
+  const asked = pickAt ? `Check ${shownList[pickAt - 1]}` : versus ? `Compare ${hint} vs ${versus}` : typed;
   if (!(await allowed(env.CHAT_LIMITER, mem.hits, 'chat:' + ip, 6))) return json({ error: 'CHAT_RATE_LIMITED', retryAfterSec: 60 }, 429, { 'retry-after': '60' });
   const limit = Number(env.CHAT_DAILY_LIMIT || 300);
   const count = await chatCount(env);
@@ -1028,11 +1045,13 @@ async function handleChat(req, env, ip, ctx) {
   // A subject that still carries Indonesian filler ("koin troll") means the router only half read it.
   const cleanSubject = (s) => typeof s !== 'string' || !s.toLowerCase().split(/\s+/).some((w) => ID_WORDS.has(w.replace(/^\$/, '')));
   const routerKnows = askedAddresses.length > 0 || /\$[A-Za-z0-9]{2,20}\b/.test(asked) || OWN_Q.test(asked) || DEEP_Q.test(asked) || CONTEXT_Q.test(asked.replace(/\bhari ini\b/gi, 'today')) || CHAT_CHANGE_Q.test(asked) ||
-    [buyRiskIntent, exitIntent, exitSizeFollowUp, (x) => cleanSubject(movementIntent(x)?.subject) && movementIntent(x), (x) => cleanSubject(quickAssetSubject(x)) && quickAssetSubject(x), marketPulseIntent, historyIntent, globalMarketIntent,
+    [(x) => cleanSubject(buyRiskIntent(x)?.subject) && buyRiskIntent(x), exitIntent, exitSizeFollowUp, (x) => cleanSubject(movementIntent(x)?.subject) && movementIntent(x), (x) => cleanSubject(quickAssetSubject(x)) && quickAssetSubject(x), marketPulseIntent, historyIntent, globalMarketIntent,
       contractPriceIntent, closedPoolIntent, listedComparisonIntent, listedFollowUp, poolFollowUp, listedPairMetricFollowUp,
       (x) => listedHistorySwitch(x, body?.marketDays)].some((f) => { try { return !!f(asked); } catch (_) { return false; } });
   const reading = (body && body.deep === true) || routerKnows ? null : await readQuestion(env, asked, askedAddresses, timed);
   const q = reading ? reading.question : asked;
+  // The entry call is read from the visitor's own words, so it holds when the model is down.
+  const entryAsk = entryIntent(typed);
 
   const addresses = [...new Set([...q.matchAll(new RegExp(`(?:^|[^A-Za-z0-9])(${B58})(?![A-Za-z0-9])`, 'g'))].map((m) => m[1]))];
   const deepCard = body && body.deep === true && hint;
@@ -1053,7 +1072,8 @@ async function handleChat(req, env, ip, ctx) {
       addresses.some(mint => !validChatAddress(mint)) || (!addresses.length && /\b[A-Za-z0-9]{32,80}\b/.test(q))) {
     return clarify('invalid-address', 'That doesn’t look like a complete Solana token contract address. Copy the full token (mint) address, not the shortened label, pool address, or wallet address. I didn’t switch to another token.');
   }
-  const buyRisk = !OWN_Q.test(q) ? buyRiskIntent(q) : null;
+  // A subject with Indonesian filler ("TripleT rugi atau") is a half read: let the token finder take the question.
+  const buyRisk = !OWN_Q.test(q) && cleanSubject(buyRiskIntent(q)?.subject) ? buyRiskIntent(q) : null;
   const followSize = !wantDeep && !addresses.length ? exitSizeFollowUp(q) : null;
   const pinnedExit = validChatAddress(hint) && body.exitContext?.mint === hint &&
     validChatAddress(body.exitContext.address) && validChatAddress(body.exitContext.other) &&
@@ -1174,7 +1194,7 @@ async function handleChat(req, env, ip, ctx) {
     }
   }
   if (!target && candidates.length) {
-    let hadUnavailable = !env.COINGECKO_API_KEY;
+    let hadUnavailable = !env.COINGECKO_API_KEY, rateLimited = false;
     if (env.COINGECKO_API_KEY) for (const cand of candidates) {
       const route = cgRoute('/onchain/search/pools', new URLSearchParams({query:cand,network:'solana',include:'base_token,quote_token'}));
       if (route.error) { hadUnavailable = true; continue; }
@@ -1183,6 +1203,7 @@ async function handleChat(req, env, ip, ctx) {
       const data = r && r.ok ? await r.json().catch(() => null) : null;
       const ok = !!(data && Array.isArray(data.data));
       searched.push({ name: 'Name search', ok, ms: Date.now() - t0, status: r ? r.status : 0 });
+      if (r && r.status === 429) rateLimited = true;
       if (!ok) { hadUnavailable = true; continue; }
       const pick = pickFromSearch(data, cand);
       if (!pick) continue;
@@ -1206,13 +1227,15 @@ async function handleChat(req, env, ip, ctx) {
       const dominant = ticker ? establishedTicker(data,ticker,pick) : null;
       if (dominant) return establishedMarketChat(env,ip,ctx,dominant,clarify);
       if (pick.others) {
-        const options = buyRisk ? pick.options.map(o => ({ ...o, question: `${buyRisk.holderHistory ? "Check holder count" : buyRisk.holders ? "Check holder concentration" : "Buy risk check"} for ${o.mint}` })) : sellCheck ? pick.options.map(o => ({ ...o, question: `Exit check for ${o.mint}${sellCheck.size === null ? '' : ' $' + sellCheck.size}` })) : moving ? pick.options.map(o => ({ ...o, question: `Check ${moving.window} ${moving.activity ? "trade activity" : "price move"} for ${o.mint}` })) : pick.options;
+        const options = buyRisk ? pick.options.map(o => ({ ...o, question: `${buyRisk.holderHistory ? "Check holder count" : buyRisk.holders ? "Check holder concentration" : "Buy risk check"} for ${o.mint}` })) : sellCheck ? pick.options.map(o => ({ ...o, question: `Exit check for ${o.mint}${sellCheck.size === null ? '' : ' $' + sellCheck.size}` })) : moving ? pick.options.map(o => ({ ...o, question: `Check ${moving.window} ${moving.activity ? "trade activity" : "price move"} for ${o.mint}` })) : entryAsk ? pick.options.map(o => ({ ...o, question: `Is ${o.mint} a good entry right now?` })) : pick.options;
         return clarify('ambiguous', 'More than one Solana token matches. Pick the exact address before I check it.', { options, total: pick.others + 1 });
       }
       target = { mint: pick.mint, by: 'search', others: 0, sym: pick.sym, name: pick.name };
       t = listed(pick.mint);
       break;
     }
+    // A 429 is CoinGecko (or Guardian's own limiter) asking to slow down, not a missing token.
+    if (!target && rateLimited) return clarify('lookup-unavailable', 'CoinGecko is limiting requests right now, so I couldn’t look the token up. Try again in about a minute, or paste the exact address.', { rateLimited: true });
     if (!target) return clarify(hadUnavailable ? 'lookup-unavailable' : 'not-found', hadUnavailable
       ? 'CoinGecko search could not verify the token just now. Paste the exact address or try again.'
       : 'CoinGecko didn’t return an exact Solana match for “' + safeName(candidates[0]) + '”. Check the spelling or paste the full token contract address. I didn’t pick a similar name.');
@@ -1354,7 +1377,7 @@ async function handleChat(req, env, ip, ctx) {
   }
   if (target) {
     const check = !t && research && research.check ? research.check : null;
-    verdict = t ? verdictWord(t, preset) : check ? verdictWord(check, preset) : 'Not enough data';
+    verdict = !entryAsk ? null : t ? verdictWord(t, preset) : check ? verdictWord(check, preset) : 'Not enough data';
     let pos = '';
     if (OWN_Q.test(q)) {
       const [pf, watch] = await extra(['portfolio', 'watch']);
@@ -1372,7 +1395,8 @@ async function handleChat(req, env, ip, ctx) {
       (research && research.deep ? '\n' + deepFacts(research.sym, research.deep) : '') + (pos ? '\n' + pos : '');
     if (!research) {
       // With no token card, never let generic model prose substitute another token.
-      const answer = t ? `Guardian’s saved Radar verdict for this exact address is ${verdict} under ${NAMES[preset]}. Live research was unavailable.`
+      const answer = t && !entryAsk ? 'Live research was unavailable just now. Try again shortly.'
+        : t ? `Guardian’s saved Radar verdict for this exact address is ${verdict} under ${NAMES[preset]}. Live research was unavailable.`
         : 'I couldn’t verify this exact token right now. Check the mint and network, or try again shortly. No other token was substituted.';
       return json({ answer: withFooter(answer), mint: target.mint, source: t ? 'radar' : 'live', verdict, preset,
         radarAt: t ? (radar.generatedAt || null) : null, resolution: { code: t ? 'snapshot-only' : 'no-data' } });
@@ -1383,21 +1407,23 @@ async function handleChat(req, env, ip, ctx) {
       : 'No token is named. Explain the concept only. Do not name, recommend or report a holding, price or market fact for any token.';
   }
 
+  // No entry call unless asked: the overview card carries no Guardian check (Safety/Upside/verdict).
+  const shown = (r) => (entryAsk ? { research: r } : { overview: true, research: { ...r, check: null } });
   if (research && !wantDeep && CHAT_CHANGE_Q.test(q)) {
     return json({ mint: target.mint, verdict, preset, radarAt: radar.generatedAt || null, source: t ? 'radar' : research.check ? 'live-check' : 'live',
-      answer: withFooter('Check this report against the previous check for this token.'), focusMode: 'compare', ai: null, research });
+      answer: withFooter('Check this report against the previous check for this token.'), focusMode: 'compare', ai: null, ...shown(research) });
   }
   const focus = research && !wantDeep ? evidenceFocus(q, research) : null;
   if (focus) {
     return json({ mint: target.mint, verdict, preset, radarAt: radar.generatedAt || null, source: t ? 'radar' : research.check ? 'live-check' : 'live',
-      answer: withFooter(focus), focus, ai: null, research });
+      answer: withFooter(focus), focus, ai: null, ...shown(research) });
   }
 
   const base = String(env.CHAT_API_BASE_URL || 'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/, '');
   const model = env.CHAT_MODEL || 'gemini-3.1-flash-lite';
   const evidence = research ? collectAskEvidence(research) : [];
   const system = research ? EVIDENCE_SELECTOR : SYSTEM_PROMPT;
-  const fallbackLead = research ? (t ? `Guardian says ${verdict} under ${NAMES[preset]}.` : research.check ? checkLead(research.sym, research.check, preset) : researchLead(research)) : null;
+  const fallbackLead = research ? (!entryAsk ? overviewLead(research) : t ? `Guardian says ${verdict} under ${NAMES[preset]}.` : research.check ? checkLead(research.sym, research.check, preset) : researchLead(research)) : null;
   const done = async (payload) => {
     const bump = count.bump();
     if (ctx && ctx.waitUntil) ctx.waitUntil(bump); else await bump;
@@ -1420,7 +1446,7 @@ async function handleChat(req, env, ip, ctx) {
     // The model selects IDs only. No model-written claims or numbers reach a token card.
     const selected = chooseAskEvidence(text, evidence);
     return done({ ...meta, answer: withFooter([fallbackLead, ...selected.map((x) => x.text)].join('\n')), ai: null,
-      research: { ...research, selectedEvidence: selected } });
+      ...shown({ ...research, selectedEvidence: selected }) });
   }
   if (!r) return json({ error: 'AI_UNAVAILABLE', fallback: 'snapshot' }, 502);
   if (!r.ok) return json({ error: r.status === 429 ? 'AI_BUSY' : 'AI_UNAVAILABLE', fallback: 'snapshot' }, r.status === 429 ? 429 : 502);

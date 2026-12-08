@@ -16,11 +16,12 @@ export function looksIndonesian(q) {
   return words.some((w) => ID_WORDS.has(w));
 }
 
-const INTENTS = new Set(['check', 'exit', 'movement', 'activity', 'deep', 'holders', 'holder_change', 'price', 'other']);
+const INTENTS = new Set(['overview', 'risk', 'entry', 'check', 'exit', 'movement', 'activity', 'deep', 'holders', 'holder_change', 'price', 'other']);
 
 export const READER_PROMPT = 'You read one question about Solana tokens, in any language (often Indonesian or mixed). ' +
   'Reply with JSON only: {"intent":"...","token":"...","window":"1h|24h","usd":number|null}.\n' +
-  'intent is one of: check (is it safe, worth buying, good entry, general look at a token), exit (can I sell, exit risk, sell size), ' +
+  'intent is one of: overview (check, look at or summarize a token, no buy question), risk (is it safe, rug risk, scam risk), ' +
+  'entry (worth buying, good entry, should I buy or ape now), exit (can I sell, exit risk, sell size), ' +
   'movement (why the price went up or down), activity (is it moving because of buying or selling pressure), deep (deep research, still early, too late), ' +
   'holders (holder concentration, top holders), holder_change (did the holder count go up or down), price (just the price), ' +
   'other (Guardian\'s own trades or wallet, trending lists, the whole market, concepts, greetings, anything else).\n' +
@@ -49,7 +50,10 @@ export function canonicalQuestion(plan, q, addresses = []) {
     if (digits.includes(String(Math.round(plan.usd)))) usd = Math.round(plan.usd);
   }
   switch (plan.intent) {
-    case 'check': return `Is ${s} a good entry right now?`;
+    // The entry call itself is gated on the visitor's own words in the Worker; this only picks the route.
+    case 'entry': return `Is ${s} a good entry right now?`;
+    case 'risk': return `Buy risk check for ${s}`;
+    case 'overview': case 'check': return `Check ${s}`;
     case 'exit': return `Exit check for ${s}` + (usd ? ` $${usd}` : '');
     case 'movement': return `Check ${w} price move for ${s}`;
     case 'activity': return `Check ${w} trade activity for ${s}`;

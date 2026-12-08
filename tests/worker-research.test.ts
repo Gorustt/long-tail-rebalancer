@@ -200,9 +200,17 @@ test('worker /api/chat: a long question finds the token by search and returns th
     const b2 = await (await post({ question: `check ${REAL}` })).json();
     assert.equal(b2.ai, null);
     assert.deepEqual(b2.research.selectedEvidence, [], 'model downtime does not discard the market card');
-    // An unscored token leads with Guardian's research read, never with "Not enough data" alone.
-    assert.match(b2.answer, /^Guardian checked TripleT just now: Wait under Balanced\. Safety \d+, Upside \d+, needs Upside 60\./);
+    // A bare check is an overview: live numbers, no entry call, no Guardian check on the card.
+    assert.match(b2.answer, /^TripleT: live CoinGecko numbers below\. Guardian gives an entry call only when you ask/);
+    assert.equal(b2.verdict, null);
+    assert.equal(b2.overview, true);
+    assert.equal(b2.research.check, null);
     assert.equal(b2.research.by, 'ca');
+    // Asked for an entry with the model down: an unscored token leads with Guardian's research read, never with "Not enough data" alone.
+    const b2e = await (await post({ question: `Is ${REAL} a good entry right now?` })).json();
+    assert.match(b2e.answer, /^Guardian checked TripleT just now: Wait under Balanced\. Safety \d+, Upside \d+, needs Upside 60\./);
+    assert.equal(b2e.verdict, 'Wait');
+    assert.equal(b2e.overview, undefined);
     // On Guardian's radar: its locked Top 10 replaces the quick live read, on the card and for the AI.
     ai = true;
     radarTokens = [{ mint: REAL, symbol: 'TripleT', top10Pct: 23.64 }];
@@ -1845,4 +1853,173 @@ test('Chat routes one catalog identity to pricing, holders and pool movement, wi
     assert.equal(mod.cgRoute('/coins/list',params).error,'NOT_ALLOWED');
     assert.equal(mod.cgRoute('/coins/list',new URLSearchParams({include_platform:'true',status:'inactive'}),{internal:true}).error,'BAD_QUERY');
   } finally { globalThis.fetch=original;mod._resetForTests(); }
+});
+
+// Minara review, stage 1 (9 Dec): Guardian gives an entry call only when the visitor asks for one.
+// The same questions run with the question reader up and down, in Indonesian and English.
+test('Ask verdict gate: an entry call only for an entry question, with the reader up or down', async () => {
+  const mod = await W();
+  const unique = { ...search, data: search.data.slice(0, 1) };
+  const VERDICTS = ['Entry OK', 'Wait', 'Avoid', 'Not enough data'];
+  // plan = what the reader would answer for this question (used only when the reader is up).
+  const cases: { q: string; kind: 'overview' | 'entry' | 'risk' | 'move'; plan?: any }[] = [
+    // The six live question shapes, then their English twins.
+    { q: 'Tolong cek koin TripleT', kind: 'overview', plan: { intent: 'overview', token: 'TripleT' } },
+    { q: 'TripleT naik karena banyak yang beli?', kind: 'move', plan: { intent: 'activity', token: 'TripleT', window: '1h' } },
+    { q: 'Kenapa harga TripleT turun hari ini?', kind: 'move', plan: { intent: 'movement', token: 'TripleT', window: '24h' } },
+    { q: '$TRIPLET masih aman?', kind: 'risk' },
+    { q: `cek ${REAL}`, kind: 'overview' },
+    { q: 'TripleT', kind: 'overview' },
+    { q: 'Please check TripleT', kind: 'overview' },
+    { q: 'Is TripleT pumping because people are buying?', kind: 'move' },
+    { q: 'Why did TripleT drop today?', kind: 'move' },
+    { q: 'Is $TRIPLET still safe?', kind: 'risk' },
+    { q: `check ${REAL}`, kind: 'overview' },
+    { q: REAL, kind: 'overview' },
+    // Already bought vs asking to enter.
+    { q: 'aku sudah beli TripleT, kenapa turun?', kind: 'move', plan: { intent: 'movement', token: 'TripleT' } },
+    { q: 'I already bought TripleT, why is it down?', kind: 'move' },
+    { q: 'TripleT layak dibeli sekarang?', kind: 'entry', plan: { intent: 'entry', token: 'TripleT' } },
+    { q: 'Is TripleT a good entry right now?', kind: 'entry' },
+    { q: 'TripleT aman gak?', kind: 'risk', plan: { intent: 'risk', token: 'TripleT' } },
+  ];
+  const original = globalThis.fetch;
+  const reply = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
+  const failures: string[] = [];
+  try {
+    for (const readerUp of [true, false]) for (const c of cases) {
+      mod._resetForTests();
+      const mintsRead = new Set<string>();
+      (globalThis as any).fetch = async (u: string, init: any) => {
+        const url = String(u);
+        if (url.endsWith('radar.json')) return reply({ generatedAt: new Date().toISOString(), tokens: [] });
+        if (url.endsWith('.json')) return reply({});
+        if (url.includes('/search/pools')) return reply(new URL(url).searchParams.get('query')?.toLowerCase() === 'triplet' ? unique : { data: [] });
+        if (url.endsWith('/chat/completions')) {
+          const body = JSON.parse(init.body);
+          if (/read one question about Solana tokens/.test(body.messages[0].content)) return readerUp && c.plan ? reply({ choices: [{ message: { content: JSON.stringify(c.plan) } }] }) : reply({}, 500);
+          return readerUp ? reply({ choices: [{ message: { content: '{"evidenceIds":["trade_count"]}' } }] }) : reply({}, 500);
+        }
+        if (url.includes('jup.ag')) return reply({}, 403);
+        const tokenMint = url.match(/\/tokens\/([1-9A-HJ-NP-Za-km-z]{32,44})/)?.[1];
+        if (tokenMint) mintsRead.add(tokenMint);
+        if (url.includes('/top_holders')) return reply(holders);
+        if (url.includes('/holders_chart')) return reply(chart);
+        if (url.includes('/top_traders')) return reply(traders);
+        if (url.includes('/info')) return reply(info);
+        if (url.includes('/trades')) return reply({ data: Array.from({ length: 40 }, (_, i) => observedSwap(i, i % 3 ? 'buy' : 'sell', 100 + i)) });
+        if (url.includes('/ohlcv/')) return reply(ohlcv);
+        if (url.includes('/pools/')) return reply(pool);
+        if (tokenMint) return reply(token);
+        return reply({ data: [] });
+      };
+      const label = `${c.q} (reader ${readerUp ? 'up' : 'down'})`;
+      const res = await mod.default.fetch(new Request('https://w.example/api/chat', { method: 'POST', headers: { origin: ORIGIN }, body: JSON.stringify({ question: c.q }) }), ENV, {});
+      const b = await res.json();
+      try {
+      assert.equal(res.status, 200, label);
+      assert.equal(b.mint, REAL, label + ': token');
+      assert.ok([...mintsRead].every((m) => m === REAL), label + ': only the exact token was read');
+      if (c.kind === 'entry') {
+        assert.ok(VERDICTS.includes(b.verdict), label + ': entry call');
+        assert.match(b.answer, /^Guardian checked TripleT just now: (?:Entry OK|Wait|Avoid|Not enough data) under Balanced/, label);
+        assert.equal(b.overview, undefined, label);
+      } else {
+        assert.ok(!VERDICTS.includes(b.verdict), label + ': no entry call, got ' + b.verdict);
+        assert.doesNotMatch(String(b.answer), /\b(?:Entry OK|Wait under|Avoid under|Not enough data under)\b/, label);
+        assert.ok(!b.research || b.research.check === null, label + ': no Guardian check on the card');
+        if (c.kind === 'overview') assert.equal(b.overview, true, label);
+        if (c.kind === 'risk') assert.ok(b.buyRisk, label + ': risk checks');
+      }
+      } catch (e: any) { failures.push(e.message.split('\n')[0] + ` [code ${b.resolution?.code} source ${b.source}]`); }
+    }
+  } finally { (globalThis as any).fetch = original; }
+  assert.deepEqual(failures, []);
+});
+
+test('Ask: CoinGecko 429 says it is rate-limited; 5xx and timeouts say unavailable; never "not found"', async () => {
+  const mod = await W();
+  const original = globalThis.fetch;
+  try {
+    for (const mode of ['429', '503', 'throw']) {
+      mod._resetForTests();
+      (globalThis as any).fetch = async (u: string) => {
+        const url = String(u);
+        if (url.endsWith('radar.json')) return new Response(JSON.stringify({ generatedAt: new Date().toISOString(), tokens: [] }), { status: 200 });
+        if (url.endsWith('.json')) return new Response('{}', { status: 200 });
+        if (url.includes('/search/pools')) {
+          if (mode === 'throw') throw new Error('timeout');
+          return new Response('{}', { status: Number(mode) });
+        }
+        if (url.endsWith('/chat/completions')) return new Response('{}', { status: 500 });
+        return new Response('{}', { status: 404 });
+      };
+      for (const question of ['Is TripleT a good entry right now?', 'Tolong cek koin TripleT', 'Why did TripleT drop today?']) {
+        const b = await (await mod.default.fetch(new Request('https://w.example/api/chat', { method: 'POST', headers: { origin: ORIGIN }, body: JSON.stringify({ question }) }), ENV, {})).json();
+        const label = `${question} (${mode})`;
+        assert.equal(b.mint, null, label);
+        assert.equal(b.resolution?.code, 'lookup-unavailable', label);
+        assert.doesNotMatch(b.answer, /exact Solana match/, label + ': not a not-found');
+        if (mode === '429') { assert.equal(b.resolution.rateLimited, true, label); assert.match(b.answer, /CoinGecko is limiting requests right now/, label); }
+        else assert.match(b.answer, /CoinGecko search could not verify the token just now/, label);
+      }
+    }
+  } finally { (globalThis as any).fetch = original; }
+});
+
+// Minara review, stage 2 (9 Dec): follow-ups lean on what is on screen.
+test('Ask follow-ups: "yang kedua" picks from the list on screen; "dibanding X" compares the token in focus', async () => {
+  const mod = await W();
+  const unique = { ...search, data: search.data.slice(0, 1) };
+  const original = globalThis.fetch;
+  const reply = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status });
+  const searched: string[] = [];
+  const readerCalls: string[] = [];
+  (globalThis as any).fetch = async (u: string, init: any) => {
+    const url = String(u);
+    if (url.endsWith('radar.json')) return reply({ generatedAt: new Date().toISOString(), tokens: [] });
+    if (url.endsWith('.json')) return reply({});
+    if (url.includes('/search/pools')) { const q = new URL(url).searchParams.get('query') || ''; searched.push(q); return reply(q.toLowerCase() === 'triplet' ? unique : { data: [] }); }
+    if (url.endsWith('/chat/completions')) {
+      const body = JSON.parse(init.body);
+      if (/read one question about Solana tokens/.test(body.messages[0].content)) readerCalls.push(body.messages[1].content);
+      return reply({}, 500);
+    }
+    if (url.includes('jup.ag')) return reply({}, 403);
+    if (url.includes('/top_holders')) return reply(holders);
+    if (url.includes('/holders_chart')) return reply(chart);
+    if (url.includes('/top_traders')) return reply(traders);
+    if (url.includes('/info')) return reply(info);
+    if (url.includes('/ohlcv/')) return reply(ohlcv);
+    if (url.includes('/pools/')) return reply(pool);
+    if (url.includes('/tokens/')) return reply(token);
+    return reply({ data: [] });
+  };
+  const post = async (b: unknown) => { mod._resetForTests(); return (await mod.default.fetch(new Request('https://w.example/api/chat', { method: 'POST', headers: { origin: ORIGIN }, body: JSON.stringify(b) }), ENV, {})).json(); };
+  try {
+    for (const question of ['yang kedua gimana?', 'the second one', 'nomor 2']) {
+      const b = await post({ question, candidates: [COPY, REAL] });
+      assert.equal(b.mint, REAL, question);
+      assert.equal(b.overview, true, question + ': an overview, no entry call');
+    }
+    assert.deepEqual(readerCalls, [], 'a pick from the list needs no model call');
+    const entry = await post({ question: 'yang kedua layak dibeli?', candidates: [COPY, REAL] });
+    assert.notEqual(entry.mint, COPY, 'a sentence with more in it is not a bare pick');
+    const stale = await post({ question: 'yang kedua gimana?' });
+    assert.equal(stale.resolution.code, 'need-token');
+    assert.match(stale.answer, /no longer on screen/);
+    const outside = await post({ question: 'yang ketiga', candidates: [COPY, REAL] });
+    assert.match(outside.answer, /The last list had 2 tokens/);
+    assert.equal((await post({ question: 'the second one', candidates: ['not-a-mint', REAL] })).resolution.code, 'need-token', 'a broken list is not used');
+    // "dibanding X" compares the token in focus with X; with nothing in focus it asks which token.
+    searched.length = 0;
+    const cmp = await post({ question: 'dibanding TripleT?', mint: COPY });
+    assert.ok(searched.every((s) => s.toLowerCase() === 'triplet'), JSON.stringify(searched));
+    assert.notEqual(cmp.resolution?.code, 'need-token');
+    assert.equal(cmp.mint ?? null, null, 'a comparison is not a single-token answer');
+    assert.ok(cmp.comparison, 'the compare route answered');
+    const none = await post({ question: 'compared to TripleT' });
+    assert.equal(none.resolution.code, 'need-token');
+    assert.match(none.answer, /Compare TripleT with which token\?/);
+  } finally { (globalThis as any).fetch = original; }
 });
