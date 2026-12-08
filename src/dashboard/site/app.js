@@ -1278,7 +1278,16 @@
     }
     var focus = active && active.assets && active.assets.length === 1 ? active.assets[0] : null;
     var compare = /^(?:(?:kalau\s+)?dibanding(?:kan)?(?:\s+(?:sama|dengan))?|compare\s+(?:it\s+)?(?:to|with)|versus|vs)\s+(\$?[\p{L}\p{N}][\p{L}\p{N} ._-]{0,47})$/iu.exec(q);
-    if (compare) return focus ? {q:'Bandingkan '+focus+' vs '+compare[1]} : {error:'Mau dibandingkan dengan token apa? Sebutkan kedua nama atau alamatnya.'};
+    if (compare) return focus ? {q:'Bandingkan '+focus+' vs '+compare[1], bound:true} : {error:'Mau dibandingkan dengan token apa? Sebutkan kedua nama atau alamatnya.'};
+    // Match subject-free follow-ups only. "BONK layak dibeli?" must resolve BONK, not the old focus.
+    var entry = /^(?:(?:jadi|kalau gitu|terus)[, ]+)?(?:(?:apa|apakah|menurut lo|menurutmu) +)?(?:(?:token ini|token itu|ini|itu|dia) +)?(?:layak|pantas|worth|bagus|oke|ok|cocok) +(?:di *beli|buat (?:di *beli|beli)|untuk (?:di *beli|beli)|beli|buat entry|untuk entry)(?: +(?:sekarang|hari ini))?(?: +(?:nggak|ngga|ngak|gak|ga|enggak|engga|engak|tidak|atau tidak|atau nggak))?(?: +(?:menurut lo|bro|ya|nih))?$/iu.test(q)
+       || /^(?:so[, ]+)?(?:should i (?:buy|enter)(?: it| this token| this)?|is (?:it|this|this token) worth buying|is this a good entry)(?: now| right now)?$/iu.test(q);
+    if (entry) return focus ? {q:focus+' layak dibeli?',bound:true} :
+      {error:'Belum ada satu token yang aktif. Sebutkan nama atau pilih token dulu supaya gue nggak salah cek.'};
+    var safety = /^(?:(?:apa|apakah|jadi) +)?(?:(?:token ini|token itu|ini|itu) +)?aman(?: +(?:di *beli|buat beli|untuk dibeli))?(?: +(?:nggak|ngga|gak|ga|enggak|engga|tidak))?$/iu.test(q)
+      || /^is (?:it|this token) safe(?: to buy)?$/iu.test(q);
+    if (safety) return focus ? {q:'Cek risiko '+focus,bound:true} :
+      {error:'Token mana yang lo maksud? Sebutkan nama atau alamatnya dulu.'};
     var turns = [
       [/^(?:apa\s+)?risikonya(?:\s+apa)?$|^(?:what about|what are) (?:its|the) risks?$/i,'Cek risiko '],
       [/^(?:berapa\s+)?harganya(?:\s+(?:sekarang|berapa))?$|^(?:what(?:’s|'s| is) )?its price(?: now)?$/i,'Berapa harga '],
@@ -1289,7 +1298,7 @@
       if (!turns[i][0].test(q)) continue;
       if (!focus) return {error:'Token mana yang lo maksud? Sebutkan nama atau alamatnya dulu.'};
       var suffix = i===3 ? (/\b(?:naik|rise)\b/i.test(q)?' naik':' turun') : '';
-      return {q:turns[i][1]+focus+suffix};
+      return {q:turns[i][1]+focus+suffix,bound:true};
     }
     return {q:question};
   }
@@ -1320,9 +1329,10 @@
     return result;
   }
   async function askAiPreview(q) {
-    var next = askPreviewRequest(q,ASK_V2_CONTEXT,Date.now());
+    var previous = ASK_V2_CONTEXT;
+    var next = askPreviewRequest(q,previous,Date.now());
     if (next.error) return '<p>' + esc(next.error) + '</p>';
-    ASK_V2_CONTEXT = null;
+    ASK_V2_CONTEXT = next.bound ? previous : null;
     try {
       var r = await fetch((S.bridge.local ? '' : API) + '/api/ask-v2', {method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({question:next.q}),signal:AbortSignal.timeout(25000)});
@@ -1330,7 +1340,8 @@
       if (r.status === 429) return '<p>Too many requests. Try again in a minute.</p>';
       if (!r.ok || !b.answer) throw new Error('Ask unavailable');
       var choices=askCandidates(b,next.q);
-      ASK_V2_CONTEXT=askPreviewContext(b,next.q,choices,Date.now());
+      ASK_V2_CONTEXT=askPreviewContext(b,next.q,choices,Date.now()) ||
+        (next.bound && ['unavailable','no_data'].includes(b.status) ? previous : null);
       return renderAskPreview(b,choices);
     } catch (e) { return '<p>Ask could not fetch an answer. No conclusion was made.</p>'; }
   }
