@@ -18,7 +18,8 @@ globalThis.fetch=async (input,options)=>{
  }
  if(p==='/key')return json({});
  if(p==='/coins/list')return json([{id:'troll-fixture',name:'Troll',symbol:'troll',platforms:{solana:troll}},{id:'nihao-fixture',name:'Nihao',symbol:'mihao',platforms:{solana:mihao}}]);
- if(p.endsWith('/pools'))return json({data:[{type:'pool',id:'solana_'+pool,attributes:{address:pool,pool_created_at:'2026-01-01T00:00:00Z',reserve_in_usd:'100000',volume_usd:{h24:'80000'},price_change_percentage:{h24:'13.5'}},relationships:{base_token:{data:{id:'solana_'+mihao}},quote_token:{data:{id:'solana_'+other}}}}]});
+ if(p.endsWith('/'+troll+'/info'))return json({data:{id:'solana_'+troll,type:'token',attributes:{address:troll,mint_authority:false,freeze_authority:true,holders:{distribution_percentage:{top_10:36}}}}});
+ if(p.endsWith('/pools'))return json({data:[{type:'pool',id:'solana_'+pool,attributes:{address:pool,pool_created_at:'2026-01-01T00:00:00Z',reserve_in_usd:'100000',volume_usd:{h24:'80000'},price_change_percentage:{h24:'13.5'}},relationships:{base_token:{data:{id:'solana_'+(p.includes(troll)?troll:mihao)}},quote_token:{data:{id:'solana_'+other}}}}]});
  if(p.endsWith('/trades'))return json({},429);
  if(p.endsWith('/'+troll))return json({data:{attributes:{address:troll,price_usd:'0.01',name:'Troll',market_cap_usd:'1000000',volume_usd:{h24:'80000'},total_reserve_in_usd:'100000'}}});
  throw Error('Unexpected fixture '+p);
@@ -45,4 +46,11 @@ test.after(()=>{globalThis.fetch=original;});
 test('new Ask route is closed unless explicitly enabled',async()=>{
   const r=await worker.fetch(new Request('https://preview.invalid/api/ask-v2',{method:'POST',body:'{}'}),{});
   assert.equal(r.status,404);
+});
+
+test('explicit verified mint plus entry language returns risk evidence instead of requesting another token',async()=>{
+ const r=await req(troll+' pantas dibeli engga?');const b=await r.json();
+ assert.equal(r.status,200);assert.equal(b.intent,'entry');assert.equal(b.receipt.entities[0].mint,troll);
+ assert.match(b.answer,/ada risiko/);assert.match(b.answer,/akun token masih bisa dibekukan/);
+ assert.doesNotMatch(b.answer,/Entry OK/);assert.equal(b.verdict,undefined);
 });

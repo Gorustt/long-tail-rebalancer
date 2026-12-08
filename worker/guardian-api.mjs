@@ -1521,7 +1521,7 @@ async function handleAskV2(req, env, ip, ctx) {
     return {status:'verified',entity:{id:found.mint,mint:found.mint,name:found.name||found.sym||subject}};
   };
   const research=async(plan,entities,question)=>{
-    const facts=[],gaps=[]; let overview;
+    const facts=[],gaps=[]; let overview,entryLead;
     await Promise.all(entities.map(async e=>{
       try {
         const pools=()=>read(NET+'/tokens/'+e.mint+'/pools',{include:'base_token,quote_token',page:'1'});
@@ -1531,6 +1531,11 @@ async function handleAskV2(req, env, ip, ctx) {
           const [info,p]=await Promise.all([read(NET+'/tokens/'+e.mint+'/info').catch(()=>null),pools().catch(()=>null)]);
           const risk=buildBuyRisk(e.mint,info?.data,p?.data);
           const holder=buildHolderConcentration(e.mint,info?.data);
+          if(plan.intent==='entry') {
+            const flagged=risk.checks.filter(x=>x.state==='flag').map(x=>x.key);
+            entryLead=flagged.length ? e.name+': ada risiko yang perlu lo perhatikan sebelum menilai pembelian.' :
+              e.name+': hasil cek ini belum cukup buat menyimpulkan tokennya layak dibeli.';
+          }
           const local={
             supply:['CoinGecko melaporkan token baru masih bisa dicetak.','CoinGecko melaporkan izin mencetak token baru sudah dinonaktifkan.'],
             freeze:['CoinGecko melaporkan akun token masih bisa dibekukan.','CoinGecko melaporkan izin membekukan akun token sudah dinonaktifkan.'],
@@ -1547,7 +1552,7 @@ async function handleAskV2(req, env, ip, ctx) {
           if(risk.pool) add('Cadangan pool yang dicek: $'+risk.pool.liquidity.toLocaleString('en-US')+
             '. Ini bukan jumlah yang bisa dijual.',p);
           else gaps.push('cadangan pool');
-          if(plan.intent==='entry') gaps.push('Penilaian entry simulasi belum tersedia di jalur baru; cek ini tidak menentukan layak beli.');
+          if(plan.intent==='entry') gaps.push('cek harga eksekusi untuk ukuran posisi lo');
           return;
         }
         if(plan.intent==='exit'){
@@ -1641,7 +1646,7 @@ async function handleAskV2(req, env, ip, ctx) {
         }
       } catch { gaps.push('data untuk '+(e.name||e.id)); }
     }));
-    return {facts,gaps:[...new Set(gaps)],lead:overview?.lead,followups:overview?.followups};
+    return {facts,gaps:[...new Set(gaps)],lead:overview?.lead??entryLead,followups:overview?.followups};
   };
   return json(await askV2(body?.question,{model,resolve,research}));
 }

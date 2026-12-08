@@ -15,7 +15,7 @@ const patterns = [
  ['compare', /\b(?:bandingkan|bandingin|dibanding|compare|versus|vs)\b/iu],
  ['exit', /\b(?:bisa jual|mau keluar|kapan (?:jual|keluar)|can i (?:sell|exit)|exit check)\b/iu],
  ['risk', /\b(?:risiko|risks?|holder|holders|aman|safe|honeypot)\b/iu],
- ['entry', /\b(?:layak (?:di\s*)?beli|worth buying|good entry|should i buy)\b/iu],
+ ['entry', /\b(?:(?:layak|pantas) (?:di\s*)?beli|worth buying|good entry|should i buy)\b/iu],
  ['price', /\b(?:berapa harga|what(?:’s|'s| is) the price|price of|riwayat harga|price history)\b/iu],
 ];
 function intentFor(q) { return patterns.find(([,re])=>re.test(q))?.[0]; }
@@ -87,7 +87,7 @@ export async function ask(question, {model,resolve,research}) {
   const evidence=facts.filter(f=>f?.text&&f?.source?.url&&f?.source?.retrievedAt);
   const name=entities.map(e=>e.name??e.id).join(' dan ');
   if(!evidence.length) return {status:'no_data',receipt,intent:plan.intent,answer:['Belum ada bukti CoinGecko yang cukup untuk menjawab soal '+name+'.',...gaps].join('\n'),gaps};
-  const lead=(plan.intent==='overview' && record.lead ? record.lead : plan.intent==='movement'
+  const lead=(record.lead && ['overview','entry'].includes(plan.intent) ? record.lead : plan.intent==='movement'
    ? (/\b(?:why|because|rise|drop|fell|fall)\b/i.test(question)&&!/\b(?:kenapa|mengapa|karena|naik|turun)\b/i.test(question)
        ? 'Here’s what the pools show for '+name+'. This doesn’t establish what caused the move.'
        : 'Ini yang terlihat untuk '+name+'. Aktivitas pool saja belum membuktikan penyebab perubahan harga.')
