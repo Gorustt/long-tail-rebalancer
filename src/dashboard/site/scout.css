@@ -84,3 +84,272 @@
 .rlist-n{padding:8px 14px 12px;margin:0}
 .vw-man{display:inline-block;vertical-align:2px;margin-left:6px;font-size:11px;font-weight:700;color:var(--s);background:var(--sb);border-radius:6px;padding:1px 6px}
 .sc-jump{width:100%;border:0;background:none;font:inherit;font-size:12px;font-weight:700;letter-spacing:.8px;text-transform:uppercase;color:var(--brand);min-height:44px;margin:0;padding:0 2px;cursor:pointer}
+
+/* ===================== Ringkas (UI option B, approved Dec 8) =====================
+   Compact sizes for every tab: body 14, labels 11–12, numbers 14, no page titles, card padding 8–12,
+   radar rows ~50px with 28px logos, buttons and chips 28–36px, header 44 / bottom nav 56.
+   Lives at the end of this file because scout.css is the last stylesheet index.html loads. Colours and fonts unchanged (Draft D). */
+:root{--chrome:112px}
+body{font-size:14px}
+.vtitle{display:none}
+.dk{display:none}
+header{height:44px;padding:0 10px;gap:8px}
+.brandname{font-size:17px}
+header svg{width:22px;height:22px}
+.ibtn{width:34px;height:34px;border-radius:10px}
+.agentpill{min-height:30px;padding:5px 10px;font-size:12px;gap:6px}
+main{padding:8px 8px 68px}
+.view{gap:8px}
+.card{border-radius:14px}
+.pad{padding:8px 12px}
+.hd{padding:8px 12px}
+.hd b{font-size:14px}
+.hd small,.hd-r{font-size:11px}
+.pill{font-size:11px;padding:2px 7px}
+.foot,.att{font-size:11px}
+.lnk{font-size:13px}
+h2{font-size:18px}
+.sub{font-size:12px}
+.empty{padding:10px 12px;font-size:13px}
+details summary{padding:9px 12px;font-size:13px}
+details .in{padding:0 12px 10px;font-size:13px}
+.li{padding:7px 12px;gap:8px}
+.li .t{font-size:13px}
+.li .t summary{padding:2px 0;font-weight:600}
+.time{font-size:11px}
+.tl .li{padding-left:28px}
+.tl .li:before{left:12px;top:13px;width:8px;height:8px}
+.tl .li:after{left:15.5px;top:23px}
+/* bottom nav */
+nav.tabs{height:56px}
+nav.tabs button{font-size:11px;gap:1px}
+.ic{width:40px;height:24px;border-radius:12px}
+.ic svg{width:18px;height:18px}
+/* segmented controls and chips */
+.seg3{border-radius:10px}
+.seg3 button{min-height:32px;padding:5px 6px;font-size:13px;border-radius:8px}
+.topt button{min-height:30px;padding:5px 10px;font-size:13px;gap:5px;border-radius:8px}
+.topt button svg{width:14px;height:14px}
+.pbtn{min-height:36px;padding:6px 10px;font-size:13px;border-radius:9px}
+.psel{min-height:36px;padding:6px 8px;font-size:13px}
+.mrow{padding:9px 12px;min-height:44px;font-size:14px;gap:10px}
+.mrow small{font-size:11px}
+.toast{top:50px;font-size:13px;padding:6px 10px}
+/* Radar: filters and the trending window on one row; compact rows; Safety as a coloured number */
+#rseg{margin-bottom:0}
+.rtop{display:flex;align-items:center;gap:6px;min-width:0}
+.rtop[hidden]{display:none}
+.rtop #filters{flex:1;min-width:0}
+.twin{padding:0;border:0;gap:3px}
+.twin button{display:none;min-width:36px;min-height:30px;font-size:13px;border-radius:8px}
+#twsel{appearance:none;-webkit-appearance:none;background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:8px;height:30px;padding:0 22px 0 9px;font:inherit;font-size:13px;font-weight:600;
+background-image:linear-gradient(45deg,transparent 50%,var(--ink3) 50%),linear-gradient(135deg,var(--ink3) 50%,transparent 50%);background-position:right 10px top 13px,right 6px top 13px;background-size:4px 4px;background-repeat:no-repeat}
+#rcard{height:calc(100dvh - var(--chrome) - 92px);min-height:300px}
+.thd{padding:6px 10px;font-size:11px}
+.trow{gap:8px;padding:6px 10px;min-height:50px}
+.timg{width:28px;height:28px;border-width:1.5px;font-size:10px}
+.tsym{font-size:14px}
+.tsym span{font-size:11px;margin-left:5px}
+.tsym .tchg{font-size:12px;font-weight:600;margin-left:6px}
+.tsym .tchg.up{color:var(--g)}.tsym .tchg.dn{color:var(--r)}
+.tsym .tnm{display:none}
+.tsub{font-size:11px;gap:6px;margin-top:2px}
+.tsub b{font-size:11px;font-weight:600}
+.tsub .pill{font-size:10.5px;padding:1px 6px}
+.tr b{font-size:14px}
+.tr small{font-size:11px}
+.rsrc{padding:6px 12px}
+.rlist-n{padding:6px 12px 10px}
+/* Ask */
+.hello h1{font-size:16px}
+#thread{padding:10px 12px;gap:8px}
+.me,.bot{font-size:14px}
+.lead{font-size:14px;margin:0 0 6px}
+.typing{font-size:13px}
+.steps summary,.aiw summary{padding:6px 9px;font-size:12px}
+.steps .in{font-size:12px}
+.fu{flex-direction:row;flex-wrap:wrap;gap:5px;margin-top:6px}
+.fu button{flex:1 1 auto;min-height:30px;padding:5px 9px;font-size:12px;border-radius:8px}
+.composer{padding:6px}
+.cats{gap:5px;margin-bottom:6px}
+.cat{min-height:36px;padding:4px 8px;border-radius:8px}
+.cat b{font-size:11.5px}
+.cat span{font-size:10.5px}
+form#ask{padding:3px 3px 3px 12px}
+.send{width:34px;height:34px}
+.ans{padding:8px 10px;gap:6px;border-radius:10px}
+.av{width:28px;height:28px;font-size:11px}
+.big{font-size:14px}
+.tiles{gap:5px}
+.tile{padding:4px 6px}
+.tile small{font-size:10.5px}
+.tile b{font-size:13px}
+.hp{font-size:11px}
+.gone,.exit{font-size:13px;padding:6px 9px}
+.ck{font-size:13px;min-height:24px}
+.ck .pill{font-size:11px}
+.why{font-size:13px}
+.rsec h4{font-size:11px}
+.dots .arr{height:24px}
+/* Home */
+.intro{padding:10px 12px;gap:8px}
+.intro-t{font-size:13px}
+.intro-steps li{font-size:12px;padding:4px}
+.intro-steps small{font-size:10px}
+.intro-kpi{gap:6px}
+.intro-kpi button{padding:7px 8px;border-radius:10px}
+.intro-kpi small,.intro-kpi span{font-size:11px}
+.intro-kpi b{font-size:17px}
+#v-agent .intro{margin-bottom:0}
+.ag,.ag-body{gap:8px}
+.ag .pad{padding:8px 12px}
+.ag .empty{padding:10px 12px;font-size:13px}
+.ag-seg{top:50px;padding:3px;border-radius:10px;gap:3px}
+.ag-seg button{min-height:32px;font-size:13px;border-radius:8px}
+.ag-status{padding:8px 12px;gap:10px}
+.ag-st b{font-size:14px}
+.ag-st small,.ag-next small{font-size:11px}
+.ag-next b{font-size:16px}
+.ag-lane{padding:10px 8px 4px}
+.ag-bar{top:21px}
+.ag-node{gap:3px}
+.ag-node span{width:22px;height:22px;font-size:10px}
+.ag-node small{font-size:10px}
+.ag-ctr{gap:4px;padding:4px 10px 8px}
+.ag-ctr div{padding:5px 4px;border-radius:8px}
+.ag-ctr b{font-size:16px}
+.ag-ctr small{font-size:10px}
+.ag-con{height:190px;margin:0 10px;font-size:12px;padding:6px 8px}
+.ag-ln{padding:4px 0;gap:6px}
+.ag-ln b{font-size:12.5px}
+.ag-ln p{font-size:11.5px}
+.ag-actions{padding:6px 10px 8px;gap:8px}
+.ag-actions small{font-size:11px}
+.ag-btn{min-height:32px;padding:0 12px;font-size:13px;border-radius:8px}
+.ag-pos{padding:6px 12px}
+.ag-pos>summary{padding:0;font-weight:400;font-size:inherit;cursor:pointer;list-style:none}
+.ag-pos>summary::after{content:''}
+.ag-pos>summary::-webkit-details-marker{display:none}
+.ag-pt>b:first-child{font-size:14px}
+.ag-pl{font-size:14px}
+.ag-pm{font-size:11px;margin-top:2px}
+.ag-plan{font-size:12px}
+.ag-div{font-size:11px;margin:2px 2px 0}
+.ag-tbl table{font-size:12px}
+.ag-tbl th{font-size:10.5px;padding:6px 12px 3px}
+.ag-tbl td{padding:5px 12px}
+.ag-tbl td small{font-size:10.5px}
+.ag-hr{padding:7px 12px;gap:8px}
+.ag-hb p{font-size:12px}
+.ag-ht small,.ag-hs small{font-size:11px}
+.ag-chips button{min-height:30px;padding:0 11px;font-size:12px}
+.ag-day{font-size:11px}
+.ag-card .ag-ch{padding:8px 12px;gap:8px}
+.ag-av{width:30px;height:30px;font-size:14px;border-radius:8px}
+.ag-rules ul,.ag-card .in ul{font-size:12.5px}
+.ag-ev{padding:8px;border-radius:10px}
+.ag-ev b{font-size:14px}
+.ag-rc{padding:7px 12px}
+.ag-rc p{font-size:12px}
+.ag-pill{font-size:11px}
+/* Scout (on the radar) */
+#scout-root{gap:8px;margin-top:8px}
+.sc-div{font-size:11px}
+.sc-status{padding:8px 12px;gap:10px}
+.sc-status b{font-size:14px}
+.sc-status p{font-size:12px}
+.sc-body{padding:0 12px 10px}
+.sc-cons{height:170px;font-size:11.5px}
+.sc-res{min-height:36px;padding:6px 9px}
+.sc-res b{font-size:13px}
+.sc-nums{gap:6px;padding:0 12px 10px}
+.sc-nums div{padding:7px 8px}
+.sc-nums b{font-size:18px}
+.sc-nums small{font-size:11px}
+.sc-sub h3{font-size:15px}
+.sc-gh{padding:8px 12px 6px}
+.sc-gh b{font-size:14px}
+.sc-sig{padding:7px 12px;gap:8px}
+.sc-sn b{font-size:14px}
+.sc-sn small{font-size:11px}
+.sc-st p{font-size:12px;margin:2px 0 3px}
+.sc-out{font-size:11px}
+.sc-buy{min-height:32px;min-width:48px;padding:0 10px;font-size:13px}
+.sc-more,.sc-jump{min-height:36px}
+.sc-more{font-size:13px}
+/* Wallet */
+.pseg{gap:8px}
+.big-l{font-size:12px}
+.tv{font-size:26px;letter-spacing:-.3px}
+.chg{font-size:12px;padding:1px 7px}
+.pillrow{gap:6px;margin-top:6px}
+#eq{height:96px;margin-top:6px}
+.bs{font-size:11px}
+.ptabs{gap:16px;padding:0 12px}
+.ptabs button{padding:8px 0;font-size:13px}
+.ptabs b{font-size:11px;padding:1px 6px}
+.prow{padding:0 12px 8px}
+.stats{gap:6px}
+.stat{padding:8px;border-radius:12px}
+.stat small{font-size:11px}
+.stat b{font-size:17px}
+.preset{padding:8px 10px}
+.vw-top{margin-bottom:8px}
+.vw-top b{font-size:15px}
+.vw-top small{font-size:12px}
+.vw-copy{min-height:30px;padding:4px 10px;font-size:12px}
+.vw-acts{gap:6px;margin:8px 0 4px}
+.vw-acts .pbtn{min-height:36px;font-size:13px}
+.vw-asset{padding:7px 0;gap:10px}
+.vw-asset small{font-size:11px}
+.vw-ic{width:28px;height:28px;font-size:12px}
+.vw-in input{font-size:18px;padding:8px 0}
+.vw-q .pbtn{min-height:32px;font-size:13px}
+/* token sheet */
+.sheet{padding:6px 10px 24px}
+.op-hd>b{font-size:17px}
+.op-mc b{font-size:15px}
+.op-who{margin:10px 0;padding-bottom:10px}
+.op-who .av{width:36px;height:36px}
+.op-grid{gap:10px 12px}
+.op-grid small{font-size:11px;margin-bottom:2px}
+.op-grid b{font-size:14px}
+.op-plan{font-size:12px;margin-top:10px;padding-top:10px}
+.op-acts{gap:8px;margin-top:10px}
+.op-acts .pbtn{min-height:40px;font-size:14px}
+.op-sell .pbtn{min-height:36px}
+.pb-amts button{min-height:36px;font-size:13px}
+.pb-h b{font-size:15px}
+.kv{font-size:13px}
+.pb-why{font-size:13px}
+
+/* Desktop (≥ 960px): header 44, compact side menu; the radar becomes a columned table. */
+@media (min-width:960px){
+:root{--chrome:68px}
+.app{grid-template-columns:188px minmax(0,1fr);grid-template-rows:44px minmax(0,1fr)}
+header{padding:0 16px}
+main{padding:12px 16px 16px}
+nav.tabs{top:44px;height:calc(100vh - 44px);height:calc(100dvh - 44px);padding:10px 8px}
+nav.tabs button{height:40px;font-size:14px;gap:8px;border-radius:10px}
+.ic{width:26px}
+.ag-seg{top:52px}
+#v-agent .intro .intro-t{font-size:14px}
+.twin button{display:inline-block}
+#twsel{display:none}
+#rcard{height:calc(100dvh - var(--chrome) - 110px)}
+#rcard .ph{display:none}
+#rcard .dk{display:block}
+#rcard .thd,#rlist .trow{display:grid;grid-template-columns:28px minmax(150px,2.2fr) 128px 60px 56px 90px 90px 76px 90px;column-gap:10px;align-items:center}
+#rcard .thd>span:first-child{grid-column:1/3}
+#rcard .thd>span:nth-child(3),#rcard .thd>span:nth-child(n+5),#rlist .trow>.tr,#rlist .trow>.dk:nth-last-child(-n+3){text-align:right}
+#rlist .trow>b.dk{text-align:right}
+#rlist .trow{min-height:0;padding:5px 12px;border-left:3px solid transparent}
+#rlist .trow:hover,#rlist .trow:focus-visible{border-left-color:var(--brand);background:var(--card2)}
+#rcard .thd{padding:6px 12px 6px 15px;overflow-y:hidden;scrollbar-gutter:stable}
+#rlist{scrollbar-gutter:stable}
+#rlist .trow .tsub,#rlist .trow .tsym .tchg,#rlist .trow .tr small{display:none}
+#rlist .trow .tsym .tnm{display:inline;font-size:12px;color:var(--ink3);font-weight:400;margin-left:8px}
+#rlist .trow .tr{max-width:none}
+#rlist .trow .tr b,#rlist .trow>.dk{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rlist .trow>b.dk{font-size:14px}
+}
