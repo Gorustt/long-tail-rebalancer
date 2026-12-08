@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker from './worker/guardian-api.mjs';
+import { canonicalRef } from './worker/ask-conversation.mjs';
 
 const A='5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2';
-const B='7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uUHYmW2hr';
+const B='7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr';
 const SOL='So11111111111111111111111111111111111111112';
 const POOL='3WY9N19nTtPSqrbWTeaFn2HfJ9MfdyLRSrRvy97GnDgY';
+for(const id of [A,B,SOL,POOL]) assert.ok(canonicalRef(id),'Invalid fixture identifier: '+id);
 const nameFor=m=>m===A?'Fixture Alpha':'Fixture Beta';
 const allow={limit:async()=>({success:true})};
 const env={ASK_V2_PREVIEW:'1',COINGECKO_API_KEY:'fixture-key',COINGECKO_TIER:'pro',CHAT_API_KEY:'fixture-key',CHAT_DAILY_LIMIT:'300',CHAT_LIMITER:allow,CG_LIMITER:allow};
@@ -59,6 +61,7 @@ async function turn(question,draft,{keep=true}={}){
   const res=await worker.fetch(new Request('https://preview.invalid/api/ask-v3',{method:'POST',body:JSON.stringify({question,context:state})}),env);
   assert.equal(res.status,200);
   const b=await res.json();
+  assert.equal(typeof b.answer,'string',JSON.stringify(b));
   if(keep){
     const assets=b.contextAction==='set'?b.receipt.entities.map(e=>e.mint||'cg:'+e.id):b.contextAction==='retain'?state.assets:[];
     state={assets,history:state.history.concat([{role:'user',content:question},{role:'assistant',content:b.answer}]).slice(-6)};
