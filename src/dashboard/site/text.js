@@ -384,7 +384,60 @@
     var receipt = Math.min(2900, (pills.length ? pills[pills.length - 1] : count + 700) + 120);
     return { steps: steps, card: card, count: count, countMs: 700, pills: pills, receipt: receipt, end: 3000 };
   }
-  var api = { countFrame: countFrame, animPlan: animPlan, presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
+  /** A local evidence note, not a market-data export. Only allowlisted fields leave the card. */
+  function movementReceipt(m) {
+    var addr = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+    if (!m || typeof m.mint !== 'string' || !addr.test(m.mint) || ['1h', '24h'].indexOf(m.window) < 0) return null;
+    var ms = typeof m.at === 'string' ? Date.parse(m.at) : NaN;
+    if (!isFinite(ms)) return null;
+    var src = 'https://www.geckoterminal.com/solana/';
+    var ids = new Set();
+    var rows = (Array.isArray(m.rows) ? m.rows : []).slice(0, 3).filter(function (r) {
+      if (!r || typeof r.address !== 'string' || !addr.test(r.address) || ids.has(r.address)) return false;
+      ids.add(r.address); return true;
+    });
+    if (!rows.length) return null;
+    function direction(v) {
+      return typeof v !== 'number' || !isFinite(v) ? 'Not verified' : v > 0 ? 'Up' : v < 0 ? 'Down' : 'No visible change';
+    }
+    function poolLink(r) { return '[' + r.address + '](' + src + 'pools/' + r.address + ')'; }
+    var lines = [
+      '# Guardian evidence note', '',
+      '- Network: Solana',
+      '- Token: [' + m.mint + '](' + src + 'tokens/' + m.mint + ')',
+      '- Report generated: ' + new Date(ms).toISOString() + ' (not the time of a market observation)',
+      '- Rolling window: ' + m.window,
+      '- Pool read: ' + (m.cached === true ? 'cached' : 'not flagged as cached by Guardian'),
+      '- Source: [Data provided by CoinGecko](https://www.coingecko.com/en/api/) and linked GeckoTerminal pool pages.', '',
+      '## What the pools showed', '',
+      'Up to three same-quote pools selected by liquidity from the first page of CoinGecko results.'
+    ];
+    if (typeof m.quoteMint === 'string' && addr.test(m.quoteMint)) lines.push('Shared quote mint: `' + m.quoteMint + '`.');
+    lines.push('');
+    rows.forEach(function (r) {
+      var word = r.status === 'ok' ? direction(r.change) : r.status === 'short-history' ? 'Not enough history'
+        : r.status === 'no-activity-data' ? 'No verified volume' : 'No price data';
+      lines.push('- ' + poolLink(r) + ': ' + word);
+    });
+    var c = m.crossCheck, maxSec = 8640000000000, needSec = m.window === '1h' ? 3600 : 86400;
+    if (c && Number.isSafeInteger(c.start) && Number.isSafeInteger(c.end) && c.start > 0 && c.end <= maxSec && c.end - c.start === needSec) {
+      lines.push('', '## Same-window price history check', '',
+        'Closed USD price window: ' + new Date(c.start * 1000).toISOString() + ' to ' + new Date(c.end * 1000).toISOString() + '.',
+        'Method: [CoinGecko pool candles](https://docs.coingecko.com/reference/pool-ohlcv-contract-address), base token in USD; first candle open to last closed candle close.');
+      var shown = new Set();
+      (Array.isArray(c.rows) ? c.rows : []).slice(0, 2).forEach(function (r) {
+        if (!r || !ids.has(r.address) || shown.has(r.address)) return;
+        shown.add(r.address);
+        lines.push('- ' + poolLink(r) + ': ' + direction(r.change));
+      });
+      if (shown.size < 2) lines.push('- Matching history for two pools was not available.');
+    }
+    lines.push('', '## Limits', '',
+      'This note records what Guardian checked, not what caused the move. It does not establish a liquidity withdrawal.',
+      'Source links open current pool pages, not snapshots. Market prices and volumes are not exported.', '');
+    return { name: 'guardian-evidence-' + m.mint.slice(0, 8) + '-' + m.window + '-' + new Date(ms).toISOString().slice(0,10) + '.md', markdown: lines.join('\n') };
+  }
+  var api = { movementReceipt: movementReceipt, countFrame: countFrame, animPlan: animPlan, presetIn: presetIn, replayLabel: replayLabel, dangerText: dangerText, decisionAge: decisionAge, ageText: ageText,
     rowVerdict: rowVerdict, presetGap: presetGap, scoreWords: scoreWords, scoreBreakdown: scoreBreakdown, UPSIDE_WEIGHTS: UPSIDE_WEIGHTS, riskCue: riskCue, lookAgain: lookAgain, lookalikes: lookalikes, nameKey: nameKey, netBuys: netBuys, netBuysText: netBuysText, signedInt: signedInt,
     signedPct: signedPct, flagCardText: flagCardText, lifecycle: lifecycle, LIFECYCLE_STAGES: LIFECYCLE_STAGES, funnelStatus: funnelStatus, demoPick: demoPick, plainReason: plainReason, exitCap: exitCap };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

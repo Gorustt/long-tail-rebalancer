@@ -1,10 +1,19 @@
 # Guardian AI
 
-**Guardian AI tells you why a Solana token is dangerous before you buy, and tells you to get out before the rug.**
+**Guardian AI helps you test a claim about a Solana token before you act on it.**
 
 **Live demo (no install, no key): <https://gorustt.github.io/long-tail-rebalancer/>**
 
 Demo video (under 3 min): _link added at submission_
+
+### Try the chat case first (candidate build)
+
+Open Guardian and select **Replay a real case: TripleT**. In under a minute, check whether price action and the change in selling support the same story. Open the pool link to verify the source. The replay is a dated summary derived from actual CoinGecko responses, not live data. **Check current data** runs a separate check and may give a different answer or say that data is unavailable; it never silently swaps in the replay.
+
+CoinGecko supplies Solana pool price changes and observed swaps. Guardian uses the exact token pair to determine which swap legs were buys or sells, compares two non-overlapping one-hour samples, and separates sell value from share of sampled swap value. Solana supplies the exact token mints, on-chain pools and directional swap records; no wallet or transaction is needed for this chat case. A finding in one pool does not establish a market-wide cause.
+
+The replay and live-case entry point are implemented in the local chat candidate. They are not implied to be available on the public link above until the candidate is released.
+
 
 ### Proof, from its own logs (5 Dec 2026, 19:00 UTC)
 
