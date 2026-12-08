@@ -1,6 +1,7 @@
 import { explainPricePools, explainTradeSample } from './ask-movement-copy.mjs';
 import { tokenOverview } from './ask-overview.mjs';
-import { ask as askV2, intents as askV2Intents } from './ask-v2.mjs';
+import { ask as askV2, intents as askV2Intents, readPlan } from './ask-v2.mjs';
+import {sanitizeConversation, interpretConversation, validateNarrative, planMessages, synthesisMessages} from './ask-conversation.mjs';
 import { selectExitPool } from './exit-evidence.mjs';
 /**
  * Guardian public demo bridge (P0-8): a small Cloudflare Worker.
@@ -1460,12 +1461,12 @@ async function handleChat(req, env, ip, ctx) {
 
 /* ---------- entry ---------- */
 
-async function handleAskV2(req, env, ip, ctx) {
+async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   if (env.ASK_V2_PREVIEW !== '1') return json({error:'NOT_FOUND'},404);
   let body;
   try {
     const raw=await req.text();
-    if(raw.length>2200) return json({error:'TOO_LARGE'},413);
+    if(raw.length>(conversationMode?14000:2200)) return json({error:'TOO_LARGE'},413);
     body=JSON.parse(raw);
   } catch { return json({error:'BAD_JSON'},400); }
   if(!(await allowed(env.CHAT_LIMITER,mem.hits,'chat:'+ip,6)))
@@ -1480,23 +1481,32 @@ async function handleAskV2(req, env, ip, ctx) {
     const url=sol?'https://www.geckoterminal.com/solana/'+sol[1]+'/'+sol[2]:'https://www.coingecko.com/en/api';
     return {data,source:{url,endpoint:path,retrievedAt:new Date().toISOString(),cached:r.headers.get('x-guardian-cache')==='hit'}};
   };
-  const model=async question=>{
+  const callAskModel=async(messages,schema,name,maxTokens,timeout)=>{
     if(!env.CHAT_API_KEY) return null;
     const count=await chatCount(env);
     if(count.n>=Number(env.CHAT_DAILY_LIMIT||300)) return null;
-    const bump=count.bump();
-    if(ctx?.waitUntil)ctx.waitUntil(bump);else await bump;
+    await count.bump();
     const base=String(env.CHAT_API_BASE_URL||'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/,'');
     const r=await timed(base+'/chat/completions',{
       method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+env.CHAT_API_KEY},
-      body:JSON.stringify({model:env.CHAT_MODEL||'gemini-3.1-flash-lite',temperature:0,max_tokens:180,
-        response_format:{type:'json_schema',json_schema:{name:'ask_intent',strict:true,schema:{
-          type:'object',additionalProperties:false,required:['intent','subjects'],
-          properties:{intent:{type:'string',enum:askV2Intents},subjects:{type:'array',maxItems:2,items:{type:'string'}}}}}},
-        messages:[{role:'system',content:'Classify the question; copy only literal token names, tickers, or mints from user text into subjects, without a $ prefix. No invented identities. Ordinary check means overview, price cause means movement.'},{role:'user',content:question}]})},6000);
+      body:JSON.stringify({model:env.CHAT_MODEL||'gemini-3.1-flash-lite',temperature:0,max_tokens:maxTokens,
+        response_format:{type:'json_schema',json_schema:{name,strict:true,schema}},messages})},timeout);
     if(!r?.ok) return null;
     const completion=(await r.json())?.choices?.[0];
     return completion?.finish_reason==='stop'?JSON.parse(completion.message.content):null;
+  };
+  const model=async question=>callAskModel(
+    [{role:'system',content:'Classify the question; copy only literal token names, tickers, or mints from user text into subjects, without a $ prefix. No invented identities. Ordinary check means overview, price cause means movement.'},{role:'user',content:question}],
+    {type:'object',additionalProperties:false,required:['intent','subjects'],properties:{intent:{type:'string',enum:askV2Intents},subjects:{type:'array',maxItems:2,items:{type:'string'}}}},'ask_intent',180,6000);
+  const conversationSchema={type:'object',additionalProperties:false,required:['reference','intent','subjects','contextRefs','window'],properties:{
+    reference:{type:'string',enum:['active','explicit','mixed','general','clarify']},intent:{type:'string',enum:askV2Intents},
+    subjects:{type:'array',maxItems:2,items:{type:'string'}},contextRefs:{type:'array',maxItems:2,items:{type:'string'}},
+    window:{type:'string',enum:['1h','24h','7d','30d','none']}}};
+  const synthesisSchema={type:'object',additionalProperties:false,required:['paragraphs'],properties:{paragraphs:{type:'array',minItems:1,maxItems:4,items:{type:'object',additionalProperties:false,required:['text','refs'],properties:{text:{type:'string'},refs:{type:'array',maxItems:6,items:{type:'integer'}}}}}}};
+  const context=sanitizeConversation(conversationMode?body?.context:null);
+  const compose=async(question,plan,entities,facts,gaps,general=false)=>{
+    const draft=await callAskModel(synthesisMessages(question,context,plan,entities,facts,gaps,general),synthesisSchema,'ask_answer',800,9000);
+    return validateNarrative(draft,facts,{general});
   };
   const resolve=async(subject,chain)=>{
     if(validChatAddress(subject)) {
@@ -1648,7 +1658,25 @@ async function handleAskV2(req, env, ip, ctx) {
     }));
     return {facts,gaps:[...new Set(gaps)],lead:overview?.lead??entryLead,followups:overview?.followups};
   };
-  return json(await askV2(body?.question,{model,resolve,research}));
+  if(!conversationMode) return json(await askV2(body?.question,{model,resolve,research}));
+  const question=body?.question;
+  if(typeof question!=='string'||!question.trim()||question.length>500) return json({status:'invalid_question',answer:'Enter a question.',contextAction:'retain'});
+  let draft=null;
+  try { draft=await callAskModel(planMessages(question,context),conversationSchema,'ask_conversation_plan',350,8000); } catch { /* explicit-only fallback */ }
+  let plan=interpretConversation(question,context,draft);
+  if(!draft) {
+    const direct=await readPlan(question,null);
+    if(direct && direct.subjects.every(s=>s.startsWith('cg:')||validChatAddress(s))) plan={...direct,reference:'explicit'};
+    else return json({status:'context_unavailable',answer:'The AI planner is unavailable. I cannot safely interpret this question right now; please retry.',contextAction:'retain',answerMode:'unavailable'});
+  }
+  if(!plan||plan.reference==='clarify') return json({status:'clarify',answer:'I could not identify the intended asset or comparison confidently. Which token or listing do you mean?',contextAction:'retain'});
+  if(plan.reference==='general') {
+    let answer=null;
+    try { answer=await compose(question,plan,[],[],[],true); } catch { /* no market answer invented */ }
+    return json({status:answer?'ok':'unavailable',answer:answer||'The AI answer service is unavailable right now.',contextAction:'retain',answerMode:answer?'general-ai':'unavailable'});
+  }
+  const result=await askV2(question,{planned:plan,resolve,research,synthesize:async({question,plan,entities,evidence,gaps})=>compose(question,plan,entities,evidence,gaps)});
+  return json({...result,contextAction:result.receipt?.entities?.length?'set':plan.reference==='active'&&result.status==='unavailable'?'retain':'clear'});
 }
 
 export default {
@@ -1668,6 +1696,8 @@ export default {
       res = route.error ? json({ error: route.error }, 404) : await cgFetch(env, route, ip, ctx);
     } else if (url.pathname === '/api/quote' && req.method === 'GET') {
       res = await handleQuote(url, env, ip, ctx);
+    } else if (url.pathname === '/api/ask-v3' && req.method === 'POST') {
+      res = await handleAskV2(req, env, ip, ctx, true);
     } else if (url.pathname === '/api/ask-v2' && req.method === 'POST') {
       res = await handleAskV2(req, env, ip, ctx);
     } else if (url.pathname === '/api/chat' && req.method === 'POST') {
