@@ -1,7 +1,7 @@
 import { explainPricePools, explainTradeSample } from './ask-movement-copy.mjs';
 import { tokenOverview } from './ask-overview.mjs';
 import { ask as askV2, intents as askV2Intents, readPlan } from './ask-v2.mjs';
-import { evidenceKinds, evidenceRequests, memoizeRead, collectEvidence } from './ask-evidence-plan.mjs';
+import { evidenceKinds, evidenceRequests, memoizeRead, collectEvidence, deepResearchOptions, validateDeepRequests, deepResearchMessages, mergeResearchRounds } from './ask-evidence-plan.mjs';
 import {sanitizeConversation, interpretConversation, validateNarrative, planMessages, synthesisMessages} from './ask-conversation.mjs';
 import { selectExitPool } from './exit-evidence.mjs';
 /**
@@ -1483,16 +1483,18 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     return {data,source:{url,endpoint:path,retrievedAt:new Date().toISOString(),cached:r.headers.get('x-guardian-cache')==='hit'}};
   };
   const read=conversationMode?memoizeRead(providerRead,12):providerRead;
-  // Keep the model work inside the browser's 45-second request budget.
-  // No retries: the same two-call maximum per V3 turn still applies.
+  // Quick mode stays unchanged. Deep mode is explicit, and shares the same
+  // research-read cap and deadline; at most one extra model planning call.
+  const deepMode=conversationMode&&body?.researchMode==='deep';
   const modelDeadline=Date.now()+38000;
+  const researchTrace=deepMode?{mode:'deep',status:'not_started',rounds:[]}:null;
   const modelDiagnostics=[];
   const recordModel=(phase,status,started,extra={})=>{
     if(conversationMode)modelDiagnostics.push({phase,status,ms:Math.max(0,Date.now()-started),...extra});
   };
-  const v3Json=(result)=>json({...result,modelDiagnostics});
+  const v3Json=(result)=>json({...result,modelDiagnostics,...(researchTrace?{researchTrace}:{})});
   const callAskModel=async(messages,schema,name,maxTokens,timeout)=>{
-    const started=Date.now(),phase=name==='ask_answer'?'synthesis':'planner';
+    const started=Date.now(),phase=name==='ask_answer'?'synthesis':name==='ask_deep_plan'?'deep_planner':'planner';
     const finish=(status,value=null,extra={})=>{recordModel(phase,status,started,extra);return value;};
     if(!env.CHAT_API_KEY)return finish('missing_key');
     let timer,ctl;
@@ -1708,7 +1710,34 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     return v3Json({status:answer?'ok':'unavailable',answer:answer||'The AI answer service is unavailable right now.',contextAction:'retain',answerMode:answer?'general-ai':'unavailable'});
   }
   if(!plan.requests) return v3Json({status:'unsupported',answer:'This research window or capability is not available yet.',contextAction:'retain'});
-  const result=await askV2(question,{planned:plan,resolve,research:(p,entities,q)=>collectEvidence(p,entities,q,research),synthesize:async({question,plan,entities,evidence,gaps})=>compose(question,plan,entities,evidence,gaps)});
+  let synthesisPlan=plan;
+  const runResearch=async(p,entities,q)=>{
+    const first=await collectEvidence(p,entities,q,research);
+    if(!deepMode)return first;
+    researchTrace.rounds.push({requests:p.requests,factCount:first.facts.length,gapCount:first.gaps.length});
+    const options=deepResearchOptions(p,entities,first);
+    if(!options.length){researchTrace.status='no_additional_options';return first;}
+    // Reserve time for final synthesis and provider reads rather than starting
+    // another round when the request is already near its deadline.
+    if(modelDeadline-Date.now()<22000){researchTrace.status='deadline_skipped';return first;}
+    const schema={type:'object',additionalProperties:false,required:['requests'],properties:{requests:{
+      type:'array',maxItems:Math.min(2,4-p.requests.length),items:{type:'object',additionalProperties:false,required:['kind','window'],
+      properties:{kind:{type:'string',enum:evidenceKinds},window:{type:'string',enum:['none','1h','24h','7d','30d']}}}}}};
+    const draft=await callAskModel(deepResearchMessages(q,p,entities,first,options),schema,'ask_deep_plan',220,5000);
+    const extra=validateDeepRequests(draft,options,p.requests.length);
+    if(extra===null){
+      if(draft&&modelDiagnostics.at(-1)?.phase==='deep_planner')modelDiagnostics.at(-1).status='validation_rejected';
+      researchTrace.status='additional_plan_unavailable';return first;
+    }
+    if(!extra.length){researchTrace.status='initial_evidence_sufficient';return first;}
+    if(modelDeadline-Date.now()<17000){researchTrace.status='deadline_skipped';return first;}
+    const second=await collectEvidence({...p,requests:extra},entities,q,research);
+    researchTrace.rounds.push({requests:extra,factCount:second.facts.length,gapCount:second.gaps.length});
+    researchTrace.status=second.facts.length?'additional_evidence_collected':'additional_data_unavailable';
+    synthesisPlan={...p,requests:[...p.requests,...extra]};
+    return mergeResearchRounds(first,second);
+  };
+  const result=await askV2(question,{planned:plan,resolve,research:runResearch,synthesize:async({question,entities,evidence,gaps})=>compose(question,synthesisPlan,entities,evidence,gaps)});
   return v3Json({...result,contextAction:result.receipt?.entities?.length?'set':plan.reference==='active'&&result.status==='unavailable'?'retain':'clear'});
 }
 
