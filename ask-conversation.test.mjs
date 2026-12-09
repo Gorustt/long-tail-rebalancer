@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sanitizeConversation,interpretConversation,validateNarrative} from './worker/ask-conversation.mjs';
+import {sanitizeConversation,interpretConversation,validateNarrative,synthesisCoverage,synthesisMessages} from './worker/ask-conversation.mjs';
 const cases=[
 ["Claudia sell-pressure follow-up binds exact prior mint",()=>{const mint="So11111111111111111111111111111111111111112";const x=interpretConversation("Bagaimana tekanan jualnya?",{assets:[mint]},{reference:"active",intent:"movement",subjects:[],contextRefs:[mint],window:null});return x?.subjects[0]===mint&&x.intent==="movement"}],
 ["Indonesian slang entry follow-up on any asset",()=>interpretConversation("kalo gw masuk sekarang worth gak bro",{assets:["cg:arbitrary-token"]},{reference:"active",intent:"entry",subjects:[],contextRefs:["cg:arbitrary-token"],window:null})?.intent==="entry"],
@@ -112,4 +112,32 @@ test('general answer cannot render market numeric slots',()=>{
 });
 test('numeric slots do not bypass rejection of unsupported raw numbers',()=>{
   assert.equal(validateNarrative(slotDraft('Price [N1.1] and 999.'),slotFacts),null);
+});
+
+test('synthesis coverage groups match validator across assets, capabilities and windows',()=>{
+  const facts=[
+    {asset:{id:'alpha'},capability:'history',window:'7d',text:'Recent history.'},
+    {asset:{id:'alpha'},capability:'history',window:'7d',text:'Other history.'},
+    {asset:{id:'alpha'},capability:'history',window:'30d',text:'Longer history.'},
+    {asset:{id:'beta'},capability:'history',window:'7d',text:'Other asset history.'},
+    {asset:{id:'alpha'},capability:'risk',window:'none',text:'Risk observation.'}
+  ];
+  const groups=synthesisCoverage(facts);
+  assert.deepEqual(groups,[
+    {asset:'cg:alpha',capability:'history',window:'7d',eligibleRefs:[1,2]},
+    {asset:'cg:alpha',capability:'history',window:'30d',eligibleRefs:[3]},
+    {asset:'cg:beta',capability:'history',window:'7d',eligibleRefs:[4]},
+    {asset:'cg:alpha',capability:'risk',window:'none',eligibleRefs:[5]}
+  ]);
+  const msg=synthesisMessages('Compare risks and history',{history:[]},{},[],facts,[],false);
+  assert.deepEqual(JSON.parse(msg[1].content).requiredCoverage,groups);
+  assert.deepEqual(JSON.parse(synthesisMessages('What is risk?',{history:[]},{},[],[],[],true)[1].content).requiredCoverage,[]);
+  assert.equal(validateNarrative({paragraphs:[{text:'History and risk observations.',refs:[2,3,4]}]},facts),null);
+  assert.notEqual(validateNarrative({paragraphs:[{text:'History and risk observations.',refs:[2,3,4,5]}]},facts),null);
+});
+test('coverage preserves verified mint identity and excludes ungrouped facts',()=>{
+  const mint='So11111111111111111111111111111111111111112';
+  assert.deepEqual(synthesisCoverage([{text:'Ungrouped'},{asset:{mint,id:'solana'},capability:'flow',window:'24h',text:'Pool activity'}]),[
+    {asset:'solana:'+mint,capability:'flow',window:'24h',eligibleRefs:[2]}
+  ]);
 });

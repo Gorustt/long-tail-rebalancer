@@ -34,3 +34,10 @@ P4: Report release readiness and outstanding risks. Stop development if the owne
 
 ## Current next action
 Inspect fifth live run at aa869b3. If model failure persists, use modelDiagnostics to distinguish timeouts, HTTP failures, incomplete output and validation rejection. Independent evaluation plan: docs/ASK_V3_INDEPENDENT_EVAL.md. Keep production unchanged; no additional purchases or automatic deployment.
+
+## Checkpoint: 2026-12-09, latest observed run before coverage-contract change
+- Inspected branch head 188d3f6429f6b76b858c4c96faae72f862881d04, main c1ad50c2660e9d0e7ae5a9a6a705d4da344162cb; branch 51 commits ahead, 0 behind.
+- CI 48199563705, job 147948085871: syntax checks and 62/62 fixture tests passed.
+- Live Deep Research run 48199563667, job 147948085873: 3/4 pass, 1 fail, 0 blocked. Gemini 11 and CoinGecko 15 calls, all HTTP 200. Follow-up selling activity collected flow, exit_sample, history and risk, but synthesis rejected with missing_evidence_coverage (1 group). No evidence validator relaxation.
+- Bounded change in this commit: expose the validator's mandatory groups and eligible reference IDs explicitly in synthesis input; instruct model to plan and audit group coverage; add two deterministic tests. No new provider calls, no production changes. New CI and independent live validation not yet observed.
+- Next: inspect new fixture CI; if green, consider one bounded live diagnostic run for coverage adherence, or coordinate with existing agent to avoid duplicating calls. A prompt change cannot prove semantic grounding or release readiness.
