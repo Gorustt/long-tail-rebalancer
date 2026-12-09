@@ -133,7 +133,7 @@ try{
     }
     // These are public-asset benchmark prompts only. Do not print raw requests, headers, keys or answers.
     console.log(JSON.stringify({case:i+1,question:c.question,outcome,reason,status:b.status,answerMode:b.answerMode,
-      assets:state.assets,kinds,sourceCount:evidence.length,gapCount:b.gaps?.length||0,ms:Date.now()-start}));
+      assets:state.assets,kinds,sourceCount:evidence.length,gapCount:b.gaps?.length||0,modelDiagnostics:b.modelDiagnostics,ms:Date.now()-start}));
   }
 }finally{globalThis.fetch=originalFetch;}
 console.log(JSON.stringify({benchmark:'ask-v3-live',passed,failed,blocked,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
