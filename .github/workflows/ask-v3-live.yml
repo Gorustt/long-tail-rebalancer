@@ -2,7 +2,7 @@ name: Ask V3 live benchmark (bounded)
 
 # Runs on creation/change of this file only, not on every development commit.
 # No pull_request trigger, no deployment, no new credentials or billing.
-# Run 5: adaptive model timeouts and measured failure diagnostics (e4a428a).
+# Run 6: independent held-out evaluation, not the six baseline prompts (b25dadc).
 on:
   push:
     branches: [guardian-conversation-v3]
@@ -33,6 +33,7 @@ jobs:
         run: node --check scripts/ask-v3-live-benchmark.mjs
       - name: Bounded live Gemini and CoinGecko smoke benchmark
         env:
+          ASK_BENCHMARK_SUITE: held-out
           CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: node scripts/ask-v3-live-benchmark.mjs
