@@ -43,3 +43,10 @@ Inspect fifth live run at aa869b3. If model failure persists, use modelDiagnosti
 - Next: inspect new fixture CI; if green, consider one bounded live diagnostic run for coverage adherence, or coordinate with existing agent to avoid duplicating calls. A prompt change cannot prove semantic grounding or release readiness.
 
 - Implementation commit 53a2b280254eefe0e32f71ddc14769362ec908e4; CI 48199922341, job 147949320822: 64/64 fixture tests passed (both new coverage tests passed), syntax checks successful. Local clone unavailable due to DNS; actual validation ran in GitHub Actions. Triggering one bounded Deep Research live evaluation of the explicit coverage contract; outcome not yet observed.
+
+## Checkpoint: general answer reliability
+- Head inspected: 5c620264c22a0697702430c90b0a01c0ca9c990b; 53 commits ahead of main, 0 behind.
+- Fixture CI 48200047563, job 147949746917: 64/64 pass.
+- Live Deep Research 48200047647, job 147949747128: 3 pass, 0 fail, 1 blocked; 11 Gemini calls (9 HTTP 200), 14 CoinGecko calls (all HTTP 200). The previously rejected selling-activity follow-up now passed with four evidence groups; one separate deep planner timed out at 5s, and the conceptual liquidity-pool answer timed out at 14s. This single run does not establish repeatability.
+- Change: general conceptual synthesis uses a smaller output budget and concise prompt, plus at most one retry on transient transport failure/timeout when at least 8s remain in the existing 38s deadline. Existing per-call quota check remains; no retry for HTTP errors or invalid output. Grounded synthesis and validation are unchanged. Added two mocked reliability tests. No live rerun in this change to conserve existing quota.
+- Next: inspect fixture CI; evaluate the general-answer latency/reliability separately, with unseen conceptual questions and explicit accounting of retry calls, before claiming live readiness. Previous local DNS statement was not independently verified in this session; test evidence here is GitHub Actions.

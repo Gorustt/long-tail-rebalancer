@@ -13,6 +13,7 @@ const allow={limit:async()=>({success:true})};
 const env={ASK_V2_PREVIEW:'1',COINGECKO_API_KEY:'fixture-key',COINGECKO_TIER:'pro',CHAT_API_KEY:'fixture-key',CHAT_DAILY_LIMIT:'300',CHAT_LIMITER:allow,CG_LIMITER:allow};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 const plan=(reference,intent,subjects=[],contextRefs=[],window='none',requests)=>({reference,intent,subjects,contextRefs,window,...(requests===undefined?{}:{requests})});
+let transientFailures=0,lastAnswerTokenLimit;
 let nextPlan,mode='ok',lastPlanInput,lastAnswerInput,answerCalls=0,marketReads=[],deepDraft={requests:[]},deepCalls=0,lastDeepInput;
 const original=globalThis.fetch;
 globalThis.fetch=async(input,options)=>{
@@ -35,6 +36,8 @@ globalThis.fetch=async(input,options)=>{
     lastAnswerInput=payload;
     if(mode==='answer-down')return json({},429);
     if(mode==='answer-network-error')throw Error('fixture request failed');
+    lastAnswerTokenLimit=b.max_tokens;
+    if(mode==='general-transient'&&transientFailures-->0)throw Error('fixture transient network failure');
     if(mode==='answer-invalid-json')return json({choices:[{finish_reason:'stop',message:{content:'{invalid'}}]});
     if(mode==='answer-truncated')return json({choices:[{finish_reason:'length',message:{content:'{}'}}]});
     // Mock successful synthesis covers every asset/capability/window group.
@@ -300,4 +303,30 @@ test('quick chat does not invoke the additional research planner',async()=>{
   assert.equal(deepCalls,before);
   assert.equal(b.researchTrace,undefined);
   assert.equal(b.modelDiagnostics.length,2);
+});
+
+test('general conceptual turn retries transient transport failure once without market reads',async()=>{
+  state={assets:[A],history:[]};mode='general-transient';transientFailures=1;marketReads=[];
+  const before=answerCalls;
+  const b=await turn('Apa maksud liquidity pool?',plan('general','overview'));
+  assert.equal(b.answerMode,'general-ai');
+  assert.equal(answerCalls,before+2);
+  assert.equal(lastAnswerTokenLimit,350);
+  assert.deepEqual(b.modelDiagnostics.map(d=>[d.phase,d.status]),[['planner','received'],['synthesis','request_error'],['synthesis','received']]);
+  assert.deepEqual(state.assets,[A]);
+  assert.equal(marketReads.length,0);
+  mode='ok';
+});
+test('general transport retry is bounded and rate limits or invalid output are not retried',async()=>{
+  state={assets:[A],history:[]};marketReads=[];
+  for(const [fixture,count] of [['general-transient',2],['answer-down',1],['answer-invalid-json',1],['answer-truncated',1]]){
+    mode=fixture;transientFailures=5;
+    const before=answerCalls;
+    const b=await turn('Explain a liquidity pool.',plan('general','overview'));
+    assert.equal(b.answerMode,'unavailable');
+    assert.equal(answerCalls,before+count);
+    assert.deepEqual(state.assets,[A]);
+    assert.equal(marketReads.length,0);
+  }
+  mode='ok';
 });

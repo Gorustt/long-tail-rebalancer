@@ -1536,7 +1536,14 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   const context=sanitizeConversation(conversationMode?body?.context:null);
   const compose=async(question,plan,entities,facts,gaps,general=false)=>{
     const synthesisBudget=general||facts.length<=3?14000:18000;
-    const draft=await callAskModel(synthesisMessages(question,context,plan,entities,facts,gaps,general),synthesisSchema,'ask_answer',800,synthesisBudget);
+    const messages=synthesisMessages(question,context,plan,entities,facts,gaps,general);
+    let draft=await callAskModel(messages,synthesisSchema,'ask_answer',general?350:800,synthesisBudget);
+    // A conceptual turn has no verified market fallback. Retry a transient
+    // transport failure once, only with time and quota remaining. Never retry
+    // rate limits, invalid responses, or a rejected evidence claim.
+    if(general&&!draft&&['timeout','request_error'].includes(modelDiagnostics.at(-1)?.status)&&modelDeadline-Date.now()>=8000){
+      draft=await callAskModel(messages,synthesisSchema,'ask_answer',350,8000);
+    }
     const check=inspectNarrative(draft,facts,{general});
     if(draft&&!check.answer&&modelDiagnostics.at(-1)?.phase==='synthesis'){
       Object.assign(modelDiagnostics.at(-1),{status:'validation_rejected',reason:check.reason,paragraph:check.paragraph,...(Number.isInteger(check.count)?{count:check.count}:{})});
