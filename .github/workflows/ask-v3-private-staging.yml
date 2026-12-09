@@ -73,11 +73,42 @@ jobs:
           set -euo pipefail
           W="$RUNNER_TEMP/guardian-wrangler/node_modules/.bin/wrangler"
           C=wrangler.staging.generated.json
-          node -e 'const c=require("./"+process.argv[1]); if(c.name!=="guardian-v3-private-staging" || c.vars.STAGING_ENABLED!=="0" || c.assets.run_worker_first!==true || c.preview_urls!==false || !/^[A-Za-z0-9_-]{32,128}$/.test(process.env.GUARDIAN_STAGING_PASSWORD||"")) process.exit(1)' "$C"
+          node -e 'const c=require("./"+process.argv[1]); if(c.name!=="guardian-v3-private-staging" || c.vars.STAGING_ENABLED!=="0" || c.assets.run_worker_first!==true || c.preview_urls!==false) throw Error("STAGING_CONFIG_INVALID"); if(!/^[A-Za-z0-9_-]{32,128}$/.test(process.env.GUARDIAN_STAGING_PASSWORD||"")) throw Error("STAGING_PASSWORD_INVALID: use 32-128 random ASCII letters, digits, hyphen or underscore"); console.log("Staging configuration and password format verified")' "$C"
           "$W" kv namespace list --config "$C" > "$RUNNER_TEMP/staging-kv-list.json"
           node -e 'const fs=require("node:fs"); const a=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); const c=require("./"+process.argv[2]); if(!Array.isArray(a)||!a.some(x=>x.title==="guardian-v3-private-staging"&&x.id===c.kv_namespaces[0].id)) throw Error("Dedicated staging KV namespace not verified")' "$RUNNER_TEMP/staging-kv-list.json" "$C"
           "$W" deploy --config "$C"
           node -e 'const hash=require("node:crypto").createHash("sha256").update(process.env.GUARDIAN_STAGING_PASSWORD).digest("hex");process.stdout.write(JSON.stringify({STAGING_PASSWORD_SHA256:hash,COINGECKO_API_KEY:process.env.COINGECKO_API_KEY,CHAT_API_KEY:process.env.CHAT_API_KEY}))' | "$W" secret bulk --config "$C" >/dev/null
           node -e 'const fs=require("node:fs");const p=process.argv[1];const c=JSON.parse(fs.readFileSync(p,"utf8"));c.vars.STAGING_ENABLED="1";fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n")' "$C"
           "$W" deploy --config "$C"
-          echo "::notice::Staging deployment requested successfully; verify authenticated and unauthenticated routes before sharing."
+          # Validate the actual isolated deployment; never log credentials or response bodies.
+          if ! node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          const base='https://guardian-v3-private-staging.bretta9404122.workers.dev';
+          const authorization='Basic '+Buffer.from('guardian:'+process.env.GUARDIAN_STAGING_PASSWORD).toString('base64');
+          for(let attempt=0;attempt<4;attempt++){
+            try{
+              for(const path of ['/?ask=v3','/app.js','/snapshot/meta.json','/api/health']){
+                const res=await fetch(base+path,{redirect:'manual',signal:AbortSignal.timeout(10000)});
+                assert.equal(res.status,401,'Unauthenticated access was not rejected');
+                assert.match(res.headers.get('www-authenticate')||'',/^Basic /);
+              }
+              const health=await fetch(base+'/api/health',{headers:{Authorization:authorization},redirect:'manual',signal:AbortSignal.timeout(10000)});
+              assert.equal(health.status,200);
+              const value=await health.json();
+              assert.equal(value.staging,true);assert.equal(value.chat,true);assert.equal(value.coingecko,true);
+              const page=await fetch(base+'/?ask=v3',{headers:{Authorization:authorization},redirect:'manual',signal:AbortSignal.timeout(10000)});
+              assert.equal(page.status,200);assert.match(await page.text(),/Guardian · STAGING/);
+              const blocked=await fetch(base+'/api/quote',{headers:{Authorization:authorization},redirect:'manual',signal:AbortSignal.timeout(10000)});
+              assert.equal(blocked.status,404);
+              console.log('Authenticated staging health, asset protection and route isolation verified: '+base+'/?ask=v3');
+              process.exit(0);
+            }catch{if(attempt===3)break;await new Promise(r=>setTimeout(r,3000));}
+          }
+          console.error('STAGING_REMOTE_SMOKE_FAILED');
+          process.exit(1);
+          JS
+          then
+            node -e 'const fs=require("node:fs");const p=process.argv[1];const c=JSON.parse(fs.readFileSync(p,"utf8"));c.vars.STAGING_ENABLED="0";fs.writeFileSync(p,JSON.stringify(c,null,2)+"\n")' "$C"
+            "$W" deploy --config "$C"
+            exit 1
+          fi
