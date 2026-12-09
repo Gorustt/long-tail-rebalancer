@@ -20,10 +20,10 @@ jobs:
           npm init -y
           npm install --save-exact --ignore-scripts --no-audit --no-fund ai@6.0.116 @ai-sdk/google@3.0.43
           npm ls ai @ai-sdk/google
-          node --check e01-e02.mjs
+          node --check e03-e04.mjs
           node --input-type=module -e "import {ToolLoopAgent,tool,jsonSchema,stepCountIs} from 'ai'; import {createGoogleGenerativeAI} from '@ai-sdk/google'; for(const f of [ToolLoopAgent,tool,jsonSchema,stepCountIs,createGoogleGenerativeAI]) if(typeof f!=='function') throw Error('SDK interface mismatch')"
-      - name: Run two bounded synthetic tasks using existing Gemini key
+      - name: Run adaptive research and continuity using existing Gemini key
         working-directory: agent-lab
         env:
           CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
-        run: node e01-e02.mjs
+        run: node e03-e04.mjs
