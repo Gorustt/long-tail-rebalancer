@@ -1483,19 +1483,44 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     return {data,source:{url,endpoint:path,retrievedAt:new Date().toISOString(),cached:r.headers.get('x-guardian-cache')==='hit'}};
   };
   const read=conversationMode?memoizeRead(providerRead,12):providerRead;
+  // Keep the model work inside the browser's 45-second request budget.
+  // No retries: the same two-call maximum per V3 turn still applies.
+  const modelDeadline=Date.now()+38000;
+  const modelDiagnostics=[];
+  const recordModel=(phase,status,started,extra={})=>{
+    if(conversationMode)modelDiagnostics.push({phase,status,ms:Math.max(0,Date.now()-started),...extra});
+  };
+  const v3Json=(result)=>json({...result,modelDiagnostics});
   const callAskModel=async(messages,schema,name,maxTokens,timeout)=>{
-    if(!env.CHAT_API_KEY) return null;
-    const count=await chatCount(env);
-    if(count.n>=Number(env.CHAT_DAILY_LIMIT||300)) return null;
-    await count.bump();
-    const base=String(env.CHAT_API_BASE_URL||'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/,'');
-    const r=await timed(base+'/chat/completions',{
-      method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+env.CHAT_API_KEY},
-      body:JSON.stringify({model:env.CHAT_MODEL||'gemini-3.1-flash-lite',temperature:0,max_tokens:maxTokens,
-        response_format:{type:'json_schema',json_schema:{name,strict:true,schema}},messages})},timeout);
-    if(!r?.ok) return null;
-    const completion=(await r.json())?.choices?.[0];
-    return completion?.finish_reason==='stop'?JSON.parse(completion.message.content):null;
+    const started=Date.now(),phase=name==='ask_answer'?'synthesis':'planner';
+    const finish=(status,value=null,extra={})=>{recordModel(phase,status,started,extra);return value;};
+    if(!env.CHAT_API_KEY)return finish('missing_key');
+    let timer,ctl;
+    try{
+      const count=await chatCount(env);
+      if(count.n>=Number(env.CHAT_DAILY_LIMIT||300))return finish('quota_exhausted');
+      const budget=conversationMode?Math.min(timeout,modelDeadline-Date.now()):timeout;
+      if(budget<1000)return finish('deadline_exhausted');
+      await count.bump();
+      const base=String(env.CHAT_API_BASE_URL||'https://generativelanguage.googleapis.com/v1beta/openai').replace(/\/+$/,'');
+      ctl=new AbortController();
+      // Include reading/parsing the response body in the timeout, not just headers.
+      timer=setTimeout(()=>ctl.abort(),budget);
+      const r=await fetch(base+'/chat/completions',{
+        method:'POST',signal:ctl.signal,headers:{'content-type':'application/json',authorization:'Bearer '+env.CHAT_API_KEY},
+        body:JSON.stringify({model:env.CHAT_MODEL||'gemini-3.1-flash-lite',temperature:0,max_tokens:maxTokens,
+          response_format:{type:'json_schema',json_schema:{name,strict:true,schema}},messages})});
+      if(!r.ok)return finish('http_error',null,{httpStatus:r.status});
+      const completion=(await r.json())?.choices?.[0];
+      if(ctl.signal.aborted)return finish('timeout');
+      if(completion?.finish_reason!=='stop')return finish('incomplete');
+      let parsed;
+      try{parsed=JSON.parse(completion.message.content);}catch{return finish('invalid_json');}
+      if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))return finish('invalid_json');
+      return finish('received',parsed);
+    }catch{
+      return finish(ctl?.signal.aborted?'timeout':'request_error');
+    }finally{clearTimeout(timer);}
   };
   const model=async question=>callAskModel(
     [{role:'system',content:'Classify the question; copy only literal token names, tickers, or mints from user text into subjects, without a $ prefix. No invented identities. Ordinary check means overview, price cause means movement.'},{role:'user',content:question}],
@@ -1508,8 +1533,11 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   const synthesisSchema={type:'object',additionalProperties:false,required:['paragraphs'],properties:{paragraphs:{type:'array',minItems:1,maxItems:4,items:{type:'object',additionalProperties:false,required:['text','refs'],properties:{text:{type:'string'},refs:{type:'array',maxItems:6,items:{type:'integer'}}}}}}};
   const context=sanitizeConversation(conversationMode?body?.context:null);
   const compose=async(question,plan,entities,facts,gaps,general=false)=>{
-    const draft=await callAskModel(synthesisMessages(question,context,plan,entities,facts,gaps,general),synthesisSchema,'ask_answer',800,9000);
-    return validateNarrative(draft,facts,{general});
+    const synthesisBudget=general||facts.length<=3?14000:18000;
+    const draft=await callAskModel(synthesisMessages(question,context,plan,entities,facts,gaps,general),synthesisSchema,'ask_answer',800,synthesisBudget);
+    const answer=validateNarrative(draft,facts,{general});
+    if(draft&&!answer&&modelDiagnostics.at(-1)?.phase==='synthesis')modelDiagnostics.at(-1).status='validation_rejected';
+    return answer;
   };
   const resolve=async(subject,chain)=>{
     if(validChatAddress(subject)) {
@@ -1663,24 +1691,25 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   };
   if(!conversationMode) return json(await askV2(body?.question,{model,resolve,research}));
   const question=body?.question;
-  if(typeof question!=='string'||!question.trim()||question.length>500) return json({status:'invalid_question',answer:'Enter a question.',contextAction:'retain'});
+  if(typeof question!=='string'||!question.trim()||question.length>500) return v3Json({status:'invalid_question',answer:'Enter a question.',contextAction:'retain'});
   let draft=null;
-  try { draft=await callAskModel(planMessages(question,context),conversationSchema,'ask_conversation_plan',500,8000); } catch { /* explicit-only fallback */ }
+  try { draft=await callAskModel(planMessages(question,context),conversationSchema,'ask_conversation_plan',500,10000); } catch { /* explicit-only fallback */ }
   let plan=interpretConversation(question,context,draft);
+  if(draft&&!plan&&modelDiagnostics.at(-1)?.phase==='planner')modelDiagnostics.at(-1).status='validation_rejected';
   if(!draft) {
     const direct=await readPlan(question,null);
     if(direct && direct.subjects.every(s=>s.startsWith('cg:')||validChatAddress(s))) plan={...direct,reference:'explicit',requests:evidenceRequests(direct.intent,direct.window)};
-    else return json({status:'context_unavailable',answer:'The AI planner is unavailable. I cannot safely interpret this question right now; please retry.',contextAction:'retain',answerMode:'unavailable'});
+    else return v3Json({status:'context_unavailable',answer:'The AI planner is unavailable. I cannot safely interpret this question right now; please retry.',contextAction:'retain',answerMode:'unavailable'});
   }
-  if(!plan||plan.reference==='clarify') return json({status:'clarify',answer:'I could not identify the intended asset or comparison confidently. Which token or listing do you mean?',contextAction:'retain'});
+  if(!plan||plan.reference==='clarify') return v3Json({status:'clarify',answer:'I could not identify the intended asset or comparison confidently. Which token or listing do you mean?',contextAction:'retain'});
   if(plan.reference==='general') {
     let answer=null;
     try { answer=await compose(question,plan,[],[],[],true); } catch { /* no market answer invented */ }
-    return json({status:answer?'ok':'unavailable',answer:answer||'The AI answer service is unavailable right now.',contextAction:'retain',answerMode:answer?'general-ai':'unavailable'});
+    return v3Json({status:answer?'ok':'unavailable',answer:answer||'The AI answer service is unavailable right now.',contextAction:'retain',answerMode:answer?'general-ai':'unavailable'});
   }
-  if(!plan.requests) return json({status:'unsupported',answer:'This research window or capability is not available yet.',contextAction:'retain'});
+  if(!plan.requests) return v3Json({status:'unsupported',answer:'This research window or capability is not available yet.',contextAction:'retain'});
   const result=await askV2(question,{planned:plan,resolve,research:(p,entities,q)=>collectEvidence(p,entities,q,research),synthesize:async({question,plan,entities,evidence,gaps})=>compose(question,plan,entities,evidence,gaps)});
-  return json({...result,contextAction:result.receipt?.entities?.length?'set':plan.reference==='active'&&result.status==='unavailable'?'retain':'clear'});
+  return v3Json({...result,contextAction:result.receipt?.entities?.length?'set':plan.reference==='active'&&result.status==='unavailable'?'retain':'clear'});
 }
 
 export default {
