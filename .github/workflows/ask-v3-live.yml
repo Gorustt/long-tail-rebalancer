@@ -2,7 +2,7 @@ name: Ask V3 live benchmark (bounded)
 
 # Runs on creation/change of this file only, not on every development commit.
 # No pull_request trigger, no deployment, no new credentials or billing.
-# Run 11: independent conceptual and market context reliability (91585c4).
+# Run 12: independent semantic review of fixed public-asset cases (f13ac8e).
 on:
   push:
     branches: [guardian-conversation-v3]
@@ -33,7 +33,7 @@ jobs:
         run: node --check scripts/ask-v3-live-benchmark.mjs
       - name: Bounded live Gemini and CoinGecko smoke benchmark
         env:
-          ASK_BENCHMARK_SUITE: reliability
+          ASK_BENCHMARK_SUITE: semantic
           CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: node scripts/ask-v3-live-benchmark.mjs
