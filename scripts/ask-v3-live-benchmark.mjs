@@ -32,6 +32,7 @@ async function traceModel(init,response){
       const expected=[...new Set((q.match(/(?<![\p{L}\p{N}])(?:cg:[a-z0-9][a-z0-9-]{0,95}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![\p{L}\p{N}])/gu)||[]).filter(canonicalRef))];
       console.log(JSON.stringify({diagnostic:name,finish,parsed:true,
         reference:enumValue(d?.reference,['active','explicit','mixed','general','clarify']),
+        answerLanguage:enumValue(d?.answerLanguage,['en','id','auto']),
         intent:enumValue(d?.intent,['overview','price','risk','entry','movement','exit','compare']),
         window:enumValue(d?.window,['none','1h','24h','7d','30d']),
         subjectCount:count(d?.subjects),subjectLiteralMatches:Array.isArray(d?.subjects)?d.subjects.map(v=>literalSubject(q,v)):null,
@@ -120,11 +121,20 @@ const semanticCases=[
   {question:'Compare cg:avalanche-2 and cg:chainlink by market cap and current price. Do not confuse unit price with overall valuation.',assets:['cg:avalanche-2','cg:chainlink'],kinds:['snapshot']},
   {question:'Jelaskan kenapa likuiditas pool tidak menjamin posisi besar bisa dijual pada harga layar.',general:true,retainAny:true}
 ];
+// Independent expected languages, fixed before evaluation.
+const bilingualCases=[
+  {question:'What are the latest price and market cap for cg:polkadot?',assets:['cg:polkadot'],kinds:['snapshot'],language:'en',reset:true},
+  {question:'Kalau dilihat dari perubahan harga tujuh hari terakhir, bagaimana performanya?',assets:['cg:polkadot'],prior:['cg:polkadot'],kinds:['history'],window:'7d',language:'id'},
+  {question:'Explain the difference between market capitalization and liquidity in English.',general:true,retainAny:true,prior:['cg:polkadot'],language:'en'},
+  {question:'Tolong analisis aktivitas beli dan jual terbaru '+bonk+'; jawab dalam bahasa Inggris dan jelaskan batasan sampelnya.',assets:[bonk],kinds:['flow'],language:'en'},
+  {question:'What does a token mint authority mean? Please answer in Indonesian.',general:true,retainAny:true,prior:[bonk],language:'id'}
+];
 const suite=process.env.ASK_BENCHMARK_SUITE||'baseline';
-if(!['baseline','held-out','deep','reliability','semantic'].includes(suite))throw Error('Unknown benchmark suite');
+if(!['baseline','held-out','deep','reliability','semantic','bilingual'].includes(suite))throw Error('Unknown benchmark suite');
 if(!canonicalRef(bonk))throw Error('Invalid expected BONK mint');
-const cases=suite==='semantic'?semanticCases:suite==='reliability'?reliabilityCases:suite==='deep'?deepCases:suite==='held-out'?heldOutCases:baselineCases;
+const cases=suite==='bilingual'?bilingualCases:suite==='semantic'?semanticCases:suite==='reliability'?reliabilityCases:suite==='deep'?deepCases:suite==='held-out'?heldOutCases:baselineCases;
 let state={assets:[],history:[]},passed=0,failed=0,blocked=0,review=0;
+const languageResults={match:0,mismatch:0,uncertain:0};
 const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 try{
   for(let i=0;i<cases.length;i++){
@@ -186,16 +196,19 @@ try{
       reason=good?'expected identity, answer mode and evidence checks satisfied':'identity, answer mode, or requested capability not satisfied';
       if(good)passed++;else failed++;
     }
+    const synthesis=(b.modelDiagnostics||[]).filter(d=>d.phase==='synthesis').at(-1);
+    const languageCheck=c.language?(!synthesis?.answerLanguage||!['match','mismatch'].includes(synthesis.languageAudit)?'uncertain':synthesis.answerLanguage!==c.language||synthesis.languageAudit==='mismatch'?'mismatch':'match'):null;
+    if(languageCheck)languageResults[languageCheck]++;
     // Never print raw requests, headers, credentials or provider output.
     console.log(JSON.stringify({case:i+1,question:c.question,outcome,reason,status:b.status,answerMode:b.answerMode,
       assets:state.assets,kinds,windows:[...new Set(evidence.map(f=>f.window))],sourceCount:evidence.length,gapCount:b.gaps?.length||0,
       candidateRefs:outcome==='REVIEW'?b.candidates.slice(0,5).map(row=>row.mint||'cg:'+row.id):undefined,
-      modelDiagnostics:b.modelDiagnostics,researchTrace:b.researchTrace,providerCalls:{gemini:calls.gemini-geminiBefore,coingecko:calls.coingecko-cgBefore},ms:Date.now()-start}));
-    if(suite==='semantic'){
+      expectedLanguage:c.language,languageCheck,modelDiagnostics:b.modelDiagnostics,researchTrace:b.researchTrace,providerCalls:{gemini:calls.gemini-geminiBefore,coingecko:calls.coingecko-cgBefore},ms:Date.now()-start}));
+    if(['semantic','bilingual'].includes(suite)){
       const packet=semanticReviewPacket(b,[env.CHAT_API_KEY,env.COINGECKO_API_KEY]);
       console.log(JSON.stringify({semanticReview:i+1,reviewPacket:packet,reviewStatus:packet?'manual_review_required':'withheld'}));
     }
   }
 }finally{globalThis.fetch=originalFetch;}
-console.log(JSON.stringify({benchmark:'ask-v3-live',suite,passed,failed,blocked,review,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
+console.log(JSON.stringify({benchmark:'ask-v3-live',suite,passed,failed,blocked,review,total:cases.length,languageResults,providerCalls:calls,httpStatus,capReached:capped}));
 if(failed||blocked||review)process.exitCode=1;
