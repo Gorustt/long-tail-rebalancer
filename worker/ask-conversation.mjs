@@ -86,20 +86,22 @@ export function evidenceGroup(f) {
   const identity=f.asset.mint?'solana:'+f.asset.mint:'cg:'+f.asset.id;
   return JSON.stringify([identity,f.capability,f.window]);
 }
-export function validateNarrative(draft,facts,{general=false}={}) {
-  if(!Array.isArray(draft?.paragraphs)||draft.paragraphs.length<1||draft.paragraphs.length>4) return null;
+// Explain rejection using bounded metadata only; never return model text or source values.
+export function inspectNarrative(draft,facts,{general=false}={}) {
+  const fail=(reason,paragraph=null,extra={})=>({answer:null,reason,paragraph,...extra});
+  if(!Array.isArray(draft?.paragraphs)||draft.paragraphs.length<1||draft.paragraphs.length>4) return fail('paragraph_count');
   const lines=[],covered=new Set();
   const required=new Set(facts.map(evidenceGroup).filter(Boolean));
-  for(const p of draft.paragraphs){
-    if(typeof p?.text!=="string"||!p.text.trim()||p.text.length>600||/[\u0000-\u001f]|https?:\/\//i.test(p.text)||!Array.isArray(p.refs))return null;
+  for(const [index,p] of draft.paragraphs.entries()){
+    if(typeof p?.text!=="string"||!p.text.trim()||p.text.length>600||/[\u0000-\u001f]|https?:\/\//i.test(p.text)||!Array.isArray(p.refs))return fail("paragraph_format",index+1);
     const refs=[...new Set(p.refs)];
-    if(refs.length>6||refs.some(i=>!Number.isInteger(i)||i<1||i>facts.length))return null;
-    if(general?refs.length!==0:refs.length===0)return null;
+    if(refs.length>6||refs.some(i=>!Number.isInteger(i)||i<1||i>facts.length))return fail("invalid_refs",index+1);
+    if(general?refs.length!==0:refs.length===0)return fail("citation_required_or_forbidden",index+1);
     // Gemini sometimes repeats citations in the prose and in the structured refs.
     // Remove only exact inline citation tokens already authorized by this paragraph.
     // Do not add refs, repair invalid citations, or relax the numeric checks.
     const inline=[...p.text.matchAll(/\[F(\d+)\]/gi)];
-    if(inline.some(m=>!refs.includes(Number(m[1]))||String(Number(m[1]))!==m[1]))return null;
+    if(inline.some(m=>!refs.includes(Number(m[1]))||String(Number(m[1]))!==m[1]))return fail("inline_citation_mismatch",index+1);
     // Numeric slots render exact backend-supplied literals rather than asking the model
     // to transcribe, reformat or calculate them. Slots cannot introduce a new citation.
     let invalidSlot=false;
@@ -112,14 +114,20 @@ export function validateNarrative(draft,facts,{general=false}={}) {
       if(value===undefined){invalidSlot=true;return "";}
       return value;
     }).trim();
-    if(invalidSlot||!clean||clean.length>600||/\[(?:F|N)\d/i.test(clean))return null;
+    if(invalidSlot)return fail("invalid_numeric_slot",index+1);
+    if(!clean||clean.length>600||/\[(?:F|N)\d/i.test(clean))return fail("rendered_format",index+1);
     for(const i of refs) { const group=evidenceGroup(facts[i-1]); if(group) covered.add(group); }
     const supported=new Set(refs.flatMap(i=>numbers(String(facts[i-1].text))));
-    if(numbers(clean).some(n=>!supported.has(n)))return null;
+    const unsupported=numbers(clean).filter(n=>!supported.has(n));
+    if(unsupported.length)return fail("unsupported_numeric_literal",index+1,{count:unsupported.length});
     lines.push(clean+(refs.length?" "+refs.map(i=>"[F"+i+"]").join(" "):""));
   }
-  if(!general&&[...required].some(group=>!covered.has(group)))return null;
-  return lines.join("\n");
+  const missing=[...required].filter(group=>!covered.has(group));
+  if(!general&&missing.length)return fail("missing_evidence_coverage",null,{count:missing.length});
+  return {answer:lines.join("\n"),reason:null,paragraph:null};
+}
+export function validateNarrative(draft,facts,options){
+  return inspectNarrative(draft,facts,options).answer;
 }
 
 export function planMessages(question,context) {
