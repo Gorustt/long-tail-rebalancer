@@ -68,3 +68,24 @@ test('mixed comparison never silently ignores a second explicitly requested asse
 test('mixed comparison requires valid active context',()=>{
   assert.equal(interpretConversation('Compare it with cg:ethereum',mixedContext,mixedDraft(['cg:ethereum'],['cg:fake'])),null);
 });
+
+const inlineFacts=[{text:'Price USD 10.'},{text:'Sample: 99 sells.'}];
+const inlineDraft=(text,refs=[1])=>({paragraphs:[{text,refs}]});
+test('normalizes redundant inline citation without adding a second copy',()=>{
+  assert.equal(validateNarrative(inlineDraft('Price USD 10. [F1]'),inlineFacts),'Price USD 10. [F1]');
+});
+test('inline citation cannot add a reference outside the structured refs',()=>{
+  assert.equal(validateNarrative(inlineDraft('Price USD 10. [F2]'),inlineFacts),null);
+});
+test('inline citation normalization does not allow unsupported numerical claims',()=>{
+  assert.equal(validateNarrative(inlineDraft('Price USD 99. [F1]'),inlineFacts),null);
+});
+test('general answer cannot use inline market citations',()=>{
+  assert.equal(validateNarrative(inlineDraft('Slippage. [F1]',[]),[],{general:true}),null);
+});
+test('citation-only text is not an answer',()=>{
+  assert.equal(validateNarrative(inlineDraft('[F1]'),inlineFacts),null);
+});
+test('noncanonical inline reference is rejected',()=>{
+  assert.equal(validateNarrative(inlineDraft('Price USD 10. [F01]'),inlineFacts),null);
+});
