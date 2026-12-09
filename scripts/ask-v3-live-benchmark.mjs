@@ -1,6 +1,8 @@
 // Real-provider smoke benchmark; no trading, deployment, or secret output.
 // Runs the isolated Worker implementation in Node with existing approved API keys.
 import worker from '../worker/guardian-api.mjs';
+import { canonicalRef, literalSubject, interpretConversation, validateNarrative, numbers } from '../worker/ask-conversation.mjs';
+import { evidenceKinds, evidenceRequests } from '../worker/ask-evidence-plan.mjs';
 
 const CHAT_MAX=12, CG_MAX=20;
 if(!process.env.CHAT_API_KEY||!process.env.COINGECKO_API_KEY){
@@ -10,6 +12,47 @@ if(!process.env.CHAT_API_KEY||!process.env.COINGECKO_API_KEY){
 const originalFetch=globalThis.fetch;
 let calls={gemini:0,coingecko:0}, capped=false;
 const httpStatus={gemini:{},coingecko:{}};
+const enumValue=(value,allowed)=>allowed.includes(value)?value:value===null?'null':value===undefined?'missing':'invalid';
+const count=v=>Array.isArray(v)?v.length:null;
+async function traceModel(init,response){
+  try{
+    const request=JSON.parse(init.body), name=request.response_format?.json_schema?.name;
+    if(!['ask_conversation_plan','ask_answer'].includes(name))return;
+    const input=JSON.parse(request.messages.at(-1).content);
+    const output=(await response.clone().json())?.choices?.[0];
+    const finish=enumValue(output?.finish_reason,['stop','length','content_filter','tool_calls']);
+    let d;
+    try{d=JSON.parse(output?.message?.content);}catch{
+      console.log(JSON.stringify({diagnostic:name,finish,parsed:false,contentType:typeof output?.message?.content}));return;
+    }
+    if(name==='ask_conversation_plan'){
+      const q=input.currentQuestion,assets=input.verifiedAssetReferences||[];
+      const ctx={assets,history:input.conversation};
+      const expected=[...new Set((q.match(/(?<![\p{L}\p{N}])(?:cg:[a-z0-9][a-z0-9-]{0,95}|[1-9A-HJ-NP-Za-km-z]{32,44})(?![\p{L}\p{N}])/gu)||[]).filter(canonicalRef))];
+      console.log(JSON.stringify({diagnostic:name,finish,parsed:true,
+        reference:enumValue(d?.reference,['active','explicit','mixed','general','clarify']),
+        intent:enumValue(d?.intent,['overview','price','risk','entry','movement','exit','compare']),
+        window:enumValue(d?.window,['none','1h','24h','7d','30d']),
+        subjectCount:count(d?.subjects),subjectLiteralMatches:Array.isArray(d?.subjects)?d.subjects.map(v=>literalSubject(q,v)):null,
+        explicitRefCount:expected.length,explicitRefsIncluded:expected.every(v=>d?.subjects?.includes(v)),
+        contextRefCount:count(d?.contextRefs),contextRefMatches:Array.isArray(d?.contextRefs)?d.contextRefs.map(v=>assets.includes(v)):null,
+        requestCount:count(d?.requests),requests:Array.isArray(d?.requests)?d.requests.slice(0,5).map(v=>({kind:enumValue(v?.kind,evidenceKinds),window:enumValue(v?.window,['none','1h','24h','7d','30d']),extraFields:Object.keys(v||{}).filter(k=>!['kind','window'].includes(k)).length})):null,
+        requestValidation:Boolean(evidenceRequests(d?.intent,d?.window,d?.requests)),
+        planValidation:Boolean(interpretConversation(q,ctx,d))}));
+    }else{
+      const facts=input.evidence||[],general=input.plan?.reference==='general';
+      console.log(JSON.stringify({diagnostic:name,finish,parsed:true,paragraphCount:count(d?.paragraphs),evidenceCount:facts.length,
+        validation:Boolean(validateNarrative(d,facts,{general})),
+        paragraphs:Array.isArray(d?.paragraphs)?d.paragraphs.slice(0,4).map(p=>{
+          const refs=Array.isArray(p?.refs)?p.refs:[];
+          const validRefs=refs.every(x=>Number.isInteger(x)&&x>=1&&x<=facts.length);
+          const supported=new Set(validRefs?refs.flatMap(i=>numbers(String(facts[i-1].text))):[]);
+          const text=typeof p?.text==='string'?p.text:'';
+          return {chars:text.length,refCount:count(p?.refs),validRefs,inlineCitation:/\[F\d+\]/i.test(text),controlChars:/[\u0000-\u001f]/.test(text),url:/https?:\/\//i.test(text),unsupportedNumberCount:numbers(text).filter(n=>!supported.has(n)).length};
+        }):null}));
+    }
+  }catch{console.log('MODEL DIAGNOSTIC: structured trace unavailable');}
+}
 globalThis.fetch=async(input,init)=>{
   const u=new URL(typeof input==='string'?input:input.url);
   if(u.protocol!=='https:')throw Error('blocked protocol');
@@ -23,6 +66,7 @@ globalThis.fetch=async(input,init)=>{
   const provider=u.hostname==='generativelanguage.googleapis.com'?'gemini':'coingecko';
   const response=await originalFetch(input,{...init,redirect:'error'});
   httpStatus[provider][response.status]=(httpStatus[provider][response.status]||0)+1;
+  if(provider==='gemini'&&response.ok)await traceModel(init,response);
   return response;
 };
 const env={
