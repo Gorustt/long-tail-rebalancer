@@ -2,7 +2,7 @@ import { explainPricePools, explainTradeSample } from './ask-movement-copy.mjs';
 import { tokenOverview } from './ask-overview.mjs';
 import { ask as askV2, intents as askV2Intents, readPlan } from './ask-v2.mjs';
 import { evidenceKinds, evidenceRequests, memoizeRead, collectEvidence, deepResearchOptions, validateDeepRequests, deepResearchMessages, mergeResearchRounds } from './ask-evidence-plan.mjs';
-import {sanitizeConversation, interpretConversation, validateNarrative, planMessages, synthesisMessages} from './ask-conversation.mjs';
+import {sanitizeConversation, interpretConversation, inspectNarrative, planMessages, synthesisMessages} from './ask-conversation.mjs';
 import { selectExitPool } from './exit-evidence.mjs';
 /**
  * Guardian public demo bridge (P0-8): a small Cloudflare Worker.
@@ -1537,9 +1537,11 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   const compose=async(question,plan,entities,facts,gaps,general=false)=>{
     const synthesisBudget=general||facts.length<=3?14000:18000;
     const draft=await callAskModel(synthesisMessages(question,context,plan,entities,facts,gaps,general),synthesisSchema,'ask_answer',800,synthesisBudget);
-    const answer=validateNarrative(draft,facts,{general});
-    if(draft&&!answer&&modelDiagnostics.at(-1)?.phase==='synthesis')modelDiagnostics.at(-1).status='validation_rejected';
-    return answer;
+    const check=inspectNarrative(draft,facts,{general});
+    if(draft&&!check.answer&&modelDiagnostics.at(-1)?.phase==='synthesis'){
+      Object.assign(modelDiagnostics.at(-1),{status:'validation_rejected',reason:check.reason,paragraph:check.paragraph,...(Number.isInteger(check.count)?{count:check.count}:{})});
+    }
+    return check.answer;
   };
   const resolve=async(subject,chain)=>{
     if(validChatAddress(subject)) {
