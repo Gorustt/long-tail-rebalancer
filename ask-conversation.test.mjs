@@ -89,3 +89,27 @@ test('citation-only text is not an answer',()=>{
 test('noncanonical inline reference is rejected',()=>{
   assert.equal(validateNarrative(inlineDraft('Price USD 10. [F01]'),inlineFacts),null);
 });
+
+const slotFacts=[{text:'Price USD 10. Change -5.24%.',asset:{id:'fixture'},capability:'history',window:'7d'},{text:'Price USD 19.'}];
+const slotDraft=(text,refs=[1])=>({paragraphs:[{text,refs}]});
+test('numeric slot renders exact signed percentage from cited fact',()=>{
+  assert.equal(validateNarrative(slotDraft('Change [N1.2].'),slotFacts),'Change -5.24%. [F1]');
+});
+test('numeric slot cannot access an uncited fact',()=>{
+  assert.equal(validateNarrative(slotDraft('Price [N2.1].'),slotFacts),null);
+});
+test('numeric slot rejects out-of-range numeric index',()=>{
+  assert.equal(validateNarrative(slotDraft('Price [N1.3].'),slotFacts),null);
+});
+test('numeric slot rejects noncanonical index',()=>{
+  assert.equal(validateNarrative(slotDraft('Price [N01.1].'),slotFacts),null);
+});
+test('numeric slot cannot add an unsupported percentage suffix',()=>{
+  assert.equal(validateNarrative(slotDraft('Price [N1.1]%.'),slotFacts),null);
+});
+test('general answer cannot render market numeric slots',()=>{
+  assert.equal(validateNarrative(slotDraft('Price [N1.1].',[]),[],{general:true}),null);
+});
+test('numeric slots do not bypass rejection of unsupported raw numbers',()=>{
+  assert.equal(validateNarrative(slotDraft('Price [N1.1] and 999.'),slotFacts),null);
+});
