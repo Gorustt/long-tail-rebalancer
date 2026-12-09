@@ -224,6 +224,12 @@ test('V3 diagnostics distinguish model failures while keeping verified evidence 
     assert.equal(b.modelDiagnostics[1].status,expected,JSON.stringify(b.modelDiagnostics));
     assert.ok(b.modelDiagnostics.every(x=>Number.isFinite(x.ms)&&x.ms>=0));
     if(fixture==='answer-down')assert.equal(b.modelDiagnostics[1].httpStatus,429);
+    if(fixture==='invent-number'){
+      assert.equal(b.modelDiagnostics[1].reason,'unsupported_numeric_literal');
+      assert.equal(b.modelDiagnostics[1].paragraph,1);
+      assert.equal(b.modelDiagnostics[1].count,1);
+      assert.doesNotMatch(JSON.stringify(b.modelDiagnostics),/99,999,999/);
+    }
     assert.doesNotMatch(JSON.stringify(b.modelDiagnostics),/fixture-key|fixture request failed/);
   }
   mode='planner-down';
