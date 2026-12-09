@@ -9,6 +9,7 @@ if(!process.env.CHAT_API_KEY||!process.env.COINGECKO_API_KEY){
 }
 const originalFetch=globalThis.fetch;
 let calls={gemini:0,coingecko:0}, capped=false;
+const httpStatus={gemini:{},coingecko:{}};
 globalThis.fetch=async(input,init)=>{
   const u=new URL(typeof input==='string'?input:input.url);
   if(u.protocol!=='https:')throw Error('blocked protocol');
@@ -19,7 +20,10 @@ globalThis.fetch=async(input,init)=>{
     if(calls.coingecko>=CG_MAX){capped=true;throw Error('benchmark CoinGecko budget exhausted');}
     calls.coingecko++;
   }else throw Error('blocked provider');
-  return originalFetch(input,init);
+  const provider=u.hostname==='generativelanguage.googleapis.com'?'gemini':'coingecko';
+  const response=await originalFetch(input,{...init,redirect:'error'});
+  httpStatus[provider][response.status]=(httpStatus[provider][response.status]||0)+1;
+  return response;
 };
 const env={
   ASK_V2_PREVIEW:'1',COINGECKO_API_KEY:process.env.COINGECKO_API_KEY,COINGECKO_TIER:'pro',
@@ -41,6 +45,13 @@ const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 try{
   for(let i=0;i<cases.length;i++){
     const c=cases[i],start=Date.now(),prior=state;
+    // If a prior case failed to establish context, do not score a dependent follow-up as a model regression.
+    const requiredPrior=i===1||i===2?[sol]:i===4?['cg:bitcoin']:i===5?['cg:bitcoin','cg:ethereum']:null;
+    if(requiredPrior&&!same(state.assets,requiredPrior)){
+      blocked++;
+      console.log(JSON.stringify({case:i+1,outcome:'BLOCKED',reason:'previous case did not establish the required context'}));
+      continue;
+    }
     let b;
     try{
       const response=await worker.fetch(new Request('https://benchmark.invalid/api/ask-v3',{method:'POST',headers:{'cf-connecting-ip':'live-benchmark'},body:JSON.stringify({question:c.question,context:state})}),env);
@@ -81,5 +92,5 @@ try{
       assets:state.assets,kinds,sourceCount:evidence.length,gapCount:b.gaps?.length||0,ms:Date.now()-start}));
   }
 }finally{globalThis.fetch=originalFetch;}
-console.log(JSON.stringify({benchmark:'ask-v3-live',passed,failed,blocked,total:cases.length,providerCalls:calls,capReached:capped}));
+console.log(JSON.stringify({benchmark:'ask-v3-live',passed,failed,blocked,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
 if(failed||blocked)process.exitCode=1;
