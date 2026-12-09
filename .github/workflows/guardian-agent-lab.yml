@@ -2,7 +2,7 @@ name: Guardian isolated agent lab
 on:
   push:
     branches: [guardian-agent-lab]
-    paths: ['.github/workflows/guardian-agent-lab.yml','agent-lab/coverage-gate.mjs','agent-lab/coverage-gate.test.mjs']
+    paths: ['.github/workflows/guardian-agent-lab.yml','agent-lab/coverage-gate.mjs','agent-lab/coverage-gate.test.mjs','agent-lab/coverage-sdk.test.mjs']
 permissions:
   contents: read
 concurrency:
@@ -11,7 +11,7 @@ concurrency:
 jobs:
   offline-coverage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
         with:
@@ -23,3 +23,9 @@ jobs:
         run: |
           node --check agent-lab/coverage-gate.mjs
           node --test agent-lab/coverage-gate.test.mjs
+      - name: Check SDK integration with offline transport
+        working-directory: agent-lab
+        run: |
+          npm init -y
+          npm install --save-exact --ignore-scripts --no-audit --no-fund ai@6.0.116 @ai-sdk/google@3.0.43
+          node --test coverage-sdk.test.mjs
