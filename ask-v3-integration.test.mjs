@@ -13,7 +13,7 @@ const allow={limit:async()=>({success:true})};
 const env={ASK_V2_PREVIEW:'1',COINGECKO_API_KEY:'fixture-key',COINGECKO_TIER:'pro',CHAT_API_KEY:'fixture-key',CHAT_DAILY_LIMIT:'300',CHAT_LIMITER:allow,CG_LIMITER:allow};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 const plan=(reference,intent,subjects=[],contextRefs=[],window='none',requests)=>({reference,intent,subjects,contextRefs,window,...(requests===undefined?{}:{requests})});
-let nextPlan,mode='ok',lastPlanInput,lastAnswerInput,answerCalls=0,marketReads=[];
+let nextPlan,mode='ok',lastPlanInput,lastAnswerInput,answerCalls=0,marketReads=[],deepDraft={requests:[]},deepCalls=0,lastDeepInput;
 const original=globalThis.fetch;
 globalThis.fetch=async(input,options)=>{
   const u=new URL(input),path=u.pathname.replace(/^\/api\/v3/,'');
@@ -24,6 +24,11 @@ globalThis.fetch=async(input,options)=>{
       lastPlanInput=payload;
       if(mode==='planner-down')return json({},429);
       return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(nextPlan)}}]});
+    }
+    if(type==='ask_deep_plan'){
+      deepCalls++;lastDeepInput=payload;
+      if(mode==='deep-down')return json({},429);
+      return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(deepDraft)}}]});
     }
     assert.equal(type,'ask_answer');
     answerCalls++;
@@ -75,9 +80,9 @@ globalThis.fetch=async(input,options)=>{
 };
 test.after(()=>{globalThis.fetch=original;});
 let state={assets:[],history:[]};
-async function turn(question,draft,{keep=true}={}){
+async function turn(question,draft,{keep=true,researchMode}={}){
   nextPlan=draft;
-  const res=await worker.fetch(new Request('https://preview.invalid/api/ask-v3',{method:'POST',body:JSON.stringify({question,context:state})}),env);
+  const res=await worker.fetch(new Request('https://preview.invalid/api/ask-v3',{method:'POST',body:JSON.stringify({question,context:state,researchMode})}),env);
   assert.equal(res.status,200);
   const b=await res.json();
   assert.equal(typeof b.answer,'string',JSON.stringify(b));
@@ -228,4 +233,65 @@ test('V3 diagnostics distinguish model failures while keeping verified evidence 
   assert.equal(b.modelDiagnostics[0].status,'http_error');
   assert.equal(b.modelDiagnostics.length,1);
   mode='ok';
+});
+
+const snap={kind:'snapshot',window:'none'};
+const risk={kind:'risk',window:'none'};
+const flow={kind:'flow',window:'24h'};
+const baseDeepPlan=()=>plan('active','overview',[],[A],'none',[snap]);
+test('deep research reads initial evidence before expanding verified capabilities',async()=>{
+  state={assets:[A],history:[]};mode='ok';marketReads=[];deepDraft={requests:[risk,flow]};
+  const before=deepCalls;
+  const b=await turn('Research its liquidity, risk and recent selling.',baseDeepPlan(),{researchMode:'deep'});
+  assert.equal(b.answerMode,'grounded-ai',JSON.stringify(b));
+  assert.equal(deepCalls,before+1);
+  assert.ok(lastDeepInput.evidence.length>0);
+  assert.ok(lastDeepInput.evidence.every(f=>f.capability==='snapshot'&&f.asset.mint===A));
+  assert.deepEqual(lastAnswerInput.plan.requests,[snap,risk,flow]);
+  assert.deepEqual(new Set(b.evidence.map(f=>f.capability)),new Set(['snapshot','risk','flow']));
+  assert.equal(b.researchTrace.status,'additional_evidence_collected');
+  assert.equal(b.researchTrace.rounds.length,2);
+  assert.deepEqual(b.modelDiagnostics.map(d=>d.phase),['planner','deep_planner','synthesis']);
+  assert.deepEqual(state.assets,[A]);
+  assert.equal(marketReads.filter(p=>p.endsWith('/tokens/'+A+'/pools')).length,1);
+});
+test('deep research can stop when initial evidence is sufficient',async()=>{
+  state={assets:[A],history:[]};mode='ok';deepDraft={requests:[]};
+  const b=await turn('Research this token.',baseDeepPlan(),{researchMode:'deep'});
+  assert.equal(b.answerMode,'grounded-ai');
+  assert.equal(b.researchTrace.status,'initial_evidence_sufficient');
+  assert.equal(b.researchTrace.rounds.length,1);
+});
+test('deep research rejects invented routes, repeat requests and excess capabilities',async()=>{
+  state={assets:[A],history:[]};mode='ok';
+  for(const draft of [{requests:[snap]},{requests:[{kind:'raw_http',window:'none'}]},{requests:[{...risk,mint:B}]},{requests:[risk,flow,{kind:'history',window:'7d'}]}]){
+    deepDraft=draft;marketReads=[];
+    const b=await turn('Research this token.',baseDeepPlan(),{researchMode:'deep'});
+    assert.equal(b.researchTrace.status,'additional_plan_unavailable');
+    assert.equal(b.modelDiagnostics[1].status,'validation_rejected');
+    assert.equal(b.answerMode,'grounded-ai');
+    assert.equal(b.researchTrace.rounds.length,1);
+    assert.deepEqual(state.assets,[A]);
+    assert.ok(b.evidence.every(f=>f.capability==='snapshot'));
+    assert.ok(!marketReads.some(p=>p.endsWith('/info')||p.endsWith('/trades')));
+  }
+});
+test('deep planner outage preserves initial verified analysis',async()=>{
+  state={assets:[A],history:[]};mode='deep-down';
+  const b=await turn('Research this token.',baseDeepPlan(),{researchMode:'deep'});
+  assert.equal(b.researchTrace.status,'additional_plan_unavailable');
+  assert.equal(b.modelDiagnostics[1].status,'http_error');
+  assert.equal(b.answerMode,'grounded-ai');
+  assert.ok(b.evidence.length>0);
+  assert.deepEqual(state.assets,[A]);
+  mode='ok';
+});
+test('quick chat does not invoke the additional research planner',async()=>{
+  state={assets:[A],history:[]};mode='ok';deepDraft={requests:[risk,flow]};
+  const before=deepCalls;
+  const b=await turn('Research this token.',baseDeepPlan());
+  assert.equal(b.answerMode,'grounded-ai');
+  assert.equal(deepCalls,before);
+  assert.equal(b.researchTrace,undefined);
+  assert.equal(b.modelDiagnostics.length,2);
 });
