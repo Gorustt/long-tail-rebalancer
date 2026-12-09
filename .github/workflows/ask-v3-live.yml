@@ -1,0 +1,37 @@
+name: Ask V3 live benchmark (bounded)
+
+# Runs on creation/change of this file only, not on every development commit.
+# No pull_request trigger, no deployment, no new credentials or billing.
+on:
+  push:
+    branches: [guardian-conversation-v3]
+    paths:
+      - '.github/workflows/ask-v3-live.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guardian-v3-live-benchmark
+  cancel-in-progress: false
+
+jobs:
+  live:
+    if: github.ref == 'refs/heads/guardian-conversation-v3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate benchmark syntax
+        run: node --check scripts/ask-v3-live-benchmark.mjs
+      - name: Bounded live Gemini and CoinGecko smoke benchmark
+        env:
+          CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: node scripts/ask-v3-live-benchmark.mjs
