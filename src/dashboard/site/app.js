@@ -151,7 +151,13 @@
     S.cache[name] = { at: Date.now(), p: p };
     return p;
   }
+  // Only the loopback staging server injects this marker. Production is unchanged.
+  var LOCAL_V3_STAGING=!!document.querySelector('meta[name="guardian-local-staging"][content="1"]');
   function detect() {
+    if(LOCAL_V3_STAGING){
+      S.mode='snapshot';S.base='snapshot/';
+      return fetchJSON('snapshot/meta.json',6000).then(function(m){S.meta=m;},function(){S.mode='offline';});
+    }
     var pages = /\.github\.io$/.test(location.hostname) || location.protocol === 'file:';
     var live = pages ? Promise.reject(new Error('pages')) : fetchJSON('/api/status', 5000);
     return live.then(function () { S.mode = 'live'; return fetchJSON(RAW + 'meta.json', 6000).then(function (m) { S.meta = m; }, function () { /* optional */ }); }, function () {
@@ -161,6 +167,9 @@
     });
   }
   function bridgeHealth() {
+    if(LOCAL_V3_STAGING)return fetchJSON('/api/health',5000).then(function(h){
+      S.bridge=h&&h.ok?{ok:true,chat:h.chat===true,coingecko:h.coingecko===true,local:true}:null;
+    },function(){S.bridge=null;});
     if (S.mode === 'live') { S.bridge = { ok: true, chat: true, coingecko: false, local: true }; return Promise.resolve(); }
     if (!API) return Promise.resolve();
     return fetchJSON(API + '/api/health', 5000).then(function (h) { S.bridge = h && h.ok ? h : null; }, function () { S.bridge = null; });
@@ -2166,6 +2175,7 @@
   function start() {
     bind(); fit();
     detect().then(function () {
+      if(LOCAL_V3_STAGING)return bridgeHealth().then(function(){return load();});
       bridgeHealth();
       if (S.mode === 'offline') { header(); $('thread').insertAdjacentHTML('beforeend', '<p class="foot">No data source reached. Run the server locally (README) or try again later.</p>'); return; }
       return load();
