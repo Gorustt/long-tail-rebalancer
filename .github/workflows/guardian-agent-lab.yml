@@ -1,0 +1,29 @@
+name: Guardian isolated agent lab
+on:
+  push:
+    branches: [guardian-agent-lab]
+    paths: ['.github/workflows/guardian-agent-lab.yml']
+permissions:
+  contents: read
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve and install exact experimental SDK versions
+        working-directory: agent-lab
+        run: |
+          npm init -y
+          npm install --save-exact --ignore-scripts --no-audit --no-fund ai@6.0.116 @ai-sdk/google@3.0.43
+          npm ls ai @ai-sdk/google
+          node --check e01-e02.mjs
+          node --input-type=module -e "import {ToolLoopAgent,tool,jsonSchema,stepCountIs} from 'ai'; import {createGoogleGenerativeAI} from '@ai-sdk/google'; for(const f of [ToolLoopAgent,tool,jsonSchema,stepCountIs,createGoogleGenerativeAI]) if(typeof f!=='function') throw Error('SDK interface mismatch')"
+      - name: Run two bounded synthetic tasks using existing Gemini key
+        working-directory: agent-lab
+        env:
+          CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
+        run: node e01-e02.mjs
