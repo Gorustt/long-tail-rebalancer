@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sanitizeConversation,interpretConversation,validateNarrative,synthesisCoverage,synthesisMessages,numberSlots,numbers} from './worker/ask-conversation.mjs';
+import {sanitizeConversation,interpretConversation,validateNarrative,synthesisCoverage,synthesisMessages,numberSlots,numbers,temporalLiterals} from './worker/ask-conversation.mjs';
 const cases=[
 ["Claudia sell-pressure follow-up binds exact prior mint",()=>{const mint="So11111111111111111111111111111111111111112";const x=interpretConversation("Bagaimana tekanan jualnya?",{assets:[mint]},{reference:"active",intent:"movement",subjects:[],contextRefs:[mint],window:null});return x?.subjects[0]===mint&&x.intent==="movement"}],
 ["Indonesian slang entry follow-up on any asset",()=>interpretConversation("kalo gw masuk sekarang worth gak bro",{assets:["cg:arbitrary-token"]},{reference:"active",intent:"entry",subjects:[],contextRefs:["cg:arbitrary-token"],window:null})?.intent==="entry"],
@@ -159,4 +159,28 @@ test('synthesis uses current language and explicit scope/metric comparison instr
   assert.match(messages[0].content,/actual observed sample coverage/);
   assert.deepEqual(JSON.parse(messages[1].content).evidence[0].numberSlots[0],{slot:'[N1.1]',value:'$5.67'});
   assert.match(synthesisMessages('Explain it',ctx,{},[],[],[],true)[0].content,/language of the CURRENT question/);
+});
+
+const timedFacts=[
+  {text:'Sample (01:00–01:07 UTC): 139 buys, 161 sells.'},
+  {text:'Holder snapshot 2026-12-09T01:05:31.000Z: 59.2091%.'}
+];
+test('rejects recombined clock endpoints despite individually supported digits',()=>{
+  assert.equal(validateNarrative(slotDraft('Sample from 01:00 to 07:07 UTC.'),timedFacts),null);
+  assert.equal(validateNarrative(slotDraft('Sample from 01:07 to 01:00 UTC.'),timedFacts),null);
+  assert.equal(validateNarrative(slotDraft('Sample from 01:00 to 01:07 UTC.'),timedFacts),'Sample from 01:00 to 01:07 UTC. [F1]');
+});
+test('temporal slots preserve entire range and ISO timestamp including UTC',()=>{
+  assert.deepEqual(temporalLiterals(timedFacts[0].text),['01:00–01:07 UTC']);
+  assert.equal(validateNarrative(slotDraft('Sample [T1.1].'),timedFacts),'Sample 01:00–01:07 UTC. [F1]');
+  assert.equal(validateNarrative(slotDraft('Snapshot [T2.1].',[2]),timedFacts),'Snapshot 2026-12-09T01:05:31.000Z. [F2]');
+  assert.equal(validateNarrative(slotDraft('Snapshot 2026-12-09T01:05:31.000.',[2]),timedFacts),null);
+  assert.equal(validateNarrative(slotDraft('Sample [T2.1].'),timedFacts),null);
+  assert.equal(validateNarrative(slotDraft('Sample [T1.2].'),timedFacts),null);
+  assert.equal(validateNarrative(slotDraft('Sample [T01.1].'),timedFacts),null);
+});
+test('synthesis exposes complete temporal literals while preserving numeric slot indices',()=>{
+  const msg=synthesisMessages('What did the sample show?',{history:[]},{},[],timedFacts,[],false);
+  assert.deepEqual(JSON.parse(msg[1].content).evidence[0].timeSlots,[{slot:'[T1.1]',value:'01:00–01:07 UTC'}]);
+  assert.deepEqual(JSON.parse(msg[1].content).evidence[1].timeSlots,[{slot:'[T2.1]',value:'2026-12-09T01:05:31.000Z'}]);
 });
