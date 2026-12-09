@@ -1,0 +1,40 @@
+name: Ask V3 browser smoke
+
+on:
+  push:
+    branches: [guardian-conversation-v3]
+    paths:
+      - '.github/workflows/ask-v3-browser.yml'
+      - 'scripts/ask-v3-browser-smoke.mjs'
+      - 'scripts/ask-v3-local-staging.mjs'
+      - 'src/dashboard/site/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ask-v3-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chromium:
+    if: github.ref == 'refs/heads/guardian-conversation-v3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install isolated test-only Chromium tooling
+        run: |
+          npm install --prefix "$RUNNER_TEMP/guardian-browser" --ignore-scripts --no-audit --no-fund playwright@1.56.1
+          "$RUNNER_TEMP/guardian-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Desktop and mobile staging smoke (fixture responses, no secrets)
+        run: |
+          export GUARDIAN_PLAYWRIGHT_MODULE="$RUNNER_TEMP/guardian-browser/node_modules/playwright/index.mjs"
+          node --check scripts/ask-v3-browser-smoke.mjs
+          node scripts/ask-v3-browser-smoke.mjs
