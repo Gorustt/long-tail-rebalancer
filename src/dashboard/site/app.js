@@ -1347,10 +1347,28 @@
   }
   // V3 keeps context in this tab. The Worker re-verifies every selected asset.
   var ASK_V3_STATE = {assets:[],history:[],at:0,pending:null};
+  var ASK_V3_MODE='quick';
+  function bindResearchMode(){
+    if(new URLSearchParams(location.search).get('ask')!=='v3')return;
+    var form=$('ask');
+    if(!form||$('research-mode'))return;
+    var panel=document.createElement('div');
+    panel.id='research-mode';panel.className='research-mode';
+    panel.setAttribute('role','group');panel.setAttribute('aria-label','Research mode');
+    panel.innerHTML='<button type="button" data-research-mode="quick" aria-pressed="true">Quick</button><button type="button" data-research-mode="deep" aria-pressed="false">Deep Research</button><span class="foot" aria-live="polite">Fast evidence-based answers</span>';
+    form.insertAdjacentElement('afterend',panel);
+    panel.addEventListener('click',function(e){
+      var button=e.target.closest('[data-research-mode]');
+      if(!button||ASK_PENDING)return;
+      ASK_V3_MODE=button.getAttribute('data-research-mode')==='deep'?'deep':'quick';
+      panel.querySelectorAll('[data-research-mode]').forEach(function(b){b.setAttribute('aria-pressed',String(b===button));});
+      panel.querySelector('.foot').textContent=ASK_V3_MODE==='deep'?'Up to two evidence-driven research rounds':'Fast evidence-based answers';
+    });
+  }
   async function askAiConversation(q) {
     var state=ASK_V3_STATE, now=Date.now();
     if(now-state.at>30*60*1000) state=ASK_V3_STATE={assets:[],history:[],at:0,pending:null};
-    var history=state.history.slice(-6), assets=state.assets.slice(0,2), question=q;
+    var history=state.history.slice(-6), assets=state.assets.slice(0,2), question=q, researchMode=ASK_V3_MODE;
     if(state.pending) {
       var rank=/^(?:pilih\s+|select\s+)?([1-5])(?:[.:]\s*.*)?$/i.exec(q.trim());
       var chosen=rank?state.pending.choices[Number(rank[1])-1]:state.pending.choices.find(function(c){return c.question===q;});
@@ -1358,7 +1376,7 @@
     }
     try {
       var response=await fetch((S.bridge.local ? '' : API)+'/api/ask-v3',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({question:question,context:{assets:assets,history:history}}),signal:AbortSignal.timeout(45000)});
+        body:JSON.stringify({question:question,context:{assets:assets,history:history},researchMode:researchMode}),signal:AbortSignal.timeout(45000)});
       var b=await response.json();
       if(response.status===429) return '<p>Too many requests. Try again in a minute.</p>';
       if(!response.ok||typeof b.answer!=='string') throw Error('Ask V3 unavailable');
@@ -1375,6 +1393,13 @@
         if(Array.isArray(b.gaps)&&b.gaps.length) html+='<p class="foot">Data gaps: '+esc(b.gaps.join('; '))+'</p>';
       }
       if(b.answerMode==='evidence-fallback') html+='<p class="foot">AI synthesis unavailable · verified evidence only</p>';
+      if(researchMode==='deep'&&b.researchTrace&&Array.isArray(b.researchTrace.rounds)){
+        var trace=b.researchTrace;
+        var statuses={additional_evidence_collected:'Additional evidence collected',initial_evidence_sufficient:'Initial evidence sufficient',additional_plan_unavailable:'Additional planner unavailable',additional_data_unavailable:'Additional data unavailable',deadline_skipped:'Additional round skipped due to time limit',no_additional_options:'No additional eligible research',not_started:'No asset research required or started'};
+        html+='<details class="brief-evidence"><summary>Deep Research · '+esc(String(trace.rounds.length))+' research round(s)</summary><p class="foot">'+esc(statuses[trace.status]||'Research status unavailable')+'</p>'+trace.rounds.slice(0,2).map(function(round,i){
+          return '<p>Round '+(i+1)+': '+esc((Array.isArray(round.requests)?round.requests:[]).map(function(r){return String(r.kind)+(r.window==='none'?'':' · '+String(r.window));}).join(', '))+' · '+esc(String(round.factCount))+' facts · '+esc(String(round.gapCount))+' gaps</p>';
+        }).join('')+'</details>';
+      }
       return html;
     } catch(e) { return '<p>Ask V3 could not fetch an answer. No conclusion was made; your previous context is retained.</p>'; }
   }
@@ -1417,7 +1442,7 @@
     if (trendShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Saved CoinGecko trends'], trendAnswer(false), 'gen', false); return; }
     if (activityShortcut) { LAST = null; LAST_MOVE = null; LAST_MARKET = null; LAST_MARKET_PAIR = null; LAST_POOL_HOURS = null; LAST_EXIT = null; say(['Guardian practice activity'], activityAnswer(false), 'agent', false); return; }
     if (S.bridge && S.bridge.chat && new URLSearchParams(location.search).get('ask') === 'v3') {
-      say(['Understand conversation','Verify assets','Research and synthesize'], askAiConversation(q), null, false);
+      say(ASK_V3_MODE==='deep'?['Understand conversation','Verify assets','Initial research','Evaluate further evidence','Synthesize']:['Understand conversation','Verify assets','Research and synthesize'], askAiConversation(q), null, false);
       return;
     }
     if (S.bridge && S.bridge.chat && new URLSearchParams(location.search).get('ask') === 'v2') {
@@ -2015,6 +2040,7 @@
     document.documentElement.style.setProperty('--chrome', h + 'px');
   }
   function bind() {
+    bindResearchMode();
     $('tabs').addEventListener('click', function (e) { var b = e.target.closest('[data-v]'); if (b) go(b.getAttribute('data-v')); });
     $('ask').addEventListener('submit', function (e) { e.preventDefault(); if (ASK_PENDING) return; var v = $('q').value; $('q').value = ''; ask(v); });
     $('twin').addEventListener('click', function (e) {
