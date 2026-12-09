@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sanitizeConversation,interpretConversation,validateNarrative,synthesisCoverage,synthesisMessages} from './worker/ask-conversation.mjs';
+import {sanitizeConversation,interpretConversation,validateNarrative,synthesisCoverage,synthesisMessages,numberSlots,numbers} from './worker/ask-conversation.mjs';
 const cases=[
 ["Claudia sell-pressure follow-up binds exact prior mint",()=>{const mint="So11111111111111111111111111111111111111112";const x=interpretConversation("Bagaimana tekanan jualnya?",{assets:[mint]},{reference:"active",intent:"movement",subjects:[],contextRefs:[mint],window:null});return x?.subjects[0]===mint&&x.intent==="movement"}],
 ["Indonesian slang entry follow-up on any asset",()=>interpretConversation("kalo gw masuk sekarang worth gak bro",{assets:["cg:arbitrary-token"]},{reference:"active",intent:"entry",subjects:[],contextRefs:["cg:arbitrary-token"],window:null})?.intent==="entry"],
@@ -140,4 +140,23 @@ test('coverage preserves verified mint identity and excludes ungrouped facts',()
   assert.deepEqual(synthesisCoverage([{text:'Ungrouped'},{asset:{mint,id:'solana'},capability:'flow',window:'24h',text:'Pool activity'}]),[
     {asset:'solana:'+mint,capability:'flow',window:'24h',eligibleRefs:[2]}
   ]);
+});
+
+test('monetary slots preserve the source dollar marker without changing numeric validation',()=>{
+  const facts=[{text:'Price $5.67. Cap $2.54B. Volume $145.42M. Change -2.16%.'}];
+  assert.deepEqual(numberSlots(facts[0].text),['$5.67','$2.54B','$145.42M','-2.16%']);
+  assert.deepEqual(numbers(facts[0].text),['5.67','2.54B','145.42M','-2.16%']);
+  assert.equal(validateNarrative(slotDraft('Price [N1.1], cap [N1.2].'),facts),'Price $5.67, cap $2.54B. [F1]');
+  assert.equal(validateNarrative(slotDraft('Price $[N1.1].'),facts),null);
+  assert.equal(validateNarrative(slotDraft('Price [N1.1] and $99.'),facts),null);
+});
+test('synthesis uses current language and explicit scope/metric comparison instructions',()=>{
+  const facts=[{text:'Harga $5.67. Sampel 24h.',asset:{id:'fixture'},capability:'snapshot',window:'none'}];
+  const ctx={history:[{role:'assistant',content:'Bahasa Indonesia'}]};
+  const messages=synthesisMessages('Compare the prices',ctx,{},[],facts,[],false);
+  assert.match(messages[0].content,/language of the CURRENT question/);
+  assert.match(messages[0].content,/distinguish unit price from total valuation/);
+  assert.match(messages[0].content,/actual observed sample coverage/);
+  assert.deepEqual(JSON.parse(messages[1].content).evidence[0].numberSlots[0],{slot:'[N1.1]',value:'$5.67'});
+  assert.match(synthesisMessages('Explain it',ctx,{},[],[],[],true)[0].content,/language of the CURRENT question/);
 });
