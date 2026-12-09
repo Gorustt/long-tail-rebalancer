@@ -76,7 +76,7 @@ const env={
   CHAT_DAILY_LIMIT:String(CHAT_MAX)
 };
 const sol='So11111111111111111111111111111111111111112';
-const cases=[
+const baselineCases=[
   {question:'Give me a quick snapshot of '+sol,assets:[sol],kinds:['snapshot']},
   {question:'Kalau banyak yang keluar, apakah tekanan jualnya kelihatan?',assets:[sol],kinds:['flow']},
   {question:'Kalau masuk sekarang, apa saja yang harus gue pertimbangkan dari harga dan risikonya?',assets:[sol],kinds:['snapshot','risk']},
@@ -84,13 +84,28 @@ const cases=[
   {question:'And compare it with cg:ethereum on price and market cap.',assets:['cg:bitcoin','cg:ethereum'],kinds:['snapshot']},
   {question:'Explain slippage in plain English.',assets:['cg:bitcoin','cg:ethereum'],general:true}
 ];
-let state={assets:[],history:[]},passed=0,failed=0,blocked=0;
+const bonk='DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263';
+const heldOutCases=[
+  {question:'Give me a quick market overview of Dogecoin.',assets:['cg:dogecoin'],kinds:['snapshot'],reset:true,allowAmbiguity:true},
+  {question:'Has it been gaining or losing over the last week?',assets:['cg:dogecoin'],prior:['cg:dogecoin'],kinds:['history'],window:'7d'},
+  {question:'Compare that with cg:litecoin in market cap and price.',assets:['cg:dogecoin','cg:litecoin'],prior:['cg:dogecoin'],kinds:['snapshot']},
+  {question:'Cek token BONK di Solana, terutama likuiditasnya.',assets:[bonk],kinds:['snapshot'],reset:true,allowAmbiguity:true},
+  {question:'Kalau yang jual makin banyak, data mana yang mendukung itu?',assets:[bonk],prior:[bonk],kinds:['flow']},
+  {question:'Explain impermanent loss without using current token prices.',general:true,retainAny:true}
+];
+const suite=process.env.ASK_BENCHMARK_SUITE||'baseline';
+if(!['baseline','held-out'].includes(suite))throw Error('Unknown benchmark suite');
+if(!canonicalRef(bonk))throw Error('Invalid expected BONK mint');
+const cases=suite==='held-out'?heldOutCases:baselineCases;
+let state={assets:[],history:[]},passed=0,failed=0,blocked=0,review=0;
 const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 try{
   for(let i=0;i<cases.length;i++){
-    const c=cases[i],start=Date.now(),prior=state;
+    const c=cases[i],start=Date.now();
+    if(c.reset)state={assets:[],history:[]};
+    const prior=state,cgBefore=calls.coingecko;
     // If a prior case failed to establish context, do not score a dependent follow-up as a model regression.
-    const requiredPrior=i===1||i===2?[sol]:i===4?['cg:bitcoin']:i===5?['cg:bitcoin','cg:ethereum']:null;
+    const requiredPrior=suite==='held-out'?c.prior:(i===1||i===2?[sol]:i===4?['cg:bitcoin']:i===5?['cg:bitcoin','cg:ethereum']:null);
     if(requiredPrior&&!same(state.assets,requiredPrior)){
       blocked++;
       console.log(JSON.stringify({case:i+1,outcome:'BLOCKED',reason:'previous case did not establish the required context'}));
@@ -112,7 +127,7 @@ try{
     state.history=prior.history.concat([{role:'user',content:c.question},{role:'assistant',content:String(b.answer||'').slice(0,900)}]).slice(-6);
     const evidence=Array.isArray(b.evidence)?b.evidence:[];
     const kinds=[...new Set(evidence.map(f=>f.capability).filter(Boolean))];
-    const expectedIdentity=same(state.assets,c.assets);
+    const expectedIdentity=same(state.assets,c.retainAny?prior.assets:c.assets);
     const validSources=evidence.every(f=>{
       try{
         const u=new URL(f.source.url);
@@ -120,12 +135,17 @@ try{
           &&Number.isFinite(Date.parse(f.source.retrievedAt))&&Boolean(f.asset);
       }catch{return false;}
     });
-    const coverage=(c.kinds||[]).every(k=>kinds.includes(k))&&(!c.oneOf||c.oneOf.some(k=>kinds.includes(k)));
+    const coverage=(c.kinds||[]).every(k=>kinds.includes(k))&&(!c.oneOf||c.oneOf.some(k=>kinds.includes(k)))&&
+      (!c.window||evidence.some(f=>f.capability==='history'&&f.window===c.window))&&
+      (c.general||state.assets.every(ref=>evidence.some(f=>(f.asset?.mint||'cg:'+f.asset?.id)===ref)));
     let outcome,reason;
     if(['context_unavailable','unavailable','no_data'].includes(b.status)||b.answerMode==='unavailable'||capped){
       outcome='BLOCKED';reason='provider data/planner unavailable or benchmark budget reached';blocked++;
+    }else if(c.allowAmbiguity&&b.status==='ambiguous'&&Array.isArray(b.candidates)&&b.candidates.length>=2&&
+      b.candidates.some(row=>c.assets.includes(row.mint||'cg:'+row.id))){
+      outcome='REVIEW';reason='intended identity among candidates; verify whether clarification was warranted';review++;
     }else{
-      const good=c.general?b.answerMode==='general-ai'&&expectedIdentity&&evidence.length===0:
+      const good=c.general?b.answerMode==='general-ai'&&expectedIdentity&&evidence.length===0&&calls.coingecko===cgBefore:
         b.answerMode==='grounded-ai'&&expectedIdentity&&coverage&&validSources&&evidence.length>0;
       outcome=good?'PASS':'FAIL';
       reason=good?'expected identity, answer mode and evidence checks satisfied':'identity, answer mode, or requested capability not satisfied';
@@ -133,8 +153,10 @@ try{
     }
     // These are public-asset benchmark prompts only. Do not print raw requests, headers, keys or answers.
     console.log(JSON.stringify({case:i+1,question:c.question,outcome,reason,status:b.status,answerMode:b.answerMode,
-      assets:state.assets,kinds,sourceCount:evidence.length,gapCount:b.gaps?.length||0,modelDiagnostics:b.modelDiagnostics,ms:Date.now()-start}));
+      assets:state.assets,kinds,windows:[...new Set(evidence.map(f=>f.window))],sourceCount:evidence.length,gapCount:b.gaps?.length||0,
+      candidateRefs:outcome==='REVIEW'?b.candidates.slice(0,5).map(row=>row.mint||'cg:'+row.id):undefined,
+      modelDiagnostics:b.modelDiagnostics,ms:Date.now()-start}));
   }
 }finally{globalThis.fetch=originalFetch;}
-console.log(JSON.stringify({benchmark:'ask-v3-live',passed,failed,blocked,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
-if(failed||blocked)process.exitCode=1;
+console.log(JSON.stringify({benchmark:'ask-v3-live',suite,passed,failed,blocked,review,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
+if(failed||blocked||review)process.exitCode=1;
