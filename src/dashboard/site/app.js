@@ -1302,7 +1302,7 @@
     }
     return {q:question};
   }
-  function renderAskPreview(b, choices) {
+  function renderAskPreview(b, choices, skipSources) {
     var lines = String(b.answer || '').split('\n');
     var result = '<p class="lead">' + esc(lines.shift()) + '</p>' + lines.filter(Boolean).map(function (x) {
       return '<p>' + esc(x) + '</p>';
@@ -1318,7 +1318,7 @@
         return '<button type="button" class="lnk" data-q="' + esc(item.question) + '">' + esc(item.label) + '</button>';
       }).join('') + '</div>';
     }
-    if (Array.isArray(b.evidence) && b.evidence.length) {
+    if (!skipSources && Array.isArray(b.evidence) && b.evidence.length) {
       var src = [...new Map(b.evidence.map(function (f) { return [f.source.endpoint, f.source]; })).values()];
       result += '<details class="brief-evidence"><summary>CoinGecko sources</summary><ul>' + src.map(function (f) {
         var href = /^https:\/\/www\.(coingecko\.com|geckoterminal\.com)\//.test(f.url) ? f.url : 'https://www.coingecko.com/en/api';
@@ -1365,6 +1365,23 @@
       panel.querySelector('.foot').textContent=ASK_V3_MODE==='deep'?'Up to two evidence-driven research rounds':'Fast evidence-based answers';
     });
   }
+  // V3 citations map to individual facts, not deduplicated endpoint rows.
+  // All model/provider strings remain escaped, and links are allowlisted.
+  function renderV3Evidence(b) {
+    var facts=Array.isArray(b.evidence)?b.evidence:[];
+    if(!facts.length)return '';
+    var html='<details class="brief-evidence"><summary>Verified facts &amp; sources</summary><ol>';
+    html+=facts.map(function(f,i){
+      f=f||{};
+      var source=f.source||{}, href=String(source.url||'');
+      var endpoint=esc(source.endpoint||'CoinGecko source');
+      var link=/^https:\/\/www\.(coingecko\.com|geckoterminal\.com)\//.test(href)?
+        '<a target="_blank" rel="noopener noreferrer" href="'+esc(href)+'">'+endpoint+'</a>':endpoint;
+      return '<li><strong>F'+(i+1)+'</strong> '+esc(f.text||'')+
+        '<div class="foot">'+link+' · '+(source.cached?'Cache read ':'Retrieved ')+esc(source.retrievedAt||'time unavailable')+'</div></li>';
+    }).join('');
+    return html+'</ol></details>';
+  }
   async function askAiConversation(q) {
     var state=ASK_V3_STATE, now=Date.now();
     if(now-state.at>30*60*1000) state=ASK_V3_STATE={assets:[],history:[],at:0,pending:null};
@@ -1385,13 +1402,8 @@
       if(b.contextAction==='set') nextAssets=(b.receipt.entities||[]).slice(0,2).map(askReference).filter(Boolean);
       ASK_V3_STATE={assets:nextAssets,at:Date.now(),pending:choices.length?{choices:choices,assets:assets}:null,
         history:history.concat([{role:'user',content:question.slice(0,500)},{role:'assistant',content:b.answer.slice(0,900)}]).slice(-6)};
-      var html=renderAskPreview(b,choices);
-      if(b.answerMode==='grounded-ai'&&Array.isArray(b.evidence)) {
-        html+='<details class="brief-evidence"><summary>Verified facts</summary><ol>'+b.evidence.map(function(f,i){
-          return '<li><strong>F'+(i+1)+'</strong> '+esc(f.text)+'</li>';
-        }).join('')+'</ol></details>';
-        if(Array.isArray(b.gaps)&&b.gaps.length) html+='<p class="foot">Data gaps: '+esc(b.gaps.join('; '))+'</p>';
-      }
+      var html=renderAskPreview(b,choices,true)+renderV3Evidence(b);
+      if(Array.isArray(b.gaps)&&b.gaps.length) html+='<p class="foot">Data gaps: '+esc(b.gaps.join('; '))+'</p>';
       if(b.answerMode==='evidence-fallback') html+='<p class="foot">AI synthesis unavailable · verified evidence only</p>';
       if(researchMode==='deep'&&b.researchTrace&&Array.isArray(b.researchTrace.rounds)){
         var trace=b.researchTrace;
