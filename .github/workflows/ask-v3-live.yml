@@ -2,7 +2,7 @@ name: Ask V3 live benchmark (bounded)
 
 # Runs on creation/change of this file only, not on every development commit.
 # No pull_request trigger, no deployment, no new credentials or billing.
-# Run 7: held-out regression after exact numeric grounding and gap citation improvements (03b9cbd).
+# Run 8: first live Deep Research benchmark (56764e2).
 on:
   push:
     branches: [guardian-conversation-v3]
@@ -33,7 +33,7 @@ jobs:
         run: node --check scripts/ask-v3-live-benchmark.mjs
       - name: Bounded live Gemini and CoinGecko smoke benchmark
         env:
-          ASK_BENCHMARK_SUITE: held-out
+          ASK_BENCHMARK_SUITE: deep
           CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: node scripts/ask-v3-live-benchmark.mjs
