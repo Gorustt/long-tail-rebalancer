@@ -1,6 +1,7 @@
 // Real-provider smoke benchmark; no trading, deployment, or secret output.
 // Runs the isolated Worker implementation in Node with existing approved API keys.
 import worker from '../worker/guardian-api.mjs';
+import { semanticReviewPacket } from './ask-v3-semantic-review.mjs';
 import { canonicalRef, literalSubject, interpretConversation, validateNarrative, numbers } from '../worker/ask-conversation.mjs';
 import { evidenceKinds, evidenceRequests, validateDeepRequests } from '../worker/ask-evidence-plan.mjs';
 
@@ -112,10 +113,17 @@ const reliabilityCases=[
   {question:'Balik ke aset yang tadi, bagaimana perubahan harganya selama sebulan terakhir?',assets:['cg:cardano'],prior:['cg:cardano'],kinds:['history'],window:'30d'},
   {question:'Now switch to cg:chainlink and tell me its current price.',assets:['cg:chainlink'],oneOf:['spot','snapshot']}
 ];
+// Fixed public cases, not user traffic; qualitative review is separate from structural PASS.
+const semanticCases=[
+  {question:'Give me a quick liquidity and price snapshot of '+sol,assets:[sol],kinds:['snapshot'],reset:true},
+  {question:'What do the recent swaps and holder risks actually tell us, and what cannot be concluded?',assets:[sol],prior:[sol],kinds:['flow','risk']},
+  {question:'Compare cg:avalanche-2 and cg:chainlink by market cap and current price. Do not confuse unit price with overall valuation.',assets:['cg:avalanche-2','cg:chainlink'],kinds:['snapshot']},
+  {question:'Jelaskan kenapa likuiditas pool tidak menjamin posisi besar bisa dijual pada harga layar.',general:true,retainAny:true}
+];
 const suite=process.env.ASK_BENCHMARK_SUITE||'baseline';
-if(!['baseline','held-out','deep','reliability'].includes(suite))throw Error('Unknown benchmark suite');
+if(!['baseline','held-out','deep','reliability','semantic'].includes(suite))throw Error('Unknown benchmark suite');
 if(!canonicalRef(bonk))throw Error('Invalid expected BONK mint');
-const cases=suite==='reliability'?reliabilityCases:suite==='deep'?deepCases:suite==='held-out'?heldOutCases:baselineCases;
+const cases=suite==='semantic'?semanticCases:suite==='reliability'?reliabilityCases:suite==='deep'?deepCases:suite==='held-out'?heldOutCases:baselineCases;
 let state={assets:[],history:[]},passed=0,failed=0,blocked=0,review=0;
 const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 try{
@@ -178,11 +186,15 @@ try{
       reason=good?'expected identity, answer mode and evidence checks satisfied':'identity, answer mode, or requested capability not satisfied';
       if(good)passed++;else failed++;
     }
-    // These are public-asset benchmark prompts only. Do not print raw requests, headers, keys or answers.
+    // Never print raw requests, headers, credentials or provider output.
     console.log(JSON.stringify({case:i+1,question:c.question,outcome,reason,status:b.status,answerMode:b.answerMode,
       assets:state.assets,kinds,windows:[...new Set(evidence.map(f=>f.window))],sourceCount:evidence.length,gapCount:b.gaps?.length||0,
       candidateRefs:outcome==='REVIEW'?b.candidates.slice(0,5).map(row=>row.mint||'cg:'+row.id):undefined,
       modelDiagnostics:b.modelDiagnostics,researchTrace:b.researchTrace,providerCalls:{gemini:calls.gemini-geminiBefore,coingecko:calls.coingecko-cgBefore},ms:Date.now()-start}));
+    if(suite==='semantic'){
+      const packet=semanticReviewPacket(b,[env.CHAT_API_KEY,env.COINGECKO_API_KEY]);
+      console.log(JSON.stringify({semanticReview:i+1,reviewPacket:packet,reviewStatus:packet?'manual_review_required':'withheld'}));
+    }
   }
 }finally{globalThis.fetch=originalFetch;}
 console.log(JSON.stringify({benchmark:'ask-v3-live',suite,passed,failed,blocked,review,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
