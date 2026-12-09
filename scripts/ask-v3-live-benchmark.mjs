@@ -103,17 +103,26 @@ const deepCases=[
   {question:'Research cg:litecoin. Consider both its current market position and recent price history.',assets:['cg:litecoin'],kinds:['snapshot','history'],deep:true,reset:true},
   {question:'Explain what a liquidity pool is in simple terms without current prices.',general:true,retainAny:true,deep:true}
 ];
+// Independent conceptual/market context switches. Five turns leave two
+// additional Gemini calls within the existing hard cap for transient recovery.
+const reliabilityCases=[
+  {question:'Kenapa market cap berbeda dengan jumlah uang yang benar-benar masuk ke sebuah aset?',general:true,retainAny:true,reset:true},
+  {question:'Give me a market snapshot of cg:cardano, including market cap.',assets:['cg:cardano'],kinds:['snapshot']},
+  {question:'Before we go further, explain the difference between circulating and total supply in plain language.',general:true,retainAny:true,prior:['cg:cardano']},
+  {question:'Balik ke aset yang tadi, bagaimana perubahan harganya selama sebulan terakhir?',assets:['cg:cardano'],prior:['cg:cardano'],kinds:['history'],window:'30d'},
+  {question:'Now switch to cg:chainlink and tell me its current price.',assets:['cg:chainlink'],oneOf:['spot','snapshot']}
+];
 const suite=process.env.ASK_BENCHMARK_SUITE||'baseline';
-if(!['baseline','held-out','deep'].includes(suite))throw Error('Unknown benchmark suite');
+if(!['baseline','held-out','deep','reliability'].includes(suite))throw Error('Unknown benchmark suite');
 if(!canonicalRef(bonk))throw Error('Invalid expected BONK mint');
-const cases=suite==='deep'?deepCases:suite==='held-out'?heldOutCases:baselineCases;
+const cases=suite==='reliability'?reliabilityCases:suite==='deep'?deepCases:suite==='held-out'?heldOutCases:baselineCases;
 let state={assets:[],history:[]},passed=0,failed=0,blocked=0,review=0;
 const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 try{
   for(let i=0;i<cases.length;i++){
     const c=cases[i],start=Date.now();
     if(c.reset)state={assets:[],history:[]};
-    const prior=state,cgBefore=calls.coingecko;
+    const prior=state,cgBefore=calls.coingecko,geminiBefore=calls.gemini;
     // If a prior case failed to establish context, do not score a dependent follow-up as a model regression.
     const requiredPrior=suite!=='baseline'?c.prior:(i===1||i===2?[sol]:i===4?['cg:bitcoin']:i===5?['cg:bitcoin','cg:ethereum']:null);
     if(requiredPrior&&!same(state.assets,requiredPrior)){
@@ -173,7 +182,7 @@ try{
     console.log(JSON.stringify({case:i+1,question:c.question,outcome,reason,status:b.status,answerMode:b.answerMode,
       assets:state.assets,kinds,windows:[...new Set(evidence.map(f=>f.window))],sourceCount:evidence.length,gapCount:b.gaps?.length||0,
       candidateRefs:outcome==='REVIEW'?b.candidates.slice(0,5).map(row=>row.mint||'cg:'+row.id):undefined,
-      modelDiagnostics:b.modelDiagnostics,researchTrace:b.researchTrace,ms:Date.now()-start}));
+      modelDiagnostics:b.modelDiagnostics,researchTrace:b.researchTrace,providerCalls:{gemini:calls.gemini-geminiBefore,coingecko:calls.coingecko-cgBefore},ms:Date.now()-start}));
   }
 }finally{globalThis.fetch=originalFetch;}
 console.log(JSON.stringify({benchmark:'ask-v3-live',suite,passed,failed,blocked,review,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
