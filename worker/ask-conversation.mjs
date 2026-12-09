@@ -91,14 +91,21 @@ export function validateNarrative(draft,facts,{general=false}={}) {
   const lines=[],covered=new Set();
   const required=new Set(facts.map(evidenceGroup).filter(Boolean));
   for(const p of draft.paragraphs){
-    if(typeof p?.text!=="string"||!p.text.trim()||p.text.length>600||/[\u0000-\u001f]|https?:\/\/|\[F\d+\]/i.test(p.text)||!Array.isArray(p.refs))return null;
+    if(typeof p?.text!=="string"||!p.text.trim()||p.text.length>600||/[\u0000-\u001f]|https?:\/\//i.test(p.text)||!Array.isArray(p.refs))return null;
     const refs=[...new Set(p.refs)];
     if(refs.length>6||refs.some(i=>!Number.isInteger(i)||i<1||i>facts.length))return null;
     if(general?refs.length!==0:refs.length===0)return null;
+    // Gemini sometimes repeats citations in the prose and in the structured refs.
+    // Remove only exact inline citation tokens already authorized by this paragraph.
+    // Do not add refs, repair invalid citations, or relax the numeric checks.
+    const inline=[...p.text.matchAll(/\[F(\d+)\]/gi)];
+    if(inline.some(m=>!refs.includes(Number(m[1]))||String(Number(m[1]))!==m[1]))return null;
+    const clean=p.text.replace(/\[F\d+\]/gi,"").trim();
+    if(!clean||/\[F\d+\]/i.test(clean))return null;
     for(const i of refs) { const group=evidenceGroup(facts[i-1]); if(group) covered.add(group); }
     const supported=new Set(refs.flatMap(i=>numbers(String(facts[i-1].text))));
-    if(numbers(p.text).some(n=>!supported.has(n)))return null;
-    lines.push(p.text.trim()+(refs.length?" "+refs.map(i=>"[F"+i+"]").join(" "):""));
+    if(numbers(clean).some(n=>!supported.has(n)))return null;
+    lines.push(clean+(refs.length?" "+refs.map(i=>"[F"+i+"]").join(" "):""));
   }
   if(!general&&[...required].some(group=>!covered.has(group)))return null;
   return lines.join("\n");
