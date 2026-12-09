@@ -2,30 +2,24 @@ name: Guardian isolated agent lab
 on:
   push:
     branches: [guardian-agent-lab]
-    paths: ['.github/workflows/guardian-agent-lab.yml']
+    paths: ['.github/workflows/guardian-agent-lab.yml','agent-lab/coverage-gate.mjs','agent-lab/coverage-gate.test.mjs']
 permissions:
   contents: read
 concurrency:
   group: guardian-agent-lab
   cancel-in-progress: false
 jobs:
-  paired-pilot:
+  offline-coverage:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    defaults:
-      run:
-        working-directory: agent-lab
+    timeout-minutes: 3
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Install pinned SDK
+      - name: Check deterministic gate (no provider credentials or network calls)
         run: |
-          npm init -y
-          npm install --save-exact --ignore-scripts --no-audit --no-fund ai@6.0.116 @ai-sdk/google@3.0.43
-          node --check e06a.mjs
-      - name: Compare actual V3 handler and SDK agent on fictional evidence
-        env:
-          CHAT_API_KEY: ${{ secrets.CHAT_API_KEY }}
-        run: node e06a.mjs
+          node --check agent-lab/coverage-gate.mjs
+          node --test agent-lab/coverage-gate.test.mjs
