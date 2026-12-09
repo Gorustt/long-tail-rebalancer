@@ -29,6 +29,9 @@ globalThis.fetch=async(input,options)=>{
     answerCalls++;
     lastAnswerInput=payload;
     if(mode==='answer-down')return json({},429);
+    if(mode==='answer-network-error')throw Error('fixture request failed');
+    if(mode==='answer-invalid-json')return json({choices:[{finish_reason:'stop',message:{content:'{invalid'}}]});
+    if(mode==='answer-truncated')return json({choices:[{finish_reason:'length',message:{content:'{}'}}]});
     // Mock successful synthesis covers every asset/capability/window group.
     // Separate negative mode deliberately omits groups to test the guard.
     const groups=new Map();
@@ -198,5 +201,31 @@ test('incomplete comparison cannot hide the second asset',async()=>{
   assert.equal(b.answerMode,'evidence-fallback');
   assert.ok(b.answer.includes('Fixture Alpha')&&b.answer.includes('Fixture Beta'));
   assert.deepEqual(state.assets,[A,B]);
+  mode='ok';
+});
+
+test('V3 diagnostics distinguish model failures while keeping verified evidence and context',async()=>{
+  state={assets:[A],history:[]};
+  const checks=[['answer-down','http_error'],['answer-network-error','request_error'],['answer-invalid-json','invalid_json'],['answer-truncated','incomplete'],['invent-number','validation_rejected']];
+  for(const [fixture,expected] of checks){
+    mode=fixture;
+    const b=await turn('What is its price?',plan('active','price',[],[A]));
+    assert.equal(b.answerMode,'evidence-fallback',JSON.stringify(b));
+    assert.deepEqual(state.assets,[A]);
+    assert.ok(b.evidence.length>0);
+    assert.equal(b.modelDiagnostics.length,2);
+    assert.deepEqual(b.modelDiagnostics.map(x=>x.phase),['planner','synthesis']);
+    assert.equal(b.modelDiagnostics[0].status,'received');
+    assert.equal(b.modelDiagnostics[1].status,expected,JSON.stringify(b.modelDiagnostics));
+    assert.ok(b.modelDiagnostics.every(x=>Number.isFinite(x.ms)&&x.ms>=0));
+    if(fixture==='answer-down')assert.equal(b.modelDiagnostics[1].httpStatus,429);
+    assert.doesNotMatch(JSON.stringify(b.modelDiagnostics),/fixture-key|fixture request failed/);
+  }
+  mode='planner-down';
+  const b=await turn('What about its holders?',null);
+  assert.equal(b.status,'context_unavailable');
+  assert.deepEqual(state.assets,[A]);
+  assert.equal(b.modelDiagnostics[0].status,'http_error');
+  assert.equal(b.modelDiagnostics.length,1);
   mode='ok';
 });
