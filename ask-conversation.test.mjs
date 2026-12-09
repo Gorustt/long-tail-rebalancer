@@ -45,3 +45,26 @@ test('unknown nonliteral canonical reference still fails validation',()=>{
 test('invented explicit subject still fails validation',()=>{
   assert.equal(interpretConversation('how risky is it?',activeContext,draft('explicit','risk',['BONK'],['cg:solana'])),null);
 });
+
+const mixedContext={assets:['cg:bitcoin']};
+const mixedDraft=(subjects,contextRefs=['cg:bitcoin'])=>({reference:'mixed',intent:'compare',subjects,contextRefs,window:'none',requests:[{kind:'snapshot',window:'none'}]});
+test('mixed comparison ignores redundant nonliteral name of active asset',()=>{
+  const p=interpretConversation('Compare it with cg:ethereum',mixedContext,mixedDraft(['Bitcoin','cg:ethereum']));
+  assert.deepEqual(p?.subjects,['cg:bitcoin','cg:ethereum']);
+});
+test('mixed comparison deduplicates an echoed prior canonical reference',()=>{
+  const p=interpretConversation('Compare it with cg:ethereum',mixedContext,mixedDraft(['cg:bitcoin','cg:ethereum']));
+  assert.deepEqual(p?.subjects,['cg:bitcoin','cg:ethereum']);
+});
+test('mixed comparison rejects unrelated canonical reference',()=>{
+  assert.equal(interpretConversation('Compare it with cg:ethereum',mixedContext,mixedDraft(['cg:fake','cg:ethereum'])),null);
+});
+test('mixed comparison cannot invent a nonliteral new subject',()=>{
+  assert.equal(interpretConversation('Compare it with cg:ethereum',mixedContext,mixedDraft(['Ethereum'])),null);
+});
+test('mixed comparison never silently ignores a second explicitly requested asset',()=>{
+  assert.equal(interpretConversation('Compare it with cg:ethereum and cg:solana',mixedContext,mixedDraft(['cg:ethereum','cg:solana'])),null);
+});
+test('mixed comparison requires valid active context',()=>{
+  assert.equal(interpretConversation('Compare it with cg:ethereum',mixedContext,mixedDraft(['cg:ethereum'],['cg:fake'])),null);
+});
