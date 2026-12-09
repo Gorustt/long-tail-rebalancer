@@ -1489,6 +1489,7 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   const modelDeadline=Date.now()+38000;
   const researchTrace=deepMode?{mode:'deep',status:'not_started',rounds:[]}:null;
   const modelDiagnostics=[];
+  let recoveryUsed=false;
   const recordModel=(phase,status,started,extra={})=>{
     if(conversationMode)modelDiagnostics.push({phase,status,ms:Math.max(0,Date.now()-started),...extra});
   };
@@ -1541,7 +1542,8 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     // A conceptual turn has no verified market fallback. Retry a transient
     // transport failure once, only with time and quota remaining. Never retry
     // rate limits, invalid responses, or a rejected evidence claim.
-    if(general&&!draft&&['timeout','request_error'].includes(modelDiagnostics.at(-1)?.status)&&modelDeadline-Date.now()>=8000){
+    if(general&&!draft&&!recoveryUsed&&['timeout','request_error'].includes(modelDiagnostics.at(-1)?.status)&&modelDeadline-Date.now()>=8000){
+      recoveryUsed=true;
       draft=await callAskModel(messages,synthesisSchema,'ask_answer',350,8000);
     }
     const check=inspectNarrative(draft,facts,{general});
@@ -1703,13 +1705,24 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   if(!conversationMode) return json(await askV2(body?.question,{model,resolve,research}));
   const question=body?.question;
   if(typeof question!=='string'||!question.trim()||question.length>500) return v3Json({status:'invalid_question',answer:'Enter a question.',contextAction:'retain'});
-  let draft=null;
-  try { draft=await callAskModel(planMessages(question,context),conversationSchema,'ask_conversation_plan',500,10000); } catch { /* explicit-only fallback */ }
+  const planningMessages=planMessages(question,context);
+  let draft=await callAskModel(planningMessages,conversationSchema,'ask_conversation_plan',500,10000);
+  let direct=null;
+  if(!draft){
+    const fallback=await readPlan(question,null);
+    if(fallback&&fallback.subjects.every(s=>s.startsWith('cg:')||validChatAddress(s)))direct=fallback;
+    // Quick chat can recover an interrupted semantic plan once, but an explicit
+    // verified identifier already has a safe deterministic fallback. Deep
+    // research reserves its remaining time for evidence and final synthesis.
+    if(!direct&&!deepMode&&['timeout','request_error'].includes(modelDiagnostics.at(-1)?.status)&&modelDeadline-Date.now()>=22000){
+      recoveryUsed=true;
+      draft=await callAskModel(planningMessages,conversationSchema,'ask_conversation_plan',500,6000);
+    }
+  }
   let plan=interpretConversation(question,context,draft);
   if(draft&&!plan&&modelDiagnostics.at(-1)?.phase==='planner')modelDiagnostics.at(-1).status='validation_rejected';
-  if(!draft) {
-    const direct=await readPlan(question,null);
-    if(direct && direct.subjects.every(s=>s.startsWith('cg:')||validChatAddress(s))) plan={...direct,reference:'explicit',requests:evidenceRequests(direct.intent,direct.window)};
+  if(!draft){
+    if(direct)plan={...direct,reference:'explicit',requests:evidenceRequests(direct.intent,direct.window)};
     else return v3Json({status:'context_unavailable',answer:'The AI planner is unavailable. I cannot safely interpret this question right now; please retry.',contextAction:'retain',answerMode:'unavailable'});
   }
   if(!plan||plan.reference==='clarify') return v3Json({status:'clarify',answer:'I could not identify the intended asset or comparison confidently. Which token or listing do you mean?',contextAction:'retain'});

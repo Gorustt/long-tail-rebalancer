@@ -13,7 +13,7 @@ const allow={limit:async()=>({success:true})};
 const env={ASK_V2_PREVIEW:'1',COINGECKO_API_KEY:'fixture-key',COINGECKO_TIER:'pro',CHAT_API_KEY:'fixture-key',CHAT_DAILY_LIMIT:'300',CHAT_LIMITER:allow,CG_LIMITER:allow};
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
 const plan=(reference,intent,subjects=[],contextRefs=[],window='none',requests)=>({reference,intent,subjects,contextRefs,window,...(requests===undefined?{}:{requests})});
-let transientFailures=0,lastAnswerTokenLimit;
+let transientFailures=0,plannerFailures=0,lastAnswerTokenLimit;
 let nextPlan,mode='ok',lastPlanInput,lastAnswerInput,answerCalls=0,marketReads=[],deepDraft={requests:[]},deepCalls=0,lastDeepInput;
 const original=globalThis.fetch;
 globalThis.fetch=async(input,options)=>{
@@ -24,6 +24,7 @@ globalThis.fetch=async(input,options)=>{
     if(type==='ask_conversation_plan'){
       lastPlanInput=payload;
       if(mode==='planner-down')return json({},429);
+      if(['planner-transient','both-transient'].includes(mode)&&plannerFailures-->0)throw Error('fixture transient planner failure');
       return json({choices:[{finish_reason:'stop',message:{content:JSON.stringify(nextPlan)}}]});
     }
     if(type==='ask_deep_plan'){
@@ -35,7 +36,7 @@ globalThis.fetch=async(input,options)=>{
     answerCalls++;
     lastAnswerInput=payload;
     if(mode==='answer-down')return json({},429);
-    if(mode==='answer-network-error')throw Error('fixture request failed');
+    if(['answer-network-error','both-transient'].includes(mode))throw Error('fixture request failed');
     lastAnswerTokenLimit=b.max_tokens;
     if(mode==='general-transient'&&transientFailures-->0)throw Error('fixture transient network failure');
     if(mode==='answer-invalid-json')return json({choices:[{finish_reason:'stop',message:{content:'{invalid'}}]});
@@ -328,5 +329,39 @@ test('general transport retry is bounded and rate limits or invalid output are n
     assert.deepEqual(state.assets,[A]);
     assert.equal(marketReads.length,0);
   }
+  mode='ok';
+});
+
+test('quick contextual planning recovers transient transport failure without guessing identity',async()=>{
+  state={assets:[A],history:[]};mode='planner-transient';plannerFailures=1;marketReads=[];
+  const b=await turn('Bagaimana risiko aset yang tadi?',plan('active','risk',[],[A]));
+  assert.equal(b.answerMode,'grounded-ai');
+  assert.deepEqual(state.assets,[A]);
+  assert.deepEqual(b.modelDiagnostics.map(d=>[d.phase,d.status]),[['planner','request_error'],['planner','received'],['synthesis','received']]);
+  assert.ok(b.evidence.every(f=>f.asset.mint===A));
+  mode='ok';
+});
+test('planner recovery is bounded; explicit fallback and deep mode do not retry',async()=>{
+  state={assets:[A],history:[]};mode='planner-transient';plannerFailures=5;marketReads=[];
+  let b=await turn('How risky is it?',plan('active','risk',[],[A]));
+  assert.equal(b.status,'context_unavailable');
+  assert.deepEqual(b.modelDiagnostics.map(d=>d.status),['request_error','request_error']);
+  assert.deepEqual(state.assets,[A]);assert.equal(marketReads.length,0);
+  b=await turn('Check '+B,plan('explicit','overview',[B]));
+  assert.equal(b.answerMode,'grounded-ai');
+  assert.deepEqual(b.modelDiagnostics.map(d=>d.phase),['planner','synthesis']);
+  assert.deepEqual(state.assets,[B]);
+  marketReads=[];
+  b=await turn('Research it',plan('active','overview',[],[B]),{researchMode:'deep'});
+  assert.equal(b.status,'context_unavailable');
+  assert.equal(b.modelDiagnostics.length,1);assert.equal(marketReads.length,0);
+  mode='ok';
+});
+test('planner and general synthesis share a single transport recovery per turn',async()=>{
+  state={assets:[A],history:[]};mode='both-transient';plannerFailures=1;marketReads=[];
+  const b=await turn('Explain impermanent loss',plan('general','overview'));
+  assert.equal(b.answerMode,'unavailable');
+  assert.deepEqual(b.modelDiagnostics.map(d=>[d.phase,d.status]),[['planner','request_error'],['planner','received'],['synthesis','request_error']]);
+  assert.equal(marketReads.length,0);assert.deepEqual(state.assets,[A]);
   mode='ok';
 });
