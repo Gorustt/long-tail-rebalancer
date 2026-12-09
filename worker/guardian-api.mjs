@@ -2,7 +2,7 @@ import { explainPricePools, explainTradeSample } from './ask-movement-copy.mjs';
 import { tokenOverview } from './ask-overview.mjs';
 import { ask as askV2, intents as askV2Intents, readPlan } from './ask-v2.mjs';
 import { evidenceKinds, evidenceRequests, memoizeRead, collectEvidence, deepResearchOptions, validateDeepRequests, deepResearchMessages, mergeResearchRounds } from './ask-evidence-plan.mjs';
-import {sanitizeConversation, interpretConversation, inspectNarrative, planMessages, synthesisMessages} from './ask-conversation.mjs';
+import {sanitizeConversation, interpretConversation, inspectNarrative, planMessages, synthesisMessages, answerLanguage, languageAudit} from './ask-conversation.mjs';
 import { selectExitPool } from './exit-evidence.mjs';
 /**
  * Guardian public demo bridge (P0-8): a small Cloudflare Worker.
@@ -1528,7 +1528,8 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
   const model=async question=>callAskModel(
     [{role:'system',content:'Classify the question; copy only literal token names, tickers, or mints from user text into subjects, without a $ prefix. No invented identities. Ordinary check means overview, price cause means movement.'},{role:'user',content:question}],
     {type:'object',additionalProperties:false,required:['intent','subjects'],properties:{intent:{type:'string',enum:askV2Intents},subjects:{type:'array',maxItems:2,items:{type:'string'}}}},'ask_intent',180,6000);
-  const conversationSchema={type:'object',additionalProperties:false,required:['reference','intent','subjects','contextRefs','window','requests'],properties:{
+  const conversationSchema={type:'object',additionalProperties:false,required:['reference','intent','subjects','contextRefs','window','requests','answerLanguage'],properties:{
+    answerLanguage:{type:'string',enum:['en','id','auto']},
     reference:{type:'string',enum:['active','explicit','mixed','general','clarify']},intent:{type:'string',enum:askV2Intents},
     subjects:{type:'array',maxItems:2,items:{type:'string'}},contextRefs:{type:'array',maxItems:2,items:{type:'string'}},
     window:{type:'string',enum:['1h','24h','7d','30d','none']},
@@ -1549,6 +1550,10 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     const check=inspectNarrative(draft,facts,{general});
     if(draft&&!check.answer&&modelDiagnostics.at(-1)?.phase==='synthesis'){
       Object.assign(modelDiagnostics.at(-1),{status:'validation_rejected',reason:check.reason,paragraph:check.paragraph,...(Number.isInteger(check.count)?{count:check.count}:{})});
+    }
+    if(check.answer&&modelDiagnostics.at(-1)?.phase==='synthesis'){
+      const expected=answerLanguage(question,plan?.answerLanguage);
+      Object.assign(modelDiagnostics.at(-1),{answerLanguage:expected,languageAudit:languageAudit(check.answer,expected)});
     }
     return check.answer;
   };
@@ -1726,6 +1731,7 @@ async function handleAskV2(req, env, ip, ctx, conversationMode=false) {
     else return v3Json({status:'context_unavailable',answer:'The AI planner is unavailable. I cannot safely interpret this question right now; please retry.',contextAction:'retain',answerMode:'unavailable'});
   }
   if(!plan||plan.reference==='clarify') return v3Json({status:'clarify',answer:'I could not identify the intended asset or comparison confidently. Which token or listing do you mean?',contextAction:'retain'});
+  plan={...plan,answerLanguage:answerLanguage(question,draft?.answerLanguage)};
   if(plan.reference==='general') {
     let answer=null;
     try { answer=await compose(question,plan,[],[],[],true); } catch { /* no market answer invented */ }

@@ -365,3 +365,18 @@ test('planner and general synthesis share a single transport recovery per turn',
   assert.equal(marketReads.length,0);assert.deepEqual(state.assets,[A]);
   mode='ok';
 });
+
+test('planner language hint reaches synthesis across language switches without extra market reads',async()=>{
+  state={assets:[A],history:[{role:'assistant',content:'Harga aset saat ini.'}]};mode='ok';marketReads=[];
+  let b=await turn('Explain liquidity in English',{...plan('general','overview'),answerLanguage:'en'});
+  assert.equal(b.answerMode,'general-ai');
+  assert.equal(lastAnswerInput.responseLanguage,'en');
+  assert.equal(b.modelDiagnostics.at(-1).answerLanguage,'en');
+  assert.equal(b.modelDiagnostics.at(-1).languageAudit,'match');
+  b=await turn('Sekarang jelaskan dalam bahasa Indonesia',{...plan('general','overview'),answerLanguage:'id'});
+  assert.equal(lastAnswerInput.responseLanguage,'id');
+  // The fixture deliberately emits English; advisory audit must not invent a translation.
+  assert.equal(b.modelDiagnostics.at(-1).languageAudit,'mismatch');
+  assert.deepEqual(state.assets,[A]);assert.equal(marketReads.length,0);
+  assert.equal(b.modelDiagnostics.length,2);
+});
