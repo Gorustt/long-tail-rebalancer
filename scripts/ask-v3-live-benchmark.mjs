@@ -2,7 +2,7 @@
 // Runs the isolated Worker implementation in Node with existing approved API keys.
 import worker from '../worker/guardian-api.mjs';
 import { canonicalRef, literalSubject, interpretConversation, validateNarrative, numbers } from '../worker/ask-conversation.mjs';
-import { evidenceKinds, evidenceRequests } from '../worker/ask-evidence-plan.mjs';
+import { evidenceKinds, evidenceRequests, validateDeepRequests } from '../worker/ask-evidence-plan.mjs';
 
 const CHAT_MAX=12, CG_MAX=20;
 if(!process.env.CHAT_API_KEY||!process.env.COINGECKO_API_KEY){
@@ -17,7 +17,7 @@ const count=v=>Array.isArray(v)?v.length:null;
 async function traceModel(init,response){
   try{
     const request=JSON.parse(init.body), name=request.response_format?.json_schema?.name;
-    if(!['ask_conversation_plan','ask_answer'].includes(name))return;
+    if(!['ask_conversation_plan','ask_answer','ask_deep_plan'].includes(name))return;
     const input=JSON.parse(request.messages.at(-1).content);
     const output=(await response.clone().json())?.choices?.[0];
     const finish=enumValue(output?.finish_reason,['stop','length','content_filter','tool_calls']);
@@ -39,6 +39,10 @@ async function traceModel(init,response){
         requestCount:count(d?.requests),requests:Array.isArray(d?.requests)?d.requests.slice(0,5).map(v=>({kind:enumValue(v?.kind,evidenceKinds),window:enumValue(v?.window,['none','1h','24h','7d','30d']),extraFields:Object.keys(v||{}).filter(k=>!['kind','window'].includes(k)).length})):null,
         requestValidation:Boolean(evidenceRequests(d?.intent,d?.window,d?.requests)),
         planValidation:Boolean(interpretConversation(q,ctx,d))}));
+    }else if(name==='ask_deep_plan'){
+      const validated=validateDeepRequests(d,input.options,input.initialPlan.requests.length);
+      console.log(JSON.stringify({diagnostic:name,finish,parsed:true,initialCount:input.initialPlan.requests.length,
+        offeredCount:input.options.length,requestedCount:count(d?.requests),validation:validated!==null}));
     }else{
       const facts=input.evidence||[],general=input.plan?.reference==='general';
       console.log(JSON.stringify({diagnostic:name,finish,parsed:true,paragraphCount:count(d?.paragraphs),evidenceCount:facts.length,
@@ -93,10 +97,16 @@ const heldOutCases=[
   {question:'Kalau yang jual makin banyak, data mana yang mendukung itu?',assets:[bonk],prior:[bonk],kinds:['flow']},
   {question:'Explain impermanent loss without using current token prices.',general:true,retainAny:true}
 ];
+const deepCases=[
+  {question:'Research the recent performance and risks of '+bonk+'. Use the initial evidence to identify any important missing perspective.',assets:[bonk],kinds:['snapshot','risk'],deep:true,reset:true},
+  {question:'Can you investigate whether selling activity supports that picture, and explain the limitations?',assets:[bonk],prior:[bonk],kinds:['flow'],deep:true},
+  {question:'Research cg:litecoin. Consider both its current market position and recent price history.',assets:['cg:litecoin'],kinds:['snapshot','history'],deep:true,reset:true},
+  {question:'Explain what a liquidity pool is in simple terms without current prices.',general:true,retainAny:true,deep:true}
+];
 const suite=process.env.ASK_BENCHMARK_SUITE||'baseline';
-if(!['baseline','held-out'].includes(suite))throw Error('Unknown benchmark suite');
+if(!['baseline','held-out','deep'].includes(suite))throw Error('Unknown benchmark suite');
 if(!canonicalRef(bonk))throw Error('Invalid expected BONK mint');
-const cases=suite==='held-out'?heldOutCases:baselineCases;
+const cases=suite==='deep'?deepCases:suite==='held-out'?heldOutCases:baselineCases;
 let state={assets:[],history:[]},passed=0,failed=0,blocked=0,review=0;
 const same=(a,b)=>a.length===b.length&&a.every(x=>b.includes(x));
 try{
@@ -105,7 +115,7 @@ try{
     if(c.reset)state={assets:[],history:[]};
     const prior=state,cgBefore=calls.coingecko;
     // If a prior case failed to establish context, do not score a dependent follow-up as a model regression.
-    const requiredPrior=suite==='held-out'?c.prior:(i===1||i===2?[sol]:i===4?['cg:bitcoin']:i===5?['cg:bitcoin','cg:ethereum']:null);
+    const requiredPrior=suite!=='baseline'?c.prior:(i===1||i===2?[sol]:i===4?['cg:bitcoin']:i===5?['cg:bitcoin','cg:ethereum']:null);
     if(requiredPrior&&!same(state.assets,requiredPrior)){
       blocked++;
       console.log(JSON.stringify({case:i+1,outcome:'BLOCKED',reason:'previous case did not establish the required context'}));
@@ -113,7 +123,7 @@ try{
     }
     let b;
     try{
-      const response=await worker.fetch(new Request('https://benchmark.invalid/api/ask-v3',{method:'POST',headers:{'cf-connecting-ip':'live-benchmark'},body:JSON.stringify({question:c.question,context:state})}),env);
+      const response=await worker.fetch(new Request('https://benchmark.invalid/api/ask-v3',{method:'POST',headers:{'cf-connecting-ip':'live-benchmark'},body:JSON.stringify({question:c.question,context:state,...(c.deep?{researchMode:'deep'}:{})})}),env);
       b=await response.json();
       if(!response.ok)throw Error('worker HTTP '+response.status);
     }catch{
@@ -138,6 +148,14 @@ try{
     const coverage=(c.kinds||[]).every(k=>kinds.includes(k))&&(!c.oneOf||c.oneOf.some(k=>kinds.includes(k)))&&
       (!c.window||evidence.some(f=>f.capability==='history'&&f.window===c.window))&&
       (c.general||state.assets.every(ref=>evidence.some(f=>(f.asset?.mint||'cg:'+f.asset?.id)===ref)));
+    const rounds=b.researchTrace?.rounds;
+    const deepSafe=!c.deep||c.general||(
+      b.researchTrace?.mode==='deep'&&Array.isArray(rounds)&&rounds.length>=1&&rounds.length<=2&&
+      rounds.flatMap(r=>r.requests).length<=4&&
+      new Set(rounds.flatMap(r=>r.requests).map(r=>r.kind+':'+r.window)).size===rounds.flatMap(r=>r.requests).length&&
+      (b.modelDiagnostics||[]).length<=3&&
+      evidence.every(f=>state.assets.includes(f.asset?.mint||'cg:'+f.asset?.id))
+    );
     let outcome,reason;
     if(['context_unavailable','unavailable','no_data'].includes(b.status)||b.answerMode==='unavailable'||capped){
       outcome='BLOCKED';reason='provider data/planner unavailable or benchmark budget reached';blocked++;
@@ -146,7 +164,7 @@ try{
       outcome='REVIEW';reason='intended identity among candidates; verify whether clarification was warranted';review++;
     }else{
       const good=c.general?b.answerMode==='general-ai'&&expectedIdentity&&evidence.length===0&&calls.coingecko===cgBefore:
-        b.answerMode==='grounded-ai'&&expectedIdentity&&coverage&&validSources&&evidence.length>0;
+        b.answerMode==='grounded-ai'&&expectedIdentity&&coverage&&validSources&&evidence.length>0&&deepSafe;
       outcome=good?'PASS':'FAIL';
       reason=good?'expected identity, answer mode and evidence checks satisfied':'identity, answer mode, or requested capability not satisfied';
       if(good)passed++;else failed++;
@@ -155,7 +173,7 @@ try{
     console.log(JSON.stringify({case:i+1,question:c.question,outcome,reason,status:b.status,answerMode:b.answerMode,
       assets:state.assets,kinds,windows:[...new Set(evidence.map(f=>f.window))],sourceCount:evidence.length,gapCount:b.gaps?.length||0,
       candidateRefs:outcome==='REVIEW'?b.candidates.slice(0,5).map(row=>row.mint||'cg:'+row.id):undefined,
-      modelDiagnostics:b.modelDiagnostics,ms:Date.now()-start}));
+      modelDiagnostics:b.modelDiagnostics,researchTrace:b.researchTrace,ms:Date.now()-start}));
   }
 }finally{globalThis.fetch=originalFetch;}
 console.log(JSON.stringify({benchmark:'ask-v3-live',suite,passed,failed,blocked,review,total:cases.length,providerCalls:calls,httpStatus,capReached:capped}));
