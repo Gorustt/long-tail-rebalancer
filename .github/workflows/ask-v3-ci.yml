@@ -26,9 +26,10 @@ jobs:
           node --check worker/ask-v2.mjs
           node --check worker/ask-conversation.mjs
           node --check worker/guardian-api.mjs
+          node --check worker/guardian-staging.mjs
           node --check src/dashboard/site/app.js
           node --check scripts/ask-v3-live-benchmark.mjs
           node --check scripts/ask-v3-semantic-review.mjs
           node --check scripts/ask-v3-local-staging.mjs
       - name: Run conversation, integration and legacy regression tests
-        run: node --test ask-conversation.test.mjs ask-v3-integration.test.mjs ask-v2-candidate.test.mjs ask-v3-semantic-review.test.mjs ask-v3-frontend.test.mjs ask-v3-local-staging.test.mjs
+        run: node --test ask-conversation.test.mjs ask-v3-integration.test.mjs ask-v2-candidate.test.mjs ask-v3-semantic-review.test.mjs ask-v3-frontend.test.mjs ask-v3-local-staging.test.mjs ask-v3-remote-staging.test.mjs
