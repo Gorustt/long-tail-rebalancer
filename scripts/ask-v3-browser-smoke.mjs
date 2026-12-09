@@ -43,10 +43,11 @@ try{
     const deep=page.getByRole('button',{name:'Deep Research',exact:true});
     assert.equal(await quick.getAttribute('aria-pressed'),'true');
     async function ask(q,expected){
-      const n=requests.length;
+      const n=requests.length, botIndex=await page.locator('#thread .bot').count();
       await page.locator('#q').fill(q);
       await page.locator('#ask button[type=submit]').click();
-      await page.locator('#thread .ansbody').last().getByText(expected,{exact:false}).first().waitFor({timeout:15000});
+      // Wait for this turn, never a matching answer from a previous turn.
+      await page.locator('#thread .bot').nth(botIndex).locator('.ansbody').getByText(expected,{exact:false}).first().waitFor({timeout:15000});
       assert.equal(requests.length,n+1);
       return requests.at(-1);
     }
