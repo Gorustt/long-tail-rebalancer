@@ -22,3 +22,26 @@ const cases=[
 ["General reply does not claim current numbers",()=>validateNarrative({paragraphs:[{text:"Slippage is the difference between expected and executed prices.",refs:[]}]},[],{general:true})!==null]
 ];
 for (const [name,run] of cases) test(name,()=>assert.equal(run(),true));
+
+const activeContext={assets:['cg:solana']};
+const draft=(reference,intent,subjects,contextRefs)=>({reference,intent,subjects,contextRefs,window:'none',requests:[{kind:'snapshot',window:'none'}]});
+test('provider can redundantly name active asset without changing its verified identity',()=>{
+  const p=interpretConversation('how risky is it?',activeContext,draft('active','risk',['Solana'],['cg:solana']));
+  assert.deepEqual(p?.subjects,['cg:solana']);
+});
+test('provider can echo old context when switching to an explicit asset',()=>{
+  const p=interpretConversation('switch to cg:bitcoin',activeContext,draft('explicit','price',['cg:bitcoin'],['cg:solana']));
+  assert.deepEqual(p?.subjects,['cg:bitcoin']);
+});
+test('literal conflicting subject cannot be silently ignored',()=>{
+  assert.equal(interpretConversation('What about BONK?',activeContext,draft('active','overview',['BONK'],['cg:solana'])),null);
+});
+test('new canonical reference cannot silently reuse old focus',()=>{
+  assert.equal(interpretConversation('check cg:bitcoin',activeContext,draft('active','overview',['Solana'],['cg:solana'])),null);
+});
+test('unknown nonliteral canonical reference still fails validation',()=>{
+  assert.equal(interpretConversation('how risky is it?',activeContext,draft('active','risk',['cg:fake'],['cg:solana'])),null);
+});
+test('invented explicit subject still fails validation',()=>{
+  assert.equal(interpretConversation('how risky is it?',activeContext,draft('explicit','risk',['BONK'],['cg:solana'])),null);
+});
