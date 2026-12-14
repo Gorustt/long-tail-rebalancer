@@ -1,0 +1,33 @@
+name: Record Daily Gecko public browser demo
+on:
+  push:
+    branches: [daily-gecko/demo]
+    paths: [record.mjs, .github/workflows/record.yml]
+permissions:
+  contents: write
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --no-fund --no-audit
+      - run: |
+          if ! which ffmpeg; then
+            npm install --prefix /tmp/encoder --ignore-scripts @ffmpeg-installer/linux-x64
+            echo /tmp/encoder/node_modules/@ffmpeg-installer/linux-x64 >> "$GITHUB_PATH"
+          fi
+      - run: node record.mjs
+      - name: Store browser stream and timings on media branch
+        if: always()
+        run: |
+          set -euo pipefail
+          file /tmp/footage/00000.png
+          ffmpeg -loglevel error -framerate 30 -i /tmp/footage/%05d.png -an -c:v libx264 -preset fast -pix_fmt yuv444p -crf 9 -y browser.mp4
+          ls -lh browser.mp4
+          git add recording.json browser.mp4
+          git -c user.name='Daily Gecko' -c user.email='daily-gecko@users.noreply.github.com' commit -m "Capture public browser stream with frame times for editorial cut"
+          git push origin HEAD:daily-gecko/demo
