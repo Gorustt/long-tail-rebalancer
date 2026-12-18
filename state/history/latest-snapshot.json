@@ -1,12 +1,249 @@
 {
-  "runId": "radar-2026-12-18T21:22:43.693Z-09558e",
-  "generatedAt": "2026-12-18T21:22:43.693Z",
+  "runId": "radar-2026-12-18T21:37:47.046Z-876002",
+  "generatedAt": "2026-12-18T21:37:47.046Z",
   "snapshot": {
     "version": 1,
-    "generatedAt": "2026-12-18T21:22:43.693Z",
+    "generatedAt": "2026-12-18T21:37:47.046Z",
     "source": "coingecko-pro",
     "mode": "live",
     "tokens": [
+      {
+        "mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
+        "symbol": "Punch",
+        "name": "パンチ",
+        "lifecycle": "MATURE",
+        "primaryPool": "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq",
+        "oldestPool": "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq",
+        "components": [
+          {
+            "key": "M",
+            "name": "Momentum",
+            "weight": 15,
+            "evidence": [
+              "price_change h1=1.421% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "price_change h24=59.446% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 70,
+            "band": "M:both-positive-candle-capped",
+            "missing": [
+              "Candle direction unavailable — top band capped at 70."
+            ]
+          },
+          {
+            "key": "L",
+            "name": "Liquidity Quality",
+            "weight": 20,
+            "evidence": [
+              "total_reserve=$259,121.781 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "market_cap=$1,287,398.058 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "single-pool penalty −10",
+              "mc/liq ratio=5.0 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 71.8,
+            "band": "L:reserve>200k",
+            "missing": []
+          },
+          {
+            "key": "O",
+            "name": "Organic Activity",
+            "weight": 15,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
+            ]
+          },
+          {
+            "key": "H",
+            "name": "Holder Distribution",
+            "weight": 20,
+            "evidence": [
+              "top10_sum=20.8965% (/onchain/networks/solana/tokens/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump/top_holders, 2026-12-18T21:37:55.513Z)",
+              "top1_pct=10.0936% (/onchain/networks/solana/tokens/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump/top_holders, 2026-12-18T21:37:55.513Z)",
+              "holder trend down >5% in 7d → penalty −10",
+              "holder_trend_7d=-7.4% (/onchain/networks/solana/tokens/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump/holders_chart, 2026-12-18T21:37:55.561Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 68.7,
+            "band": "H:top10 20-40%",
+            "missing": []
+          },
+          {
+            "key": "D",
+            "name": "Developer Risk",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
+            ]
+          },
+          {
+            "key": "A",
+            "name": "Trading Anomalies",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
+            ]
+          }
+        ],
+        "composite": 70.2,
+        "coveragePct": 61.1,
+        "scoreStatus": "PROVISIONAL",
+        "confidencePct": 70,
+        "confidenceBand": "FULL",
+        "advice": "INVESTIGATE",
+        "flags": [
+          "TRENDING_LIGHT",
+          "SINGLE_POOL",
+          "FADING"
+        ],
+        "missing": [
+          "Candle direction unavailable — top band capped at 70.",
+          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
+          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
+          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
+          "promoted to full: top_holders + holders_chart + pool trades fetched (3 CoinGecko calls; early range included when young)",
+          "v0 screen would fail (pool age 317d > 90d) — scored anyway: trending rank 5 (trending-coverage rule)"
+        ],
+        "facts": {
+          "priceUsd": 0.0012881919351926104,
+          "marketCapUsd": 1287398.05793453,
+          "totalReserveUsd": 259121.7809,
+          "volumeH24Usd": 689905.908172164,
+          "top10SumPct": 20.8965,
+          "top1Pct": 10.0936,
+          "holderCount": 30465,
+          "holderTrend7dPct": -7.4,
+          "uniqueTradersH24": 1781,
+          "poolCreatedAt": "2026-02-05T09:01:05Z",
+          "firstSeenAt": "2026-12-09T16:06:43.714Z",
+          "poolCount": 1,
+          "mcLiqRatio": 4.9683127889251475
+        },
+        "fetchedAt": "2026-12-18T21:37:56.086Z",
+        "trendingRank": 5,
+        "scoring": "full",
+        "imageUrl": "https://coin-images.coingecko.com/coins/images/102171922/large/resized-custom_%281%29.jpg?1770780738",
+        "market": {
+          "pool": "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq",
+          "chg5m": -0.791,
+          "chg1h": 1.421,
+          "chg24h": 59.446,
+          "buysM5": 10,
+          "sellsM5": 2,
+          "buysH1": 182,
+          "sellsH1": 124,
+          "buyersH1": 116,
+          "sellersH1": 95
+        },
+        "safety": {
+          "score": 77.3,
+          "confidence": 68.3,
+          "dangers": [],
+          "reasons": [
+            "Mint authority revoked",
+            "Freeze authority revoked",
+            "Capped at 90: no screen can prove a token safe",
+            "Capped at 77.3: only 68% of the checks ran"
+          ],
+          "unavailable": [
+            "LP lock/burn state",
+            "honeypot flag",
+            "developer holding"
+          ],
+          "screen": "screen-v1",
+          "raw": {
+            "score": 100,
+            "confidence": 83.3
+          },
+          "caps": [
+            "Capped at 90: no screen can prove a token safe",
+            "Capped at 77.3: only 68% of the checks ran"
+          ]
+        },
+        "opportunity": {
+          "score": 14.4,
+          "confidence": 100,
+          "components": [
+            {
+              "key": "age",
+              "score": 10,
+              "weight": 15,
+              "reason": "pool age 7596.6h"
+            },
+            {
+              "key": "holderGrowth",
+              "score": 0,
+              "weight": 20,
+              "reason": "holders -7.4%"
+            },
+            {
+              "key": "uniqueBuyers",
+              "score": 75,
+              "weight": 15,
+              "reason": "115 distinct buyers"
+            },
+            {
+              "key": "volumeTrend",
+              "score": 32.4,
+              "weight": 15,
+              "reason": "volume -4.1%"
+            },
+            {
+              "key": "txTrend",
+              "score": 37.5,
+              "weight": 10,
+              "reason": "tx count +0%"
+            },
+            {
+              "key": "buySellRatio",
+              "score": 83.3,
+              "weight": 10,
+              "reason": "buy share 60%"
+            },
+            {
+              "key": "liquidityTrend",
+              "score": 47.1,
+              "weight": 10,
+              "reason": "liquidity +3.6%"
+            },
+            {
+              "key": "trending",
+              "score": 100,
+              "weight": 5,
+              "reason": "in trending_pools"
+            }
+          ],
+          "fading": true,
+          "reasons": [
+            "Volume down 2 polls in a row (-25)",
+            "age: 10 (pool age 7596.6h)",
+            "holderGrowth: 0 (holders -7.4%)",
+            "uniqueBuyers: 75 (115 distinct buyers)",
+            "volumeTrend: 32.4 (volume -4.1%)",
+            "txTrend: 37.5 (tx count +0%)",
+            "buySellRatio: 83.3 (buy share 60%)",
+            "liquidityTrend: 47.1 (liquidity +3.6%)",
+            "trending: 100 (in trending_pools)"
+          ],
+          "unavailable": []
+        },
+        "tradeVolumeUsd": 32446.6,
+        "tradeCount": 300
+      },
       {
         "mint": "2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM",
         "symbol": "CLAUDIA",
@@ -20,9 +257,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-0.43% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/pools, 2026-12-18T21:22:48.627Z)",
-              "price_change h24=-16.75% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/pools, 2026-12-18T21:22:48.627Z)",
-              "candle close>open=false (/onchain/networks/solana/pools/Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr/ohlcv/day, 2026-12-18T21:22:48.627Z)"
+              "price_change h1=-1.55% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/pools, 2026-12-18T21:37:51.959Z)",
+              "price_change h24=-16.75% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/pools, 2026-12-18T21:37:51.959Z)",
+              "candle close>open=false (/onchain/networks/solana/pools/Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr/ohlcv/day, 2026-12-18T21:37:51.959Z)"
             ],
             "status": "COMPUTABLE",
             "score": 10,
@@ -34,10 +271,10 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$502,563.262 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:22:48.515Z)",
-              "pool_count=20 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:22:48.515Z)",
-              "market_cap=$10,861,571.598 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:22:48.515Z)",
-              "mc/liq ratio=21.6 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:22:48.515Z)"
+              "total_reserve=$502,650.107 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:37:51.864Z)",
+              "pool_count=20 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:37:51.864Z)",
+              "market_cap=$10,913,962.132 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:37:51.864Z)",
+              "mc/liq ratio=21.7 (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM, 2026-12-18T21:37:51.864Z)"
             ],
             "status": "COMPUTABLE",
             "score": 100,
@@ -61,9 +298,9 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=20.9734% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/top_holders, 2026-12-18T21:22:48.515Z)",
-              "top1_pct=5.1161% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/top_holders, 2026-12-18T21:22:48.515Z)",
-              "holder_trend_7d=3.3% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/holders_chart, 2026-12-18T21:22:48.552Z)"
+              "top10_sum=20.9734% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/top_holders, 2026-12-18T21:37:51.881Z)",
+              "top1_pct=5.1161% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/top_holders, 2026-12-18T21:37:51.881Z)",
+              "holder_trend_7d=3.3% (/onchain/networks/solana/tokens/2j5SaS7xy776qCBpyPQbZjyQSAtKiFgrwjfErthnW2ZM/holders_chart, 2026-12-18T21:37:51.938Z)"
             ],
             "status": "COMPUTABLE",
             "score": 78.5,
@@ -111,36 +348,36 @@
           "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
         ],
         "facts": {
-          "priceUsd": 0.01149116447,
-          "tokenPriceUsd": 0.01149116447,
-          "marketCapUsd": 10861571.5975079,
-          "totalReserveUsd": 502563.262,
-          "volumeH24Usd": 1277914.63324401,
+          "priceUsd": 0.01147925222,
+          "tokenPriceUsd": 0.01154659183,
+          "marketCapUsd": 10913962.1323498,
+          "totalReserveUsd": 502650.1065,
+          "volumeH24Usd": 1255776.28860422,
           "top10SumPct": 20.9734,
           "top10PctOf20": 19.7575,
           "top1Pct": 5.1161,
           "holderCount": 19892,
           "holderTrend7dPct": 3.3,
-          "uniqueTradersH24": 2866,
+          "uniqueTradersH24": 2824,
           "poolCreatedAt": "2026-10-07T01:44:30Z",
           "firstSeenAt": "2026-12-17T00:07:33.141Z",
           "poolCount": 20,
-          "mcLiqRatio": 21.61234697952892
+          "mcLiqRatio": 21.71284157949303
         },
-        "fetchedAt": "2026-12-18T21:22:48.997Z",
+        "fetchedAt": "2026-12-18T21:37:52.754Z",
         "trendingRank": 4,
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102179377/large/claudia.png?1795766808",
         "market": {
           "pool": "Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr",
-          "chg5m": 0.4,
-          "chg1h": -0.43,
+          "chg5m": -0.47,
+          "chg1h": -1.55,
           "chg24h": -16.75,
-          "buysM5": 7,
-          "sellsM5": 0,
-          "buysH1": 86,
-          "sellsH1": 126,
-          "buyersH1": 57,
-          "sellersH1": 96
+          "buysM5": 1,
+          "sellsM5": 3,
+          "buysH1": 84,
+          "sellsH1": 93,
+          "buyersH1": 55,
+          "sellersH1": 69
         },
         "phase": "migrated",
         "graduationPct": 100,
@@ -170,14 +407,14 @@
           ]
         },
         "opportunity": {
-          "score": 0,
+          "score": 10.1,
           "confidence": 100,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 1747.6h"
+              "reason": "pool age 1747.9h"
             },
             {
               "key": "holderGrowth",
@@ -187,15 +424,15 @@
             },
             {
               "key": "uniqueBuyers",
-              "score": 50,
+              "score": 53.6,
               "weight": 15,
-              "reason": "80 distinct buyers"
+              "reason": "85 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 25.8,
+              "score": 14.3,
               "weight": 15,
-              "reason": "volume -9.3%"
+              "reason": "volume -18.5%"
             },
             {
               "key": "txTrend",
@@ -205,15 +442,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 34.4,
+              "score": 40,
               "weight": 10,
-              "reason": "buy share 45.3%"
+              "reason": "buy share 47%"
             },
             {
               "key": "liquidityTrend",
-              "score": 40.4,
+              "score": 40,
               "weight": 10,
-              "reason": "liquidity +0.2%"
+              "reason": "liquidity +0%"
             },
             {
               "key": "trending",
@@ -224,486 +461,19 @@
           ],
           "fading": true,
           "reasons": [
-            "Volume down 2 polls in a row (-25)",
-            "Holders declining (-15)",
-            "age: 10 (pool age 1747.6h)",
+            "Volume down 3 polls in a row (-25)",
+            "age: 10 (pool age 1747.9h)",
             "holderGrowth: 33.2 (holders +3.3%)",
-            "uniqueBuyers: 50 (80 distinct buyers)",
-            "volumeTrend: 25.8 (volume -9.3%)",
+            "uniqueBuyers: 53.6 (85 distinct buyers)",
+            "volumeTrend: 14.3 (volume -18.5%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 34.4 (buy share 45.3%)",
-            "liquidityTrend: 40.4 (liquidity +0.2%)",
+            "buySellRatio: 40 (buy share 47%)",
+            "liquidityTrend: 40 (liquidity +0%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 21301.6,
-        "tradeCount": 300
-      },
-      {
-        "mint": "7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump",
-        "symbol": "TWO",
-        "name": "TwoStrangers",
-        "lifecycle": "ESTABLISHED",
-        "primaryPool": "HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo",
-        "oldestPool": "HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo",
-        "components": [
-          {
-            "key": "M",
-            "name": "Momentum",
-            "weight": 15,
-            "evidence": [
-              "price_change h1=4.06% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/pools, 2026-12-18T21:22:48.636Z)",
-              "price_change h24=-2.71% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/pools, 2026-12-18T21:22:48.636Z)",
-              "candle close>open=true (/onchain/networks/solana/pools/HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo/ohlcv/day, 2026-12-18T21:22:48.636Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 55,
-            "band": "M:one-positive",
-            "missing": []
-          },
-          {
-            "key": "L",
-            "name": "Liquidity Quality",
-            "weight": 20,
-            "evidence": [
-              "total_reserve=$141,086.622 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:22:48.552Z)",
-              "pool_count=20 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:22:48.552Z)",
-              "market_cap=$2,160,777.897 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:22:48.552Z)",
-              "mc/liq ratio=15.3 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:22:48.552Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 58.2,
-            "band": "L:reserve 50k-200k",
-            "missing": []
-          },
-          {
-            "key": "O",
-            "name": "Organic Activity",
-            "weight": 15,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
-            ]
-          },
-          {
-            "key": "H",
-            "name": "Holder Distribution",
-            "weight": 20,
-            "evidence": [
-              "top10_sum=18.6965% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/top_holders, 2026-12-18T21:22:48.532Z)",
-              "top1_pct=3.3086% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/top_holders, 2026-12-18T21:22:48.532Z)",
-              "holder_trend_7d=81.1% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/holders_chart, 2026-12-18T21:22:48.567Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 81.3,
-            "band": "H:top10<=20%",
-            "missing": []
-          },
-          {
-            "key": "D",
-            "name": "Developer Risk",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
-            ]
-          },
-          {
-            "key": "A",
-            "name": "Trading Anomalies",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
-            ]
-          }
-        ],
-        "composite": 65.7,
-        "coveragePct": 61.1,
-        "scoreStatus": "PROVISIONAL",
-        "confidencePct": 100,
-        "confidenceBand": "FULL",
-        "scoring": "full",
-        "advice": "INVESTIGATE",
-        "flags": [
-          "FADING"
-        ],
-        "missing": [
-          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
-          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
-          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
-        ],
-        "facts": {
-          "priceUsd": 0.002253318687,
-          "tokenPriceUsd": 0.002253318687,
-          "marketCapUsd": 2160777.89669431,
-          "totalReserveUsd": 141086.6215,
-          "volumeH24Usd": 606990.530741159,
-          "top10SumPct": 18.6965,
-          "top10PctOf20": 16.4063,
-          "top1Pct": 3.3086,
-          "holderCount": 12870,
-          "holderTrend7dPct": 81.1,
-          "uniqueTradersH24": 2312,
-          "poolCreatedAt": "2026-12-09T12:10:13Z",
-          "firstSeenAt": "2026-12-09T18:07:10.994Z",
-          "poolCount": 20,
-          "mcLiqRatio": 15.315257206682137
-        },
-        "fetchedAt": "2026-12-18T21:22:49.042Z",
-        "trendingRank": 3,
-        "imageUrl": "https://coin-images.coingecko.com/coins/images/102180636/large/sje2wjw2pf30losm0bzis3h7mwup.?1796870949",
-        "market": {
-          "pool": "HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo",
-          "chg5m": 0.14,
-          "chg1h": 4.06,
-          "chg24h": -2.71,
-          "buysM5": 1,
-          "sellsM5": 11,
-          "buysH1": 84,
-          "sellsH1": 135,
-          "buyersH1": 53,
-          "sellersH1": 83
-        },
-        "phase": "migrated",
-        "graduationPct": 100,
-        "safety": {
-          "score": 82,
-          "confidence": 80,
-          "dangers": [],
-          "reasons": [
-            "Mint authority revoked",
-            "Freeze authority revoked",
-            "LP burned/locked or not creator-held",
-            "Capped at 90: no screen can prove a token safe",
-            "Capped at 82: only 80% of the checks ran"
-          ],
-          "unavailable": [
-            "honeypot flag",
-            "developer holding"
-          ],
-          "screen": "screen-v1",
-          "raw": {
-            "score": 100,
-            "confidence": 100
-          },
-          "caps": [
-            "Capped at 90: no screen can prove a token safe",
-            "Capped at 82: only 80% of the checks ran"
-          ]
-        },
-        "opportunity": {
-          "score": 24,
-          "confidence": 100,
-          "components": [
-            {
-              "key": "age",
-              "score": 10,
-              "weight": 15,
-              "reason": "pool age 225.2h"
-            },
-            {
-              "key": "holderGrowth",
-              "score": 100,
-              "weight": 20,
-              "reason": "holders +81.1%"
-            },
-            {
-              "key": "uniqueBuyers",
-              "score": 50.7,
-              "weight": 15,
-              "reason": "81 distinct buyers"
-            },
-            {
-              "key": "volumeTrend",
-              "score": 30.2,
-              "weight": 15,
-              "reason": "volume -5.9%"
-            },
-            {
-              "key": "txTrend",
-              "score": 37.5,
-              "weight": 10,
-              "reason": "tx count +0%"
-            },
-            {
-              "key": "buySellRatio",
-              "score": 26.7,
-              "weight": 10,
-              "reason": "buy share 43%"
-            },
-            {
-              "key": "liquidityTrend",
-              "score": 39.9,
-              "weight": 10,
-              "reason": "liquidity 0%"
-            },
-            {
-              "key": "trending",
-              "score": 100,
-              "weight": 5,
-              "reason": "in trending_pools"
-            }
-          ],
-          "fading": true,
-          "reasons": [
-            "Volume down 2 polls in a row (-25)",
-            "age: 10 (pool age 225.2h)",
-            "holderGrowth: 100 (holders +81.1%)",
-            "uniqueBuyers: 50.7 (81 distinct buyers)",
-            "volumeTrend: 30.2 (volume -5.9%)",
-            "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 26.7 (buy share 43%)",
-            "liquidityTrend: 39.9 (liquidity 0%)",
-            "trending: 100 (in trending_pools)"
-          ],
-          "unavailable": []
-        },
-        "tradeVolumeUsd": 15835.4,
-        "tradeCount": 300
-      },
-      {
-        "mint": "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump",
-        "symbol": "Punch",
-        "name": "パンチ",
-        "lifecycle": "MATURE",
-        "primaryPool": "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq",
-        "oldestPool": "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq",
-        "components": [
-          {
-            "key": "M",
-            "name": "Momentum",
-            "weight": 15,
-            "evidence": [
-              "price_change h1=-6.274% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "price_change h24=50.215% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 55,
-            "band": "M:one-positive",
-            "missing": []
-          },
-          {
-            "key": "L",
-            "name": "Liquidity Quality",
-            "weight": 20,
-            "evidence": [
-              "total_reserve=$250,229.599 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "market_cap=$1,213,569.895 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "single-pool penalty −10",
-              "mc/liq ratio=4.8 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 70,
-            "band": "L:reserve>200k",
-            "missing": []
-          },
-          {
-            "key": "O",
-            "name": "Organic Activity",
-            "weight": 15,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
-            ]
-          },
-          {
-            "key": "H",
-            "name": "Holder Distribution",
-            "weight": 20,
-            "evidence": [
-              "top10_sum=20.8965% (/onchain/networks/solana/tokens/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump/top_holders, 2026-12-18T21:22:51.994Z)",
-              "top1_pct=10.0936% (/onchain/networks/solana/tokens/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump/top_holders, 2026-12-18T21:22:51.994Z)",
-              "holder trend down >5% in 7d → penalty −10",
-              "holder_trend_7d=-7.4% (/onchain/networks/solana/tokens/NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump/holders_chart, 2026-12-18T21:22:51.979Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 68.7,
-            "band": "H:top10 20-40%",
-            "missing": []
-          },
-          {
-            "key": "D",
-            "name": "Developer Risk",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
-            ]
-          },
-          {
-            "key": "A",
-            "name": "Trading Anomalies",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
-            ]
-          }
-        ],
-        "composite": 65.4,
-        "coveragePct": 61.1,
-        "scoreStatus": "PROVISIONAL",
-        "confidencePct": 70,
-        "confidenceBand": "FULL",
-        "advice": "INVESTIGATE",
-        "flags": [
-          "TRENDING_LIGHT",
-          "SINGLE_POOL",
-          "FADING"
-        ],
-        "missing": [
-          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
-          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
-          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
-          "promoted to full: top_holders + holders_chart + pool trades fetched (3 CoinGecko calls; early range included when young)",
-          "v0 screen would fail (pool age 317d > 90d) — scored anyway: trending rank 5 (trending-coverage rule)"
-        ],
-        "facts": {
-          "priceUsd": 0.0012266174881463386,
-          "marketCapUsd": 1213569.89472417,
-          "totalReserveUsd": 250229.5991,
-          "volumeH24Usd": 679481.632293342,
-          "top10SumPct": 20.8965,
-          "top1Pct": 10.0936,
-          "holderCount": 30465,
-          "holderTrend7dPct": -7.4,
-          "uniqueTradersH24": 1772,
-          "poolCreatedAt": "2026-02-05T09:01:05Z",
-          "firstSeenAt": "2026-12-09T16:06:43.714Z",
-          "poolCount": 1,
-          "mcLiqRatio": 4.849825516601605
-        },
-        "fetchedAt": "2026-12-18T21:22:52.540Z",
-        "trendingRank": 5,
-        "scoring": "full",
-        "imageUrl": "https://coin-images.coingecko.com/coins/images/102171922/large/resized-custom_%281%29.jpg?1770780738",
-        "market": {
-          "pool": "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq",
-          "chg5m": -0.016,
-          "chg1h": -6.274,
-          "chg24h": 50.215,
-          "buysM5": 1,
-          "sellsM5": 5,
-          "buysH1": 156,
-          "sellsH1": 120,
-          "buyersH1": 101,
-          "sellersH1": 92
-        },
-        "safety": {
-          "score": 77.3,
-          "confidence": 68.3,
-          "dangers": [],
-          "reasons": [
-            "Mint authority revoked",
-            "Freeze authority revoked",
-            "Capped at 90: no screen can prove a token safe",
-            "Capped at 77.3: only 68% of the checks ran"
-          ],
-          "unavailable": [
-            "LP lock/burn state",
-            "honeypot flag",
-            "developer holding"
-          ],
-          "screen": "screen-v1",
-          "raw": {
-            "score": 100,
-            "confidence": 83.3
-          },
-          "caps": [
-            "Capped at 90: no screen can prove a token safe",
-            "Capped at 77.3: only 68% of the checks ran"
-          ]
-        },
-        "opportunity": {
-          "score": 20.9,
-          "confidence": 100,
-          "components": [
-            {
-              "key": "age",
-              "score": 10,
-              "weight": 15,
-              "reason": "pool age 7596.4h"
-            },
-            {
-              "key": "holderGrowth",
-              "score": 0,
-              "weight": 20,
-              "reason": "holders -7.4%"
-            },
-            {
-              "key": "uniqueBuyers",
-              "score": 70,
-              "weight": 15,
-              "reason": "108 distinct buyers"
-            },
-            {
-              "key": "volumeTrend",
-              "score": 23.3,
-              "weight": 15,
-              "reason": "volume -11.3%"
-            },
-            {
-              "key": "txTrend",
-              "score": 37.5,
-              "weight": 10,
-              "reason": "tx count +0%"
-            },
-            {
-              "key": "buySellRatio",
-              "score": 74.4,
-              "weight": 10,
-              "reason": "buy share 57.3%"
-            },
-            {
-              "key": "liquidityTrend",
-              "score": 42.6,
-              "weight": 10,
-              "reason": "liquidity +1.3%"
-            },
-            {
-              "key": "trending",
-              "score": 100,
-              "weight": 5,
-              "reason": "in trending_pools"
-            }
-          ],
-          "fading": true,
-          "reasons": [
-            "Holders declining (-15)",
-            "age: 10 (pool age 7596.4h)",
-            "holderGrowth: 0 (holders -7.4%)",
-            "uniqueBuyers: 70 (108 distinct buyers)",
-            "volumeTrend: 23.3 (volume -11.3%)",
-            "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 74.4 (buy share 57.3%)",
-            "liquidityTrend: 42.6 (liquidity +1.3%)",
-            "trending: 100 (in trending_pools)"
-          ],
-          "unavailable": []
-        },
-        "tradeVolumeUsd": 33828,
+        "tradeVolumeUsd": 17354.6,
         "tradeCount": 300
       },
       {
@@ -719,9 +489,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=15.195% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "price_change h24=32.085% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
+              "price_change h1=9.611% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "price_change h24=25.145% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
             ],
             "status": "COMPUTABLE",
             "score": 70,
@@ -735,14 +505,14 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$123,407.51 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "market_cap=$1,417,811.262 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
+              "total_reserve=$121,379.672 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "market_cap=$1,346,737.419 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
               "single-pool penalty −10",
-              "mc/liq ratio=11.5 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
+              "mc/liq ratio=11.1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 44.7,
+            "score": 44.3,
             "band": "L:reserve 50k-200k",
             "missing": []
           },
@@ -763,12 +533,12 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=26.1131% (/onchain/networks/solana/tokens/CEiGQGYpAtgP6X6RSusNg17UBEAYgWBnzsNegLyTETCH/top_holders, 2026-12-18T21:22:54.073Z)",
-              "top1_pct=4.7445% (/onchain/networks/solana/tokens/CEiGQGYpAtgP6X6RSusNg17UBEAYgWBnzsNegLyTETCH/top_holders, 2026-12-18T21:22:54.073Z)",
-              "holder_trend_7d=181.3% (/onchain/networks/solana/tokens/CEiGQGYpAtgP6X6RSusNg17UBEAYgWBnzsNegLyTETCH/holders_chart, 2026-12-18T21:22:54.118Z)"
+              "top10_sum=25.8655% (/onchain/networks/solana/tokens/CEiGQGYpAtgP6X6RSusNg17UBEAYgWBnzsNegLyTETCH/top_holders, 2026-12-18T21:37:57.841Z)",
+              "top1_pct=4.496% (/onchain/networks/solana/tokens/CEiGQGYpAtgP6X6RSusNg17UBEAYgWBnzsNegLyTETCH/top_holders, 2026-12-18T21:37:57.841Z)",
+              "holder_trend_7d=181.3% (/onchain/networks/solana/tokens/CEiGQGYpAtgP6X6RSusNg17UBEAYgWBnzsNegLyTETCH/holders_chart, 2026-12-18T21:37:57.872Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 70.8,
+            "score": 71.2,
             "band": "H:top10 20-40%",
             "missing": []
           },
@@ -805,8 +575,7 @@
         "advice": "INVESTIGATE",
         "flags": [
           "TRENDING_LIGHT",
-          "SINGLE_POOL",
-          "FADING"
+          "SINGLE_POOL"
         ],
         "missing": [
           "Candle direction unavailable — top band capped at 70.",
@@ -816,35 +585,35 @@
           "promoted to full: top_holders + holders_chart + pool trades fetched (3 CoinGecko calls; early range included when young)"
         ],
         "facts": {
-          "priceUsd": 0.001541817353395641,
-          "marketCapUsd": 1417811.26235108,
-          "totalReserveUsd": 123407.5102,
-          "volumeH24Usd": 951637.307663106,
-          "top10SumPct": 26.1131,
-          "top1Pct": 4.7445,
+          "priceUsd": 0.0014645271748472896,
+          "marketCapUsd": 1346737.41912036,
+          "totalReserveUsd": 121379.6718,
+          "volumeH24Usd": 952910.759960783,
+          "top10SumPct": 25.8655,
+          "top1Pct": 4.496,
           "holderCount": 3364,
           "holderTrend7dPct": 181.3,
-          "uniqueTradersH24": 2165,
+          "uniqueTradersH24": 2160,
           "poolCreatedAt": "2026-12-05T18:30:36Z",
           "firstSeenAt": "2026-12-17T20:39:05.777Z",
           "poolCount": 1,
-          "mcLiqRatio": 11.488857202072294
+          "mcLiqRatio": 11.095246832924456
         },
-        "fetchedAt": "2026-12-18T21:22:54.770Z",
+        "fetchedAt": "2026-12-18T21:37:58.530Z",
         "trendingRank": 8,
         "scoring": "full",
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102180589/large/vgzo4jj1003zrnljxak69h49ihm1.?1796780658",
         "market": {
           "pool": "8XaK2NrSqHPvKPEAGb8emmzZn9iRQ2QPcxDcqT8picfW",
-          "chg5m": 0.281,
-          "chg1h": 15.195,
-          "chg24h": 32.085,
-          "buysM5": 5,
+          "chg5m": -0.47,
+          "chg1h": 9.611,
+          "chg24h": 25.145,
+          "buysM5": 2,
           "sellsM5": 2,
-          "buysH1": 88,
-          "sellsH1": 70,
-          "buyersH1": 59,
-          "sellersH1": 45
+          "buysH1": 71,
+          "sellsH1": 77,
+          "buyersH1": 52,
+          "sellersH1": 47
         },
         "safety": {
           "score": 82,
@@ -872,14 +641,14 @@
           ]
         },
         "opportunity": {
-          "score": 28.6,
+          "score": 54.5,
           "confidence": 100,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 314.9h"
+              "reason": "pool age 315.1h"
             },
             {
               "key": "holderGrowth",
@@ -889,15 +658,15 @@
             },
             {
               "key": "uniqueBuyers",
-              "score": 50.7,
+              "score": 55,
               "weight": 15,
-              "reason": "81 distinct buyers"
+              "reason": "87 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 36.3,
+              "score": 41.7,
               "weight": 15,
-              "reason": "volume -1%"
+              "reason": "volume +3.4%"
             },
             {
               "key": "txTrend",
@@ -907,15 +676,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 60,
+              "score": 61.1,
               "weight": 10,
-              "reason": "buy share 53%"
+              "reason": "buy share 53.3%"
             },
             {
               "key": "liquidityTrend",
-              "score": 42.5,
+              "score": 36.7,
               "weight": 10,
-              "reason": "liquidity +1.3%"
+              "reason": "liquidity -1.6%"
             },
             {
               "key": "trending",
@@ -924,21 +693,20 @@
               "reason": "in trending_pools"
             }
           ],
-          "fading": true,
+          "fading": false,
           "reasons": [
-            "Volume down 2 polls in a row (-25)",
-            "age: 10 (pool age 314.9h)",
+            "age: 10 (pool age 315.1h)",
             "holderGrowth: 100 (holders +181.3%)",
-            "uniqueBuyers: 50.7 (81 distinct buyers)",
-            "volumeTrend: 36.3 (volume -1%)",
+            "uniqueBuyers: 55 (87 distinct buyers)",
+            "volumeTrend: 41.7 (volume +3.4%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 60 (buy share 53%)",
-            "liquidityTrend: 42.5 (liquidity +1.3%)",
+            "buySellRatio: 61.1 (buy share 53.3%)",
+            "liquidityTrend: 36.7 (liquidity -1.6%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 25332.6,
+        "tradeVolumeUsd": 26181.9,
         "tradeCount": 300
       },
       {
@@ -954,9 +722,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=2.82% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/pools, 2026-12-18T21:22:48.652Z)",
-              "price_change h24=6.33% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/pools, 2026-12-18T21:22:48.652Z)",
-              "candle close>open=true (/onchain/networks/solana/pools/BUMh6YebpBvAh4by4oTGJUvzQ9CvH6dqPgrZvXFDMwC1/ohlcv/day, 2026-12-18T21:22:48.652Z)"
+              "price_change h1=2.3% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/pools, 2026-12-18T21:37:51.940Z)",
+              "price_change h24=7.34% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/pools, 2026-12-18T21:37:51.940Z)",
+              "candle close>open=true (/onchain/networks/solana/pools/BUMh6YebpBvAh4by4oTGJUvzQ9CvH6dqPgrZvXFDMwC1/ohlcv/day, 2026-12-18T21:37:51.940Z)"
             ],
             "status": "COMPUTABLE",
             "score": 85,
@@ -968,10 +736,10 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$223,284.709 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:22:48.533Z)",
-              "pool_count=20 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:22:48.533Z)",
-              "market_cap=$3,113,105.732 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:22:48.533Z)",
-              "mc/liq ratio=13.9 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:22:48.533Z)"
+              "total_reserve=$223,317.069 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:37:51.896Z)",
+              "pool_count=20 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:37:51.896Z)",
+              "market_cap=$3,104,645.07 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:37:51.896Z)",
+              "mc/liq ratio=13.9 (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump, 2026-12-18T21:37:51.896Z)"
             ],
             "status": "COMPUTABLE",
             "score": 74.7,
@@ -995,9 +763,9 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=58.5785% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/top_holders, 2026-12-18T21:22:48.544Z)",
-              "top1_pct=30.0276% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/top_holders, 2026-12-18T21:22:48.544Z)",
-              "holder_trend_7d=122.8% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/holders_chart, 2026-12-18T21:22:48.548Z)"
+              "top10_sum=58.5785% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/top_holders, 2026-12-18T21:37:51.896Z)",
+              "top1_pct=30.0276% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/top_holders, 2026-12-18T21:37:51.896Z)",
+              "holder_trend_7d=122.1% (/onchain/networks/solana/tokens/5yC9BM8KUsJTPbWPLfA2N8qH1s9V8DQ3Vcw1G6Jdpump/holders_chart, 2026-12-18T21:37:51.905Z)"
             ],
             "status": "COMPUTABLE",
             "score": 22.1,
@@ -1045,36 +813,36 @@
           "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
         ],
         "facts": {
-          "priceUsd": 0.003101975318,
-          "tokenPriceUsd": 0.003115965423,
-          "marketCapUsd": 3113105.73175901,
-          "totalReserveUsd": 223284.7085,
-          "volumeH24Usd": 1069515.36192316,
+          "priceUsd": 0.003095104806,
+          "tokenPriceUsd": 0.003107496989,
+          "marketCapUsd": 3104645.06986036,
+          "totalReserveUsd": 223317.0687,
+          "volumeH24Usd": 1066124.62099317,
           "top10SumPct": 58.5785,
           "top10PctOf20": 55.1554,
           "top1Pct": 30.0276,
           "holderCount": 11050,
-          "holderTrend7dPct": 122.8,
-          "uniqueTradersH24": 4530,
+          "holderTrend7dPct": 122.1,
+          "uniqueTradersH24": 4509,
           "poolCreatedAt": "2026-02-24T23:53:08Z",
           "firstSeenAt": "2026-12-12T09:36:20.022Z",
           "poolCount": 20,
-          "mcLiqRatio": 13.942314960448847
+          "mcLiqRatio": 13.902408301942573
         },
-        "fetchedAt": "2026-12-18T21:22:49.086Z",
+        "fetchedAt": "2026-12-18T21:37:52.377Z",
         "trendingRank": 2,
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102172181/large/k7l6bhoes1whvey0xxraa9hyyxg3.?1772069604",
         "market": {
           "pool": "BUMh6YebpBvAh4by4oTGJUvzQ9CvH6dqPgrZvXFDMwC1",
-          "chg5m": 0.07,
-          "chg1h": 2.82,
-          "chg24h": 6.33,
-          "buysM5": 31,
-          "sellsM5": 12,
-          "buysH1": 1789,
-          "sellsH1": 438,
-          "buyersH1": 521,
-          "sellersH1": 235
+          "chg5m": 0.6,
+          "chg1h": 2.3,
+          "chg24h": 7.34,
+          "buysM5": 15,
+          "sellsM5": 5,
+          "buysH1": 1251,
+          "sellsH1": 373,
+          "buyersH1": 405,
+          "sellersH1": 218
         },
         "phase": "bonding-curve",
         "graduationPct": null,
@@ -1104,32 +872,32 @@
           "caps": []
         },
         "opportunity": {
-          "score": 54.8,
+          "score": 67.2,
           "confidence": 100,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 7125.5h"
+              "reason": "pool age 7125.7h"
             },
             {
               "key": "holderGrowth",
               "score": 100,
               "weight": 20,
-              "reason": "holders +122.8%"
+              "reason": "holders +122.1%"
             },
             {
               "key": "uniqueBuyers",
-              "score": 62.1,
+              "score": 73.6,
               "weight": 15,
-              "reason": "97 distinct buyers"
+              "reason": "113 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 7.7,
+              "score": 79.5,
               "weight": 15,
-              "reason": "volume -23.9%"
+              "reason": "volume +33.6%"
             },
             {
               "key": "txTrend",
@@ -1141,13 +909,13 @@
               "key": "buySellRatio",
               "score": 100,
               "weight": 10,
-              "reason": "buy share 74.7%"
+              "reason": "buy share 71.7%"
             },
             {
               "key": "liquidityTrend",
-              "score": 40.6,
+              "score": 40,
               "weight": 10,
-              "reason": "liquidity +0.3%"
+              "reason": "liquidity +0%"
             },
             {
               "key": "trending",
@@ -1158,57 +926,54 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 10 (pool age 7125.5h)",
-            "holderGrowth: 100 (holders +122.8%)",
-            "uniqueBuyers: 62.1 (97 distinct buyers)",
-            "volumeTrend: 7.7 (volume -23.9%)",
+            "age: 10 (pool age 7125.7h)",
+            "holderGrowth: 100 (holders +122.1%)",
+            "uniqueBuyers: 73.6 (113 distinct buyers)",
+            "volumeTrend: 79.5 (volume +33.6%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 100 (buy share 74.7%)",
-            "liquidityTrend: 40.6 (liquidity +0.3%)",
+            "buySellRatio: 100 (buy share 71.7%)",
+            "liquidityTrend: 40 (liquidity +0%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 9180.7,
+        "tradeVolumeUsd": 12261.9,
         "tradeCount": 300
       },
       {
-        "mint": "EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump",
-        "symbol": "SAKURA",
-        "name": "Sakura",
-        "lifecycle": "MATURE",
-        "primaryPool": "9WTHZuyJwCXwxKaunPaowBwv3iFdBGeEuBS9GykLPHmp",
-        "oldestPool": "9WTHZuyJwCXwxKaunPaowBwv3iFdBGeEuBS9GykLPHmp",
+        "mint": "7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump",
+        "symbol": "TWO",
+        "name": "TwoStrangers",
+        "lifecycle": "ESTABLISHED",
+        "primaryPool": "cC5kYKLWpD1nmCwvb8YGtZjqNuyAbe58b8HeuZiAuJV",
+        "oldestPool": "HdngvFTYVLFETcmv5ND3G3upH4yNR5r6NLyFUJtYD5mo",
         "components": [
           {
             "key": "M",
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=2.171% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "price_change h24=78.599% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
+              "price_change h1=-4.7% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/pools, 2026-12-18T21:37:51.966Z)",
+              "price_change h24=-7.45% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/pools, 2026-12-18T21:37:51.966Z)",
+              "candle close>open=true (/onchain/networks/solana/pools/cC5kYKLWpD1nmCwvb8YGtZjqNuyAbe58b8HeuZiAuJV/ohlcv/day, 2026-12-18T21:37:51.966Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 70,
-            "band": "M:both-positive-candle-capped",
-            "missing": [
-              "Candle direction unavailable — top band capped at 70."
-            ]
+            "score": 10,
+            "band": "M:negative-or-flat",
+            "missing": []
           },
           {
             "key": "L",
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$82,688.579 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "market_cap=$643,137.003 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "single-pool penalty −10",
-              "mc/liq ratio=7.8 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
+              "total_reserve=$139,791.559 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:37:51.877Z)",
+              "pool_count=20 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:37:51.877Z)",
+              "market_cap=$2,055,740.23 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:37:51.877Z)",
+              "mc/liq ratio=14.7 (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump, 2026-12-18T21:37:51.877Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 36.5,
+            "score": 58,
             "band": "L:reserve 50k-200k",
             "missing": []
           },
@@ -1229,9 +994,239 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=31.6074% (/onchain/networks/solana/tokens/EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump/top_holders, 2026-12-18T21:22:51.237Z)",
-              "top1_pct=10.002% (/onchain/networks/solana/tokens/EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump/top_holders, 2026-12-18T21:22:51.237Z)",
-              "holder_trend_7d=225% (/onchain/networks/solana/tokens/EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump/holders_chart, 2026-12-18T21:22:51.241Z)"
+              "top10_sum=18.6965% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/top_holders, 2026-12-18T21:37:51.887Z)",
+              "top1_pct=3.3086% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/top_holders, 2026-12-18T21:37:51.887Z)",
+              "holder_trend_7d=81.1% (/onchain/networks/solana/tokens/7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump/holders_chart, 2026-12-18T21:37:51.892Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 81.3,
+            "band": "H:top10<=20%",
+            "missing": []
+          },
+          {
+            "key": "D",
+            "name": "Developer Risk",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
+            ]
+          },
+          {
+            "key": "A",
+            "name": "Trading Anomalies",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
+            ]
+          }
+        ],
+        "composite": 53.4,
+        "coveragePct": 61.1,
+        "scoreStatus": "PROVISIONAL",
+        "confidencePct": 100,
+        "confidenceBand": "FULL",
+        "scoring": "full",
+        "advice": "INVESTIGATE",
+        "flags": [],
+        "missing": [
+          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
+          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
+          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
+        ],
+        "facts": {
+          "priceUsd": 0.002153065966,
+          "tokenPriceUsd": 0.002143782515,
+          "marketCapUsd": 2055740.22958507,
+          "totalReserveUsd": 139791.5587,
+          "volumeH24Usd": 212757.790983804,
+          "top10SumPct": 18.6965,
+          "top10PctOf20": 16.4063,
+          "top1Pct": 3.3086,
+          "holderCount": 12870,
+          "holderTrend7dPct": 81.1,
+          "uniqueTradersH24": 502,
+          "poolCreatedAt": "2026-12-09T12:10:13Z",
+          "firstSeenAt": "2026-12-09T18:07:10.994Z",
+          "poolCount": 20,
+          "mcLiqRatio": 14.705753685720008
+        },
+        "fetchedAt": "2026-12-18T21:37:52.611Z",
+        "trendingRank": 3,
+        "imageUrl": "https://coin-images.coingecko.com/coins/images/102180636/large/sje2wjw2pf30losm0bzis3h7mwup.?1796870949",
+        "market": {
+          "pool": "cC5kYKLWpD1nmCwvb8YGtZjqNuyAbe58b8HeuZiAuJV",
+          "chg5m": 0,
+          "chg1h": -4.7,
+          "chg24h": -7.45,
+          "buysM5": 0,
+          "sellsM5": 3,
+          "buysH1": 10,
+          "sellsH1": 4,
+          "buyersH1": 5,
+          "sellersH1": 4
+        },
+        "phase": "migrated",
+        "graduationPct": 100,
+        "safety": {
+          "score": 77.3,
+          "confidence": 68.3,
+          "dangers": [],
+          "reasons": [
+            "Mint authority revoked",
+            "Freeze authority revoked",
+            "Capped at 90: no screen can prove a token safe",
+            "Capped at 77.3: only 68% of the checks ran"
+          ],
+          "unavailable": [
+            "LP lock/burn state",
+            "honeypot flag",
+            "developer holding"
+          ],
+          "screen": "screen-v1",
+          "raw": {
+            "score": 100,
+            "confidence": 83.3
+          },
+          "caps": [
+            "Capped at 90: no screen can prove a token safe",
+            "Capped at 77.3: only 68% of the checks ran"
+          ]
+        },
+        "opportunity": {
+          "score": 73.6,
+          "confidence": 100,
+          "components": [
+            {
+              "key": "age",
+              "score": 10,
+              "weight": 15,
+              "reason": "pool age 225.5h"
+            },
+            {
+              "key": "holderGrowth",
+              "score": 100,
+              "weight": 20,
+              "reason": "holders +81.1%"
+            },
+            {
+              "key": "uniqueBuyers",
+              "score": 97.1,
+              "weight": 15,
+              "reason": "146 distinct buyers"
+            },
+            {
+              "key": "volumeTrend",
+              "score": 100,
+              "weight": 15,
+              "reason": "volume +185.7%"
+            },
+            {
+              "key": "txTrend",
+              "score": 37.5,
+              "weight": 10,
+              "reason": "tx count +0%"
+            },
+            {
+              "key": "buySellRatio",
+              "score": 100,
+              "weight": 10,
+              "reason": "buy share 67.7%"
+            },
+            {
+              "key": "liquidityTrend",
+              "score": 38.2,
+              "weight": 10,
+              "reason": "liquidity -0.9%"
+            },
+            {
+              "key": "trending",
+              "score": 100,
+              "weight": 5,
+              "reason": "in trending_pools"
+            }
+          ],
+          "fading": false,
+          "reasons": [
+            "age: 10 (pool age 225.5h)",
+            "holderGrowth: 100 (holders +81.1%)",
+            "uniqueBuyers: 97.1 (146 distinct buyers)",
+            "volumeTrend: 100 (volume +185.7%)",
+            "txTrend: 37.5 (tx count +0%)",
+            "buySellRatio: 100 (buy share 67.7%)",
+            "liquidityTrend: 38.2 (liquidity -0.9%)",
+            "trending: 100 (in trending_pools)"
+          ],
+          "unavailable": []
+        },
+        "tradeVolumeUsd": 45235.1,
+        "tradeCount": 300
+      },
+      {
+        "mint": "EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump",
+        "symbol": "SAKURA",
+        "name": "Sakura",
+        "lifecycle": "MATURE",
+        "primaryPool": "9WTHZuyJwCXwxKaunPaowBwv3iFdBGeEuBS9GykLPHmp",
+        "oldestPool": "9WTHZuyJwCXwxKaunPaowBwv3iFdBGeEuBS9GykLPHmp",
+        "components": [
+          {
+            "key": "M",
+            "name": "Momentum",
+            "weight": 15,
+            "evidence": [
+              "price_change h1=-3.656% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "price_change h24=88.444% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 55,
+            "band": "M:one-positive",
+            "missing": []
+          },
+          {
+            "key": "L",
+            "name": "Liquidity Quality",
+            "weight": 20,
+            "evidence": [
+              "total_reserve=$78,898.306 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "market_cap=$581,628.131 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "single-pool penalty −10",
+              "mc/liq ratio=7.4 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 35.8,
+            "band": "L:reserve 50k-200k",
+            "missing": []
+          },
+          {
+            "key": "O",
+            "name": "Organic Activity",
+            "weight": 15,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
+            ]
+          },
+          {
+            "key": "H",
+            "name": "Holder Distribution",
+            "weight": 20,
+            "evidence": [
+              "top10_sum=31.6074% (/onchain/networks/solana/tokens/EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump/top_holders, 2026-12-18T21:37:54.457Z)",
+              "top1_pct=10.002% (/onchain/networks/solana/tokens/EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump/top_holders, 2026-12-18T21:37:54.457Z)",
+              "holder_trend_7d=229.2% (/onchain/networks/solana/tokens/EWiVNxCqNatzV2paBHyfKUwGLnk7WKs9uZTA5jkTpump/holders_chart, 2026-12-18T21:37:54.473Z)"
             ],
             "status": "COMPUTABLE",
             "score": 62.6,
@@ -1263,7 +1258,7 @@
             ]
           }
         ],
-        "composite": 55.1,
+        "composite": 50.8,
         "coveragePct": 61.1,
         "scoreStatus": "PROVISIONAL",
         "confidencePct": 70,
@@ -1271,10 +1266,10 @@
         "advice": "INVESTIGATE",
         "flags": [
           "TRENDING_LIGHT",
-          "SINGLE_POOL"
+          "SINGLE_POOL",
+          "FADING"
         ],
         "missing": [
-          "Candle direction unavailable — top band capped at 70.",
           "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
           "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
           "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
@@ -1282,35 +1277,35 @@
           "v0 screen would fail (pool age 302d > 90d) — scored anyway: trending rank 1 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.0007057932943130193,
-          "marketCapUsd": 643137.002773833,
-          "totalReserveUsd": 82688.5788,
-          "volumeH24Usd": 2132253.54064297,
+          "priceUsd": 0.0006403657104138025,
+          "marketCapUsd": 581628.130998467,
+          "totalReserveUsd": 78898.3062,
+          "volumeH24Usd": 2140574.23099379,
           "top10SumPct": 31.6074,
           "top1Pct": 10.002,
-          "holderCount": 4527,
-          "holderTrend7dPct": 225,
-          "uniqueTradersH24": 8079,
+          "holderCount": 4586,
+          "holderTrend7dPct": 229.2,
+          "uniqueTradersH24": 8069,
           "poolCreatedAt": "2026-02-19T22:41:59Z",
           "firstSeenAt": "2026-12-18T03:17:04.647Z",
           "poolCount": 1,
-          "mcLiqRatio": 7.777821461043577
+          "mcLiqRatio": 7.37187094389698
         },
-        "fetchedAt": "2026-12-18T21:22:51.878Z",
+        "fetchedAt": "2026-12-18T21:37:55.349Z",
         "trendingRank": 1,
         "scoring": "full",
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102173625/large/fe3ly0hvmzdkqv9xjlv4yqp5lbet.?1780540108",
         "market": {
           "pool": "9WTHZuyJwCXwxKaunPaowBwv3iFdBGeEuBS9GykLPHmp",
-          "chg5m": 1.371,
-          "chg1h": 2.171,
-          "chg24h": 78.599,
-          "buysM5": 16,
-          "sellsM5": 3,
-          "buysH1": 604,
-          "sellsH1": 384,
-          "buyersH1": 275,
-          "sellersH1": 250
+          "chg5m": 4.047,
+          "chg1h": -3.656,
+          "chg24h": 88.444,
+          "buysM5": 23,
+          "sellsM5": 34,
+          "buysH1": 730,
+          "sellsH1": 395,
+          "buyersH1": 359,
+          "sellersH1": 254
         },
         "safety": {
           "score": 77.3,
@@ -1338,32 +1333,32 @@
           ]
         },
         "opportunity": {
-          "score": 51.7,
+          "score": 37.8,
           "confidence": 100,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 7246.7h"
+              "reason": "pool age 7246.9h"
             },
             {
               "key": "holderGrowth",
               "score": 100,
               "weight": 20,
-              "reason": "holders +225%"
+              "reason": "holders +229.2%"
             },
             {
               "key": "uniqueBuyers",
-              "score": 57.1,
+              "score": 100,
               "weight": 15,
-              "reason": "90 distinct buyers"
+              "reason": "158 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 24,
+              "score": 29.5,
               "weight": 15,
-              "reason": "volume -10.8%"
+              "reason": "volume -6.4%"
             },
             {
               "key": "txTrend",
@@ -1373,15 +1368,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 52.2,
+              "score": 100,
               "weight": 10,
-              "reason": "buy share 50.7%"
+              "reason": "buy share 76.7%"
             },
             {
               "key": "liquidityTrend",
-              "score": 40.5,
+              "score": 30.8,
               "weight": 10,
-              "reason": "liquidity +0.3%"
+              "reason": "liquidity -4.6%"
             },
             {
               "key": "trending",
@@ -1390,20 +1385,21 @@
               "reason": "in trending_pools"
             }
           ],
-          "fading": false,
+          "fading": true,
           "reasons": [
-            "age: 10 (pool age 7246.7h)",
-            "holderGrowth: 100 (holders +225%)",
-            "uniqueBuyers: 57.1 (90 distinct buyers)",
-            "volumeTrend: 24 (volume -10.8%)",
+            "Volume down 2 polls in a row (-25)",
+            "age: 10 (pool age 7246.9h)",
+            "holderGrowth: 100 (holders +229.2%)",
+            "uniqueBuyers: 100 (158 distinct buyers)",
+            "volumeTrend: 29.5 (volume -6.4%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 52.2 (buy share 50.7%)",
-            "liquidityTrend: 40.5 (liquidity +0.3%)",
+            "buySellRatio: 100 (buy share 76.7%)",
+            "liquidityTrend: 30.8 (liquidity -4.6%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 13476.1,
+        "tradeVolumeUsd": 12614.6,
         "tradeCount": 300
       },
       {
@@ -1419,9 +1415,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-31.371% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "price_change h24=1101.347% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
+              "price_change h1=-17.447% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "price_change h24=1344.834% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
             ],
             "status": "COMPUTABLE",
             "score": 55,
@@ -1433,12 +1429,12 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$26,861.239 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
+              "total_reserve=$29,823.793 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
               "single-pool penalty −10"
             ],
             "status": "COMPUTABLE",
-            "score": 18.4,
+            "score": 19.9,
             "band": "L:reserve 10k-50k",
             "missing": [
               "market_cap_usd missing — mc/liq penalty not applied."
@@ -1461,9 +1457,9 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=26.2921% (/onchain/networks/solana/tokens/7yV9JzdVQoE5NA6A9fpU82kHoZhYJ5YV7ejuND6Kpump/top_holders, 2026-12-18T21:22:53.409Z)",
-              "top1_pct=8.681% (/onchain/networks/solana/tokens/7yV9JzdVQoE5NA6A9fpU82kHoZhYJ5YV7ejuND6Kpump/top_holders, 2026-12-18T21:22:53.409Z)",
-              "holder_trend_7d=6339.1% (/onchain/networks/solana/tokens/7yV9JzdVQoE5NA6A9fpU82kHoZhYJ5YV7ejuND6Kpump/holders_chart, 2026-12-18T21:22:53.430Z)"
+              "top10_sum=26.2921% (/onchain/networks/solana/tokens/7yV9JzdVQoE5NA6A9fpU82kHoZhYJ5YV7ejuND6Kpump/top_holders, 2026-12-18T21:37:56.997Z)",
+              "top1_pct=8.681% (/onchain/networks/solana/tokens/7yV9JzdVQoE5NA6A9fpU82kHoZhYJ5YV7ejuND6Kpump/top_holders, 2026-12-18T21:37:56.997Z)",
+              "holder_trend_7d=6417.4% (/onchain/networks/solana/tokens/7yV9JzdVQoE5NA6A9fpU82kHoZhYJ5YV7ejuND6Kpump/holders_chart, 2026-12-18T21:37:56.918Z)"
             ],
             "status": "COMPUTABLE",
             "score": 70.6,
@@ -1495,7 +1491,7 @@
             ]
           }
         ],
-        "composite": 47.4,
+        "composite": 47.9,
         "coveragePct": 61.1,
         "scoreStatus": "PROVISIONAL",
         "confidencePct": 60,
@@ -1503,8 +1499,7 @@
         "advice": "HIGH_RISK",
         "flags": [
           "TRENDING_LIGHT",
-          "SINGLE_POOL",
-          "FADING"
+          "SINGLE_POOL"
         ],
         "missing": [
           "market_cap_usd missing — mc/liq penalty not applied.",
@@ -1515,35 +1510,35 @@
           "v0 screen would fail (market cap unknown) — scored anyway: trending rank 7 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.00016005787963568877,
+          "priceUsd": 0.00019151137657839878,
           "marketCapUsd": null,
-          "totalReserveUsd": 26861.2387,
-          "volumeH24Usd": 1442574.22091744,
+          "totalReserveUsd": 29823.7928,
+          "volumeH24Usd": 1471446.24151883,
           "top10SumPct": 26.2921,
           "top1Pct": 8.681,
-          "holderCount": 1481,
-          "holderTrend7dPct": 6339.1,
-          "uniqueTradersH24": 5500,
+          "holderCount": 1499,
+          "holderTrend7dPct": 6417.4,
+          "uniqueTradersH24": 5540,
           "poolCreatedAt": "2026-12-17T18:42:30Z",
           "firstSeenAt": "2026-12-18T14:15:27.083Z",
           "poolCount": 1,
           "mcLiqRatio": null
         },
-        "fetchedAt": "2026-12-18T21:22:53.975Z",
+        "fetchedAt": "2026-12-18T21:37:57.700Z",
         "trendingRank": 7,
         "scoring": "full",
         "imageUrl": "https://assets.geckoterminal.com/3y0ox1pm632hisfzqi08qu41spou",
         "market": {
           "pool": "HEfCgvrxoHKZziu2kZL98oqQudbNBkFSHsUMyWMEW1xT",
-          "chg5m": -6.795,
-          "chg1h": -31.371,
-          "chg24h": 1101.347,
-          "buysM5": 83,
-          "sellsM5": 37,
-          "buysH1": 660,
-          "sellsH1": 368,
-          "buyersH1": 317,
-          "sellersH1": 237
+          "chg5m": -6.1,
+          "chg1h": -17.447,
+          "chg24h": 1344.834,
+          "buysM5": 40,
+          "sellsM5": 40,
+          "buysH1": 816,
+          "sellsH1": 677,
+          "buyersH1": 360,
+          "sellersH1": 352
         },
         "safety": {
           "score": 82,
@@ -1553,7 +1548,7 @@
             "Mint authority revoked",
             "Freeze authority revoked",
             "LP burned/locked or not creator-held",
-            "Shallow liquidity $27K (-5)",
+            "Shallow liquidity $30K (-5)",
             "Capped at 90: no screen can prove a token safe",
             "Capped at 82: only 80% of the checks ran"
           ],
@@ -1572,32 +1567,32 @@
           ]
         },
         "opportunity": {
-          "score": 45.5,
+          "score": 68.5,
           "confidence": 100,
           "components": [
             {
               "key": "age",
-              "score": 84.1,
+              "score": 84,
               "weight": 15,
-              "reason": "pool age 26.7h"
+              "reason": "pool age 26.9h"
             },
             {
               "key": "holderGrowth",
               "score": 100,
               "weight": 20,
-              "reason": "holders +6339.1%"
+              "reason": "holders +6417.4%"
             },
             {
               "key": "uniqueBuyers",
-              "score": 85,
+              "score": 39.3,
               "weight": 15,
-              "reason": "129 distinct buyers"
+              "reason": "65 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 29.1,
+              "score": 100,
               "weight": 15,
-              "reason": "volume -6.7%"
+              "reason": "volume +68.4%"
             },
             {
               "key": "txTrend",
@@ -1607,15 +1602,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 100,
+              "score": 0,
               "weight": 10,
-              "reason": "buy share 68.3%"
+              "reason": "buy share 35%"
             },
             {
               "key": "liquidityTrend",
-              "score": 19.9,
+              "score": 62.1,
               "weight": 10,
-              "reason": "liquidity -10.1%"
+              "reason": "liquidity +11%"
             },
             {
               "key": "trending",
@@ -1624,21 +1619,20 @@
               "reason": "in trending_pools"
             }
           ],
-          "fading": true,
+          "fading": false,
           "reasons": [
-            "Volume down 2 polls in a row (-25)",
-            "age: 84.1 (pool age 26.7h)",
-            "holderGrowth: 100 (holders +6339.1%)",
-            "uniqueBuyers: 85 (129 distinct buyers)",
-            "volumeTrend: 29.1 (volume -6.7%)",
+            "age: 84 (pool age 26.9h)",
+            "holderGrowth: 100 (holders +6417.4%)",
+            "uniqueBuyers: 39.3 (65 distinct buyers)",
+            "volumeTrend: 100 (volume +68.4%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 100 (buy share 68.3%)",
-            "liquidityTrend: 19.9 (liquidity -10.1%)",
+            "buySellRatio: 0 (buy share 35%)",
+            "liquidityTrend: 62.1 (liquidity +11%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 10987.2,
+        "tradeVolumeUsd": 18497.9,
         "tradeCount": 300
       },
       {
@@ -1654,9 +1648,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-21.058% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "price_change h24=4174.82% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
+              "price_change h1=-42.798% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "price_change h24=3112.484% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
             ],
             "status": "COMPUTABLE",
             "score": 55,
@@ -1668,12 +1662,12 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$28,800.072 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
+              "total_reserve=$25,065.038 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
               "single-pool penalty −10"
             ],
             "status": "COMPUTABLE",
-            "score": 19.4,
+            "score": 17.5,
             "band": "L:reserve 10k-50k",
             "missing": [
               "market_cap_usd missing — mc/liq penalty not applied."
@@ -1696,9 +1690,9 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=35.6411% (/onchain/networks/solana/tokens/5AKD6AqoaHxuePTZUfSkiHM6gpCT4tJ6UMrNwDZGpump/top_holders, 2026-12-18T21:22:54.882Z)",
-              "top1_pct=14.0048% (/onchain/networks/solana/tokens/5AKD6AqoaHxuePTZUfSkiHM6gpCT4tJ6UMrNwDZGpump/top_holders, 2026-12-18T21:22:54.882Z)",
-              "holder_trend_7d=116.2% (/onchain/networks/solana/tokens/5AKD6AqoaHxuePTZUfSkiHM6gpCT4tJ6UMrNwDZGpump/holders_chart, 2026-12-18T21:22:54.891Z)"
+              "top10_sum=35.6411% (/onchain/networks/solana/tokens/5AKD6AqoaHxuePTZUfSkiHM6gpCT4tJ6UMrNwDZGpump/top_holders, 2026-12-18T21:37:58.655Z)",
+              "top1_pct=14.0048% (/onchain/networks/solana/tokens/5AKD6AqoaHxuePTZUfSkiHM6gpCT4tJ6UMrNwDZGpump/top_holders, 2026-12-18T21:37:58.655Z)",
+              "holder_trend_7d=116.2% (/onchain/networks/solana/tokens/5AKD6AqoaHxuePTZUfSkiHM6gpCT4tJ6UMrNwDZGpump/holders_chart, 2026-12-18T21:37:58.664Z)"
             ],
             "status": "COMPUTABLE",
             "score": 56.5,
@@ -1730,7 +1724,7 @@
             ]
           }
         ],
-        "composite": 42.6,
+        "composite": 41.9,
         "coveragePct": 61.1,
         "scoreStatus": "PROVISIONAL",
         "confidencePct": 60,
@@ -1738,8 +1732,7 @@
         "advice": "HIGH_RISK",
         "flags": [
           "TRENDING_LIGHT",
-          "SINGLE_POOL",
-          "FADING"
+          "SINGLE_POOL"
         ],
         "missing": [
           "market_cap_usd missing — mc/liq penalty not applied.",
@@ -1750,35 +1743,35 @@
           "v0 screen would fail (market cap unknown; pool age 686d > 90d) — scored anyway: trending rank 9 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.00010409362783581602,
+          "priceUsd": 0.00007868324825624482,
           "marketCapUsd": null,
-          "totalReserveUsd": 28800.072,
-          "volumeH24Usd": 2077393.84112786,
+          "totalReserveUsd": 25065.0383,
+          "volumeH24Usd": 2092227.48667276,
           "top10SumPct": 35.6411,
           "top1Pct": 14.0048,
           "holderCount": 3051,
           "holderTrend7dPct": 116.2,
-          "uniqueTradersH24": 7755,
+          "uniqueTradersH24": 7780,
           "poolCreatedAt": "2025-02-01T05:21:31Z",
           "firstSeenAt": "2026-12-18T15:15:31.618Z",
           "poolCount": 1,
           "mcLiqRatio": null
         },
-        "fetchedAt": "2026-12-18T21:22:55.625Z",
+        "fetchedAt": "2026-12-18T21:37:59.620Z",
         "trendingRank": 9,
         "scoring": "full",
         "imageUrl": "https://assets.geckoterminal.com/tuwxr0pkn5s3shfzxbr7e83shys4",
         "market": {
           "pool": "4CdF2c9ospY2dKKuonv7qgL1iUNMyujVJhcWZmWVz238",
-          "chg5m": -0.282,
-          "chg1h": -21.058,
-          "chg24h": 4174.82,
-          "buysM5": 5,
-          "sellsM5": 7,
-          "buysH1": 400,
-          "sellsH1": 318,
-          "buyersH1": 221,
-          "sellersH1": 209
+          "chg5m": 7.027,
+          "chg1h": -42.798,
+          "chg24h": 3112.484,
+          "buysM5": 37,
+          "sellsM5": 26,
+          "buysH1": 579,
+          "sellsH1": 413,
+          "buyersH1": 257,
+          "sellersH1": 243
         },
         "safety": {
           "score": 77.3,
@@ -1787,7 +1780,7 @@
           "reasons": [
             "Mint authority revoked",
             "Freeze authority revoked",
-            "Shallow liquidity $29K (-5)",
+            "Shallow liquidity $25K (-5)",
             "Capped at 90: no screen can prove a token safe",
             "Capped at 77.3: only 68% of the checks ran"
           ],
@@ -1807,14 +1800,14 @@
           ]
         },
         "opportunity": {
-          "score": 34,
+          "score": 61,
           "confidence": 100,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 16456h"
+              "reason": "pool age 16456.3h"
             },
             {
               "key": "holderGrowth",
@@ -1824,15 +1817,15 @@
             },
             {
               "key": "uniqueBuyers",
-              "score": 51.4,
+              "score": 62.9,
               "weight": 15,
-              "reason": "82 distinct buyers"
+              "reason": "98 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 25.1,
+              "score": 84.6,
               "weight": 15,
-              "reason": "volume -9.9%"
+              "reason": "volume +37.7%"
             },
             {
               "key": "txTrend",
@@ -1842,15 +1835,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 32.2,
+              "score": 72.2,
               "weight": 10,
-              "reason": "buy share 44.7%"
+              "reason": "buy share 56.7%"
             },
             {
               "key": "liquidityTrend",
-              "score": 40.8,
+              "score": 14.1,
               "weight": 10,
-              "reason": "liquidity +0.4%"
+              "reason": "liquidity -13%"
             },
             {
               "key": "trending",
@@ -1859,43 +1852,42 @@
               "reason": "in trending_pools"
             }
           ],
-          "fading": true,
+          "fading": false,
           "reasons": [
-            "Holders declining (-15)",
-            "age: 10 (pool age 16456h)",
+            "age: 10 (pool age 16456.3h)",
             "holderGrowth: 100 (holders +116.2%)",
-            "uniqueBuyers: 51.4 (82 distinct buyers)",
-            "volumeTrend: 25.1 (volume -9.9%)",
+            "uniqueBuyers: 62.9 (98 distinct buyers)",
+            "volumeTrend: 84.6 (volume +37.7%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 32.2 (buy share 44.7%)",
-            "liquidityTrend: 40.8 (liquidity +0.4%)",
+            "buySellRatio: 72.2 (buy share 56.7%)",
+            "liquidityTrend: 14.1 (liquidity -13%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 7972.1,
+        "tradeVolumeUsd": 10974.5,
         "tradeCount": 300
       },
       {
-        "mint": "AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump",
-        "symbol": "katakana",
-        "name": "Air Katakana",
+        "mint": "Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump",
+        "symbol": "Ollie",
+        "name": "Ollie",
         "lifecycle": "NEW_POOL",
-        "primaryPool": "9A5Uk6wwzNtHYqjzSFwiSgjemGQAKj3A3dK5e4g497fv",
-        "oldestPool": "9A5Uk6wwzNtHYqjzSFwiSgjemGQAKj3A3dK5e4g497fv",
+        "primaryPool": "AtSa88jubpmpBWzq31RrdNgMJSbiGxSv7MZXX68y14yu",
+        "oldestPool": "AtSa88jubpmpBWzq31RrdNgMJSbiGxSv7MZXX68y14yu",
         "components": [
           {
             "key": "M",
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-15.274% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "price_change h24=-33.11% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
+              "price_change h1=14.2% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "price_change h24=-13.345% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 10,
-            "band": "M:negative-or-flat",
+            "score": 55,
+            "band": "M:one-positive",
             "missing": []
           },
           {
@@ -1903,8 +1895,8 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$8,017.292 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
+              "total_reserve=$9,960.093 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
               "single-pool penalty −10"
             ],
             "status": "COMPUTABLE",
@@ -1931,9 +1923,245 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=50.5382% (/onchain/networks/solana/tokens/AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump/top_holders, 2026-12-18T21:22:55.721Z)",
-              "top1_pct=30.3706% (/onchain/networks/solana/tokens/AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump/top_holders, 2026-12-18T21:22:55.721Z)",
-              "holder_trend_7d=47.8% (/onchain/networks/solana/tokens/AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump/holders_chart, 2026-12-18T21:22:55.743Z)"
+              "top10_sum=49.9756% (/onchain/networks/solana/tokens/Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump/top_holders, 2026-12-18T21:37:56.215Z)",
+              "top1_pct=28.8253% (/onchain/networks/solana/tokens/Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump/top_holders, 2026-12-18T21:37:56.215Z)",
+              "holder trend down >5% in 7d → penalty −10",
+              "holder_trend_7d=-44.2% (/onchain/networks/solana/tokens/Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump/holders_chart, 2026-12-18T21:37:56.232Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 25,
+            "band": "H:top10 40-60%",
+            "missing": []
+          },
+          {
+            "key": "D",
+            "name": "Developer Risk",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
+            ]
+          },
+          {
+            "key": "A",
+            "name": "Trading Anomalies",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
+            ]
+          }
+        ],
+        "composite": 24.1,
+        "coveragePct": 61.1,
+        "scoreStatus": "PROVISIONAL",
+        "confidencePct": 60,
+        "confidenceBand": "LOW_CONFIDENCE",
+        "advice": "HIGH_RISK",
+        "flags": [
+          "TRENDING_LIGHT",
+          "SINGLE_POOL",
+          "FADING"
+        ],
+        "missing": [
+          "market_cap_usd missing — mc/liq penalty not applied.",
+          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
+          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
+          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
+          "promoted to full: top_holders + holders_chart + pool trades fetched (3 CoinGecko calls; early range included when young)",
+          "v0 screen would fail (reserve $9,960 < $10,000; market cap unknown) — scored anyway: trending rank 6 (trending-coverage rule)"
+        ],
+        "facts": {
+          "priceUsd": 0.000020468162874755015,
+          "marketCapUsd": null,
+          "totalReserveUsd": 9960.0932,
+          "volumeH24Usd": 2040595.7595463,
+          "top10SumPct": 49.9756,
+          "top1Pct": 28.8253,
+          "holderCount": 966,
+          "holderTrend7dPct": -44.2,
+          "uniqueTradersH24": 6693,
+          "poolCreatedAt": "2026-12-17T23:37:29Z",
+          "firstSeenAt": "2026-12-18T04:47:04.565Z",
+          "poolCount": 1,
+          "mcLiqRatio": null
+        },
+        "fetchedAt": "2026-12-18T21:37:56.771Z",
+        "trendingRank": 6,
+        "scoring": "full",
+        "imageUrl": "https://assets.geckoterminal.com/pr5oucrf9y6ew6i1czhac8tu9ket",
+        "market": {
+          "pool": "AtSa88jubpmpBWzq31RrdNgMJSbiGxSv7MZXX68y14yu",
+          "chg5m": -0.292,
+          "chg1h": 14.2,
+          "chg24h": -13.345,
+          "buysM5": 1,
+          "sellsM5": 8,
+          "buysH1": 66,
+          "sellsH1": 72,
+          "buyersH1": 40,
+          "sellersH1": 53
+        },
+        "safety": {
+          "score": 80,
+          "confidence": 80,
+          "dangers": [],
+          "reasons": [
+            "Mint authority revoked",
+            "Freeze authority revoked",
+            "Thin liquidity $9960 (-15)",
+            "LP burned/locked or not creator-held",
+            "Capped at 82: only 80% of the checks ran",
+            "Capped at 80: pool is under 24h old"
+          ],
+          "unavailable": [
+            "honeypot flag",
+            "developer holding"
+          ],
+          "screen": "screen-v1",
+          "raw": {
+            "score": 85,
+            "confidence": 100
+          },
+          "caps": [
+            "Capped at 82: only 80% of the checks ran",
+            "Capped at 80: pool is under 24h old"
+          ]
+        },
+        "opportunity": {
+          "score": 27,
+          "confidence": 100,
+          "components": [
+            {
+              "key": "age",
+              "score": 86.9,
+              "weight": 15,
+              "reason": "pool age 22h"
+            },
+            {
+              "key": "holderGrowth",
+              "score": 0,
+              "weight": 20,
+              "reason": "holders -44.2%"
+            },
+            {
+              "key": "uniqueBuyers",
+              "score": 48.6,
+              "weight": 15,
+              "reason": "78 distinct buyers"
+            },
+            {
+              "key": "volumeTrend",
+              "score": 32,
+              "weight": 15,
+              "reason": "volume -4.4%"
+            },
+            {
+              "key": "txTrend",
+              "score": 37.5,
+              "weight": 10,
+              "reason": "tx count +0%"
+            },
+            {
+              "key": "buySellRatio",
+              "score": 35.6,
+              "weight": 10,
+              "reason": "buy share 45.7%"
+            },
+            {
+              "key": "liquidityTrend",
+              "score": 45.4,
+              "weight": 10,
+              "reason": "liquidity +2.7%"
+            },
+            {
+              "key": "trending",
+              "score": 100,
+              "weight": 5,
+              "reason": "in trending_pools"
+            }
+          ],
+          "fading": true,
+          "reasons": [
+            "Liquidity -37.2% below peak (-15)",
+            "age: 86.9 (pool age 22h)",
+            "holderGrowth: 0 (holders -44.2%)",
+            "uniqueBuyers: 48.6 (78 distinct buyers)",
+            "volumeTrend: 32 (volume -4.4%)",
+            "txTrend: 37.5 (tx count +0%)",
+            "buySellRatio: 35.6 (buy share 45.7%)",
+            "liquidityTrend: 45.4 (liquidity +2.7%)",
+            "trending: 100 (in trending_pools)"
+          ],
+          "unavailable": []
+        },
+        "tradeVolumeUsd": 4953.6,
+        "tradeCount": 300
+      },
+      {
+        "mint": "AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump",
+        "symbol": "katakana",
+        "name": "Air Katakana",
+        "lifecycle": "ESTABLISHED",
+        "primaryPool": "9A5Uk6wwzNtHYqjzSFwiSgjemGQAKj3A3dK5e4g497fv",
+        "oldestPool": "9A5Uk6wwzNtHYqjzSFwiSgjemGQAKj3A3dK5e4g497fv",
+        "components": [
+          {
+            "key": "M",
+            "name": "Momentum",
+            "weight": 15,
+            "evidence": [
+              "price_change h1=-12.98% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "price_change h24=-35.042% (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 10,
+            "band": "M:negative-or-flat",
+            "missing": []
+          },
+          {
+            "key": "L",
+            "name": "Liquidity Quality",
+            "weight": 20,
+            "evidence": [
+              "total_reserve=$8,073.002 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:37:48.170Z)",
+              "single-pool penalty −10"
+            ],
+            "status": "COMPUTABLE",
+            "score": 0,
+            "band": "L:reserve<10k",
+            "missing": [
+              "market_cap_usd missing — mc/liq penalty not applied."
+            ]
+          },
+          {
+            "key": "O",
+            "name": "Organic Activity",
+            "weight": 15,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
+            ]
+          },
+          {
+            "key": "H",
+            "name": "Holder Distribution",
+            "weight": 20,
+            "evidence": [
+              "top10_sum=50.5382% (/onchain/networks/solana/tokens/AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump/top_holders, 2026-12-18T21:37:59.785Z)",
+              "top1_pct=30.3706% (/onchain/networks/solana/tokens/AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump/top_holders, 2026-12-18T21:37:59.785Z)",
+              "holder_trend_7d=47.8% (/onchain/networks/solana/tokens/AtVSWHZKEYJPd4yZxHm6t1WSDiximS88yyGQVkN2pump/holders_chart, 2026-12-18T21:37:59.764Z)"
             ],
             "status": "COMPUTABLE",
             "score": 34.2,
@@ -1982,50 +2210,49 @@
           "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
           "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
           "promoted to full: top_holders + holders_chart + pool trades fetched (3 CoinGecko calls; early range included when young)",
-          "v0 screen would fail (reserve $8,017 < $10,000; market cap unknown) — scored anyway: trending rank 10 (trending-coverage rule)"
+          "v0 screen would fail (reserve $8,073 < $10,000; market cap unknown) — scored anyway: trending rank 10 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.0000153558369725591,
+          "priceUsd": 0.00001557730160137961,
           "marketCapUsd": null,
-          "totalReserveUsd": 8017.2917,
-          "volumeH24Usd": 1264407.55166156,
+          "totalReserveUsd": 8073.0022,
+          "volumeH24Usd": 1133752.29660589,
           "top10SumPct": 50.5382,
           "top1Pct": 30.3706,
           "holderCount": 584,
           "holderTrend7dPct": 47.8,
-          "uniqueTradersH24": 4743,
+          "uniqueTradersH24": 4405,
           "poolCreatedAt": "2026-12-17T21:33:15Z",
           "firstSeenAt": "2026-12-18T07:21:40.801Z",
           "poolCount": 1,
           "mcLiqRatio": null
         },
-        "fetchedAt": "2026-12-18T21:22:57.938Z",
+        "fetchedAt": "2026-12-18T21:38:00.537Z",
         "trendingRank": 10,
         "scoring": "full",
         "imageUrl": "https://assets.geckoterminal.com/e6m2kc7gvqkox2w5axvr2q3a2x0a",
         "market": {
           "pool": "9A5Uk6wwzNtHYqjzSFwiSgjemGQAKj3A3dK5e4g497fv",
-          "chg5m": -0.098,
-          "chg1h": -15.274,
-          "chg24h": -33.11,
-          "buysM5": 0,
+          "chg5m": -1.52,
+          "chg1h": -12.98,
+          "chg24h": -35.042,
+          "buysM5": 2,
           "sellsM5": 2,
-          "buysH1": 37,
-          "sellsH1": 65,
-          "buyersH1": 24,
-          "sellersH1": 48
+          "buysH1": 33,
+          "sellsH1": 58,
+          "buyersH1": 22,
+          "sellersH1": 43
         },
         "safety": {
-          "score": 80,
+          "score": 82,
           "confidence": 80,
           "dangers": [],
           "reasons": [
             "Mint authority revoked",
             "Freeze authority revoked",
-            "Thin liquidity $8017 (-15)",
+            "Thin liquidity $8073 (-15)",
             "LP burned/locked or not creator-held",
-            "Capped at 82: only 80% of the checks ran",
-            "Capped at 80: pool is under 24h old"
+            "Capped at 82: only 80% of the checks ran"
           ],
           "unavailable": [
             "honeypot flag",
@@ -2037,19 +2264,18 @@
             "confidence": 100
           },
           "caps": [
-            "Capped at 82: only 80% of the checks ran",
-            "Capped at 80: pool is under 24h old"
+            "Capped at 82: only 80% of the checks ran"
           ]
         },
         "opportunity": {
-          "score": 6.3,
+          "score": 23.4,
           "confidence": 100,
           "components": [
             {
               "key": "age",
-              "score": 85.8,
+              "score": 85.7,
               "weight": 15,
-              "reason": "pool age 23.8h"
+              "reason": "pool age 24.1h"
             },
             {
               "key": "holderGrowth",
@@ -2059,13 +2285,13 @@
             },
             {
               "key": "uniqueBuyers",
-              "score": 53.6,
+              "score": 52.9,
               "weight": 15,
-              "reason": "85 distinct buyers"
+              "reason": "84 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 35.9,
+              "score": 35.8,
               "weight": 15,
               "reason": "volume -1.3%"
             },
@@ -2077,15 +2303,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 42.2,
+              "score": 43.3,
               "weight": 10,
-              "reason": "buy share 47.7%"
+              "reason": "buy share 48%"
             },
             {
               "key": "liquidityTrend",
-              "score": 20.7,
+              "score": 41.4,
               "weight": 10,
-              "reason": "liquidity -9.6%"
+              "reason": "liquidity +0.7%"
             },
             {
               "key": "trending",
@@ -2096,1190 +2322,963 @@
           ],
           "fading": true,
           "reasons": [
-            "Volume down 4 polls in a row (-25)",
-            "Liquidity -33.7% below peak (-15)",
-            "Holders declining (-15)",
-            "age: 85.8 (pool age 23.8h)",
+            "Volume down 5 polls in a row (-25)",
+            "Liquidity -33.2% below peak (-15)",
+            "age: 85.7 (pool age 24.1h)",
             "holderGrowth: 100 (holders +47.8%)",
-            "uniqueBuyers: 53.6 (85 distinct buyers)",
-            "volumeTrend: 35.9 (volume -1.3%)",
+            "uniqueBuyers: 52.9 (84 distinct buyers)",
+            "volumeTrend: 35.8 (volume -1.3%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 42.2 (buy share 47.7%)",
-            "liquidityTrend: 20.7 (liquidity -9.6%)",
+            "buySellRatio: 43.3 (buy share 48%)",
+            "liquidityTrend: 41.4 (liquidity +0.7%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 5700,
-        "tradeCount": 300
-      },
-      {
-        "mint": "Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump",
-        "symbol": "Ollie",
-        "name": "Ollie",
-        "lifecycle": "NEW_POOL",
-        "primaryPool": "AtSa88jubpmpBWzq31RrdNgMJSbiGxSv7MZXX68y14yu",
-        "oldestPool": "AtSa88jubpmpBWzq31RrdNgMJSbiGxSv7MZXX68y14yu",
-        "components": [
-          {
-            "key": "M",
-            "name": "Momentum",
-            "weight": 15,
-            "evidence": [
-              "price_change h1=-0.33% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "price_change h24=-18.091% (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 10,
-            "band": "M:negative-or-flat",
-            "missing": []
-          },
-          {
-            "key": "L",
-            "name": "Liquidity Quality",
-            "weight": 20,
-            "evidence": [
-              "total_reserve=$9,697.688 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-18T21:22:44.954Z)",
-              "single-pool penalty −10"
-            ],
-            "status": "COMPUTABLE",
-            "score": 0,
-            "band": "L:reserve<10k",
-            "missing": [
-              "market_cap_usd missing — mc/liq penalty not applied."
-            ]
-          },
-          {
-            "key": "O",
-            "name": "Organic Activity",
-            "weight": 15,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
-            ]
-          },
-          {
-            "key": "H",
-            "name": "Holder Distribution",
-            "weight": 20,
-            "evidence": [
-              "top10_sum=49.9756% (/onchain/networks/solana/tokens/Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump/top_holders, 2026-12-18T21:22:52.649Z)",
-              "top1_pct=28.8253% (/onchain/networks/solana/tokens/Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump/top_holders, 2026-12-18T21:22:52.649Z)",
-              "holder trend down >5% in 7d → penalty −10",
-              "holder_trend_7d=-44.2% (/onchain/networks/solana/tokens/Az8u8yBpY2mgch5DH4sQd1RFgTRg6eabKwtDPK5Vpump/holders_chart, 2026-12-18T21:22:52.682Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 25,
-            "band": "H:top10 40-60%",
-            "missing": []
-          },
-          {
-            "key": "D",
-            "name": "Developer Risk",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
-            ]
-          },
-          {
-            "key": "A",
-            "name": "Trading Anomalies",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
-            ]
-          }
-        ],
-        "composite": 11.8,
-        "coveragePct": 61.1,
-        "scoreStatus": "PROVISIONAL",
-        "confidencePct": 60,
-        "confidenceBand": "LOW_CONFIDENCE",
-        "advice": "HIGH_RISK",
-        "flags": [
-          "TRENDING_LIGHT",
-          "SINGLE_POOL",
-          "FADING"
-        ],
-        "missing": [
-          "market_cap_usd missing — mc/liq penalty not applied.",
-          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
-          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
-          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
-          "promoted to full: top_holders + holders_chart + pool trades fetched (3 CoinGecko calls; early range included when young)",
-          "v0 screen would fail (reserve $9,698 < $10,000; market cap unknown) — scored anyway: trending rank 6 (trending-coverage rule)"
-        ],
-        "facts": {
-          "priceUsd": 0.000019596811011127508,
-          "marketCapUsd": null,
-          "totalReserveUsd": 9697.6884,
-          "volumeH24Usd": 2040269.20957344,
-          "top10SumPct": 49.9756,
-          "top1Pct": 28.8253,
-          "holderCount": 966,
-          "holderTrend7dPct": -44.2,
-          "uniqueTradersH24": 6688,
-          "poolCreatedAt": "2026-12-17T23:37:29Z",
-          "firstSeenAt": "2026-12-18T04:47:04.565Z",
-          "poolCount": 1,
-          "mcLiqRatio": null
-        },
-        "fetchedAt": "2026-12-18T21:22:53.305Z",
-        "trendingRank": 6,
-        "scoring": "full",
-        "imageUrl": "https://assets.geckoterminal.com/pr5oucrf9y6ew6i1czhac8tu9ket",
-        "market": {
-          "pool": "AtSa88jubpmpBWzq31RrdNgMJSbiGxSv7MZXX68y14yu",
-          "chg5m": -6.924,
-          "chg1h": -0.33,
-          "chg24h": -18.091,
-          "buysM5": 2,
-          "sellsM5": 5,
-          "buysH1": 71,
-          "sellsH1": 74,
-          "buyersH1": 46,
-          "sellersH1": 55
-        },
-        "safety": {
-          "score": 80,
-          "confidence": 80,
-          "dangers": [],
-          "reasons": [
-            "Mint authority revoked",
-            "Freeze authority revoked",
-            "Thin liquidity $9698 (-15)",
-            "LP burned/locked or not creator-held",
-            "Capped at 82: only 80% of the checks ran",
-            "Capped at 80: pool is under 24h old"
-          ],
-          "unavailable": [
-            "honeypot flag",
-            "developer holding"
-          ],
-          "screen": "screen-v1",
-          "raw": {
-            "score": 85,
-            "confidence": 100
-          },
-          "caps": [
-            "Capped at 82: only 80% of the checks ran",
-            "Capped at 80: pool is under 24h old"
-          ]
-        },
-        "opportunity": {
-          "score": 28.2,
-          "confidence": 100,
-          "components": [
-            {
-              "key": "age",
-              "score": 87.1,
-              "weight": 15,
-              "reason": "pool age 21.8h"
-            },
-            {
-              "key": "holderGrowth",
-              "score": 0,
-              "weight": 20,
-              "reason": "holders -44.2%"
-            },
-            {
-              "key": "uniqueBuyers",
-              "score": 50,
-              "weight": 15,
-              "reason": "80 distinct buyers"
-            },
-            {
-              "key": "volumeTrend",
-              "score": 43.7,
-              "weight": 15,
-              "reason": "volume +4.9%"
-            },
-            {
-              "key": "txTrend",
-              "score": 37.5,
-              "weight": 10,
-              "reason": "tx count +0%"
-            },
-            {
-              "key": "buySellRatio",
-              "score": 37.8,
-              "weight": 10,
-              "reason": "buy share 46.3%"
-            },
-            {
-              "key": "liquidityTrend",
-              "score": 35.8,
-              "weight": 10,
-              "reason": "liquidity -2.1%"
-            },
-            {
-              "key": "trending",
-              "score": 100,
-              "weight": 5,
-              "reason": "in trending_pools"
-            }
-          ],
-          "fading": true,
-          "reasons": [
-            "Liquidity -38.9% below peak (-15)",
-            "age: 87.1 (pool age 21.8h)",
-            "holderGrowth: 0 (holders -44.2%)",
-            "uniqueBuyers: 50 (80 distinct buyers)",
-            "volumeTrend: 43.7 (volume +4.9%)",
-            "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 37.8 (buy share 46.3%)",
-            "liquidityTrend: 35.8 (liquidity -2.1%)",
-            "trending: 100 (in trending_pools)"
-          ],
-          "unavailable": []
-        },
-        "tradeVolumeUsd": 5180.8,
+        "tradeVolumeUsd": 5623.2,
         "tradeCount": 300
       }
     ],
     "screenedOut": [],
     "droppedCandidates": [
       {
-        "mint": "4v4g1zy7m425DiQQyHvT3znRWfN8BZTpudsMg5sW7jwP",
-        "symbol": "AGI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "5g8Y1KEk4uXETE1oGDoRfmeyxJaaMpxpvVJNjCiysWbt",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:22Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "8PgZnFg588bSKHgP6grkT3qfRcutbefT8Bcw1RCzpump",
-        "symbol": "CHRISTMAS",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "DfTT21RrVRM8fKxrEKo1HLZe8CegojdBNQLZLWribfdu",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:22Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "7E9KCSmX1Y3u5sqDaKT258Hhpgcdjsf1NZAA1fQ1pump",
-        "symbol": "AI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "CrHE6eT8qVo3SnM9MPXScjrTXGaazPvcJ9Euku5CMQ6",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:18Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "CWHgJPeYGZUod2cbDH22EdFdthSGhavSpsuHTKDrm5DN",
-        "symbol": "Claude",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "76Qkn5VU7xqvYzvLjGw7BKryLLxYJ36gDbFP6g4PVTDY",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:18Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "EH9RApgGoF7GH2Z6JGvkZDQT4gw57e2ocJ7xZTZbpump",
-        "symbol": "vrl",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "AEJ69w9Sz1wRjbBgU6RsD8yp54GmTRrZoK2kGrjvL89c",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:18Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "3oxkfPwZ4dc4XkHWa44vi973vr396nMsNQCQrY6WMcah",
-        "symbol": "BUILDRS",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "5vEPJg53H5Ns3tLoykCmB19QANCd9jDzYGPGNjDUmA8E",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:17Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "4YN4HWf1pBfuGk9RDK9M6sdV5k6tyrrhGo8jbAVStf33",
-        "symbol": "PACO",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "CCqGngLm12sR53xaS4kGJLCFrEacgdfKfTT1f5JGMkPd",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:14Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "GBqeMjmvheYxeN7Wk5rHXCC86KDRE4EYBx2cGoNqpump",
+        "mint": "EDeUQFXYUdMNBv278rhedymJfzKgAmtQdBJ37bFLpump",
         "symbol": "TOBI$",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "HnQx4nGZeczUByPbUNeU7yPsWUBjztTmAEE2PVa4d47M",
+        "discoveryPoolAddress": "6iqa6inbT6M6bhqRAWPdTuomYzXsgBW1rdP5guPNcESz",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:14Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:28Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "4gKLMKUMjBycTjxFMzsVd7DP7fZDHuyacVdcG2jjpump",
-        "symbol": "AI",
+        "mint": "G2imrjgtbdyeaAF8ifadAaEDrQ6zi2RG4p8ahX9kpump",
+        "symbol": "LLM Psychosis",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "3sWevnEJAitrBBmEB1vr8GNiFxE7cVmP2uoZ75XxL3sV",
+        "discoveryPoolAddress": "63yF3b52msVgSzgyeWZKHv4UjDrLxNuhoj3VCmCZs1Sp",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:13Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:28Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "CFVfqJgn3iRsQaB7AQqf9QzKDhQ2oLvRauC6KKqNpump",
-        "symbol": "AR",
+        "mint": "AENKPSswShp6KZsPv7ZdFZhzGLBsVVMQwYTYUCDcpump",
+        "symbol": "FUG",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "CU8umrM47rm2UMdV9cgmUaYrJM3MUqUTNfkMtgexKqDu",
+        "discoveryPoolAddress": "D843ePmMXDmp8NVLd3j7raafN2PqnLa7hDTXjoEeBbB6",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:10Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:27Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "CRdPseqh4fJuGqQ2T1kEZk79BJLAwhbQFoigF7dDsxXE",
-        "symbol": "Prplcncl",
+        "mint": "FSitq7GXmnNYutg5xVLp9CGtr2csrxRAarvFnnjM6jto",
+        "symbol": "SCAM",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "9JLQmfLyuyDuKuDKDK8r9GqYnnLJbL4kGsLfGvSGGcLr",
+        "discoveryPoolAddress": "AyHtubFGTqMHP7GjhxjwKwnEL5uaeNAp9kieL3tan7ZU",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:10Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:24Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "B1aX3XujsmZzjDYBD9XYqSR3wfTuMtQVSBV9Jsjqpump",
-        "symbol": "YAK",
+        "mint": "2F7SnMngU1Qr7QYNy7nsXLLpQMhWowb6ekY4rMoVpump",
+        "symbol": "LIAR",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "42jRmicM1JPm3Bj7e8L1ix3HkJULrnHCFvTs7sxeF5ap",
+        "discoveryPoolAddress": "7rgm32HtLxw3i7e8pUBnCShMk9DyVMfZbm9dViMTFTPW",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:03Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:23Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "HJ9aGb9jRnMLUzapjqcGppQzdgbNPbygHhRXSapppump",
-        "symbol": "TJRC",
+        "mint": "FVATkDiWPBBu5FkBA8LXASbN9QH9CjkttJrhRY2Jpump",
+        "symbol": "BPCATE",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "4yM65YTWhA54MYooG8ULrTaE6dpgnrUkufxtszGGaHHx",
+        "discoveryPoolAddress": "9iEagnkdGDBFPeo6gK5E3FLrVjy6DztdjoUGXNgkXSZc",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:02Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:23Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "5axAn2LMY24VJAMSggBg38nNQ8Ysc84qkg7Y7AXVpump",
-        "symbol": "CHRISTMAS",
+        "mint": "62dnYyECgF2opP2bRPv8WDBjW2x9ECXp3v84Xi3a1ign",
+        "symbol": "ALIGN",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "5CkGtB9DU3M7oQx4gsXo33ypZPckcz7JcnkGKeXAqWRs",
+        "discoveryPoolAddress": "FoqQbFGLQaK6pKriar6ye8PdwR2LmatR8jEcRFF3bRy1",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:01Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:21Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "ESRtMwG27Q12YkWJuSTEunu6Jbv7WwWNFcJ4rb93pump",
-        "symbol": "GrenCAT",
+        "mint": "2TP54ZV9hYiAPrFbXxvqVuSyRbFFskq96aRQAZWspump",
+        "symbol": "EIDOS",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "443UusjeX2GuXgM9bpJF6qqEqt3rrgvw5jGuTSQBvB5x",
+        "discoveryPoolAddress": "HGM2aDcHrca2kNVjxpZStm6WGuBJZSFquCQktMBifvJ4",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:00Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
+        "poolCreatedAt": "2026-12-18T21:37:17Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "EVJugUxPzMXxaPMAUE42WFnw3ntMxT2hKf5uNgAgxJ6t",
-        "symbol": "NBNKDC",
+        "mint": "Ck6tfrBDqpPq7rrUFH1rQiLmpCbh2PgYGSKtfBVapump",
+        "symbol": "MGOAT",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "3rZmcws8VN4PVKruW1D27xJoTTvNDZo15CSj97BkGYvh",
+        "discoveryPoolAddress": "29Z9PvYjiV8NZbjfodHEBZ8ypWRD98HpbbjqcySAin6R",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:22:00Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:37:16Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "Hz2qv17hjsRTeMNauKzuyG7Qc38sHUBzTUbhEGMJXhAX",
-        "symbol": "MORT",
+        "mint": "7yTJEgzNiK1TQ4YB1JQRZEgDZEo2185iJ9VUMEgAPfwB",
+        "symbol": "JIRO",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "BKNvVGKzXdyDNQ41jPcmSq7ax5MBCYZELTpD3umfu6FY",
+        "discoveryPoolAddress": "2N9oQ1JVZtKLDupMZJCSNGKfpuEs8vdUHPc6BQHRGW9v",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:56Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:37:15Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "8Hfi3cp7nPLDExqofKQCp3zNjW4m4L4TvfjK91xDmUQp",
-        "symbol": "thre",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "9W2fkFsQXBjRYtXf1yok3RudkQp9q7BHReGbPjxmf1qc",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:54Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "G1d69MaRU2A4UMWWnergvwdmVpgqSmSJmGNzqjFgpump",
-        "symbol": "PepeVE",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "3pWbSzUoQUKgbniKk7y3d6KVfSuDwppcWY2PsC9gkR11",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:53Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "9dYHUHwLXfWPcNj3oee6xJgFyLrxNfvvkCVFbWuSpump",
-        "symbol": "SOOTS",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "NEmmMCJ5sYT9g2QLL3pW6y3goxhQcZ91rvhTucUrsHH",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:52Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "FwJQoeZfHNu4UXjQWCqjeRPurkae7ojsT72zm4Jnpump",
-        "symbol": "GrenCAT",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "2Zk9g3peEaWHMhuS54j9LmGEMFQJv25tq7gncRsVa8Fz",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:52Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "JBPzx27SkFBnTNW4ihTG8FVVjB9g6G2SsrYjtYXepump",
-        "symbol": "sol",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "3QdYgpTjhunBAzk5psx6HNpcZcrMqLb6RSqC7kpYEDnv",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:52Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "4u1ktnBXwLZe6bu31tvBo3W76357dGBpoWv9Q7Bupump",
-        "symbol": "Claudius",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "2CCaJBYcHyjA3bTADbdzmQsEYr6M8Cwt7RY8kyTirmxF",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:49Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "GuTgufWbpze5J39bd1ccziZ8cXBQrwKS7jgVJZHYHuqv",
-        "symbol": "AGI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "HLTGFLGKTba1NbHBn9tqT6gVuqJqNbwEUG8TAqVddxTQ",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:49Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "CvXTpZew3ZBQTt26h9akC1TLnfEfB73V1SMY2CPpump",
-        "symbol": "SXSN",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "2DbrJTxzUNoJrFpNzMi6BScHH5Cwr4cuaMDr4KPqKaps",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:44Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "ELExEKFNHJZmDM3LeQAsN68Ae9UTAupq9h7fAiBcBAGS",
-        "symbol": "AI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "FmJd3SJH4fm2z4Necck5e8oxj5e45ZeMMGoZZnJropKF",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:43Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "uSnnQot4fUdZLHVxWcEdz5dTkSk6zSEMFJ9aLD9pump",
+        "mint": "JBewugiA6s3zAw9tfqf9cXQBBKYJa36u3qhsqnk5pump",
         "symbol": "Claude",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "EEHd2aFsFfG6m2Z6YMGLPCA1VeNHcTx6akLCmMgbBfqA",
+        "discoveryPoolAddress": "GLr7ra8RZeUbkuMFu48G45FLQMYcHsDE5YvwxL7BVxDG",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:43Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:37:15Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "3Mee1QCtPZALThx1v2TgHgYHsKgxcgcom6UB9ZiZysa4",
-        "symbol": "Mailbox",
+        "mint": "JBabSK117ZqXhksZuj7RKo2zZehEqbYf5DmZzQNBpump",
+        "symbol": "$AURA",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "6Fobvi2mfYbWgPCjE4QSJZcEcH8MzHQPSSt1gx75QE4S",
+        "discoveryPoolAddress": "4h8oZa8S4FPDtjYCwgQ8QpWQEVA1wBmZTVt6GnAjm344",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:41Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:37:14Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "49BJNSrrjRt2xjQe5XsLhXGNJqutENxadGo5fzEHpump",
-        "symbol": "PepeVE",
+        "mint": "yMJN7p9biAYkfzY98KYogKuawSfA9U6Zbz1bB6Ypump",
+        "symbol": "$MEOW$",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "8Ao7BzH4rScHBpCqXEZg832hD2cCce1cHXenA133mw8N",
+        "discoveryPoolAddress": "CR4TMbrY78MnrXKNHf1ooKkdoq2gmLNpXdon56me3C5v",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:40Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:37:14Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "BwptK9naUtZt7tcgmEp6Xy8gp1332aHbDfLDHmeaJCzY",
-        "symbol": "FLOPEDIA",
+        "mint": "8KjjYzm9bT3it4mGFoCqjoqind5DYTCP41S2jT3pump",
+        "symbol": "Rattle",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "29cxJk7prBZ3KoDn6HJTMX7XcyApqLHwf3rKACATwtGz",
+        "discoveryPoolAddress": "AwGKrD6anw6DRGHKSJYFFB1UUJcpAuGsur55o1VKfK7g",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:40Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:37:12Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "8tnUYQbbC6KKRRqdQdgSibFtkjrKgjRQXPw3n75Vpump",
+        "mint": "9sm8FrqxeV8rvrRqs8Ka92zndLEwwRudr9WrS6Azpump",
+        "symbol": "$100%",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "ENnX3qgoZEefV1xtPB9amfQkPETJsLyBtgKLhruHgw9v",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:11Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "C9dP7sccZjZFQ6LFuZGKo3FtkfWmfJfj71SE173PkZbg",
+        "symbol": "Elon",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "6oC9ZobWcFLrw1RVARZPa9Nkhdc5yK4xHK9MKJw2jurD",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:09Z",
+        "firstSeenAt": "2026-12-18T21:37:48.515Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "6HoPkknUCyzAhwMdzCMdy5ggo1knoVt3tQ5pxfRUdndg",
+        "symbol": "jito",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "7tEFoXaqiEVcZcWrpuvHcR5nob73XrfHE64FPsRqnxtu",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:08Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "EJzPTbB4gi2X861hjyMv2VimaUnMaBfybHnSex92ZbCW",
+        "symbol": "DOCHI",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "B2siw97ZHNL3kCtBUu6gTCNxt7cKi3M4gQH4RCKfs9Yh",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:07Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "f7QVKoRgZp5XqwbXzdX9XFCKeYstNCDYmhMY7ffSTNK",
+        "symbol": "SPURDO",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "EK8zZ6MqRwLjjcaoqPs3kKcPHBNjp1QhW9WX5GJ5RzkC",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:06Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "2Sjmwc618zMiU9RUT8iL3TzMKJYWbRiHMSorujZuBdsd",
+        "symbol": "PADITA",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "CdJgSd2TRFb5YwABDL3KCRk1pySoNu2U9USSpQ11uB3V",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:05Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "AHdvxR2B8TqWgme5hqxJyhkRnpjpzoNZCfH7kDGopump",
+        "symbol": "LAMBO",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "2CNrDntberCh6sXA8Zg7FmZunwQs7ebQD2ddHkcjCNhn",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:05Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "69uNhRARYEVPAiTnqjwwyRz94uxGqMtMvYcZhMWHpump",
+        "symbol": "FILES",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "7PmwTweJBFqx5q12gQwXi6NqyKSqZhSmg295vLnDQZYP",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:04Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "FwhQncoT3UahJPdYtQWoWiR9FnCGSjUVFZt1kaWepump",
+        "symbol": "TOAD",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "HoVBbE3DXcW3trb4i6Fghx2zg5Cxm9MHr6TXaKBMrP8w",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:03Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "3gDZUgrLq4SWcXYXa3foMkSYGn2HEgjZuFHJeTYUpump",
+        "symbol": "boobs",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "5nrwTJDmWN4vCm3VWu2obsHCUT7QUSBSPG5FMkUQ33Qu",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:02Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "uiYB9cvzzuAUKM97ryrrj95BFbSMK18wbnFs6tk2ipL",
+        "symbol": "AutismJump",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "FdZeXv38AUcFyYGnhxTgXFq83CJhcientHGSoLWLmb4Q",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:37:01Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "7zUcHAbDRA8QbBw3igjyvWAs2RwJ9UtoYUTF4xumvuX7",
+        "symbol": "CHAINCLU",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "EerZCPeZFSKsSJTubnoP8EfhWiMzQ4entJ4Aniu77ejU",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:58Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "M6cLqZFM5PsBrT5DXa2LXgxC2NfB4ouNkknVB9JmDAf",
+        "symbol": "trillys",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "E2GnFW81HPn7sytU5xc1Spg6YXJiFyBZ3QB1kAP6L6qX",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:58Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "7n3MgMdXPmWf9zkXm7bXmjnsNicnR7dpNxuQkUMu84aR",
+        "symbol": "Elon",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "7Wf9yeBBkEiWrnH4e4864gEPda8eUW13BgYMxVGfHscB",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:57Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "4yp6z1bUCKZYJW5nfVFZm8zkm7wyik2o99TTMcBxU4we",
+        "symbol": "FEELS",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "S9KsvM4cBXA3adzxTnoQW4K9UcVHVDgKXjo3Xb7dEqg",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:56Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "CEBkehs4Cp4Mhf5VEhGZD3TyDn7Xj73Ki3zg1qZ5pump",
+        "symbol": "Braincraft",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "2QL353hFsryeFX3g5Xpu6upkTQ2MTL1a8xVYuZjTXM1w",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:55Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "7d8QbSZJa4TWDQuAooiCEoHrqyZGFv2BUasSjqJPEUgX",
+        "symbol": "MDMT",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "D6dLHiMgzkBLQSrCFN9sowHVKDddrVqQYwDjkREikYiP",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:53Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "7Tnia4Vk6RYYvLVBeVdwQgne8BKq4X5eyQ3XeVEgpump",
+        "symbol": "RICK",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "8A5gjEjT3xYd3LJNd8e2XRRcfoVXcy7MwXDf5byBX6we",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:52Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "94ToXYU8oEt5CpaZvVQzz76nhGxTxzV4D3yPjdwNpump",
         "symbol": "AGI",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "Goc7Lz5mG6gBp4wp1daeDs33s7WXAkFGtLLx7DbibzpF",
+        "discoveryPoolAddress": "HC1e45Y91F2ctuLHaNAQh4oPtLKXVcLy2d9Y6jbi7Dm5",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:39Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:36:51Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "9EPpEV9k8PxZcm31qSG73Q8cLfr8ykqBj71762bspump",
-        "symbol": "67",
+        "mint": "2LzrF5HkBC7jj6EkBobbQoL6h1RBXY8eRbUXg4Whpump",
+        "symbol": "DERP",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "AYGVSPbiBVxEyJbrC62SQEXpjQo6buuazGskcGC8SLCd",
+        "discoveryPoolAddress": "HrfdnXMSuhuXC4sJXkryMBMxpPBpZGaHuBa4agEUK9Va",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:37Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:36:48Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "C95BSsZZ2gacamxdfXGrpmDjoEB5dd9ETooB6QWrpump",
-        "symbol": "AI",
+        "mint": "5XqkeW2qAfAeUr7u1qjEsPJAGb6tCSgcCtk1Zfw7nigg",
+        "symbol": "TRD",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "9AMvYL3FHUTbkPRAueQSaEF79Vz4uDGVJSPckbGG59Ya",
+        "discoveryPoolAddress": "Dbt4WJthzPJcikEAjywyfHU1d4NEwCey6ZtSR5eo38nr",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:33Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:36:48Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "8Q1LXA9X7STGpyotBwYM44etXoGieUce227yamQ3KG92",
-        "symbol": "DONUT",
+        "mint": "5ajiPEvHyKNa7qNBWyUYibx31QBu9ZZEQrm22iy9HR1z",
+        "symbol": "Stakecat",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "ExFt8XNvRRCoRTxCMc1JouUdL9cTkEgHDaJ3ThCQXXTg",
+        "discoveryPoolAddress": "6RouqdppijKtauAptPCE6DwTJFxpZ3ka9o7fYm8iSThR",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:32Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:36:44Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "BhmMXA524VHDhejN7wsLzoZdBcbRu5BFGuPttabLpump",
-        "symbol": "AI",
+        "mint": "GwbwDQegbrEKMVRADbpiivYA3fuNLp1WPMnR8d1Hpump",
+        "symbol": "mayhem",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "6XdrhX7gxrQxqog7DQo9GzqcRM5YC9XrZirXN8rGD7Y1",
+        "discoveryPoolAddress": "AH5dzJvaeBxopPYmK1tugTd5kweuBtANzHa1HpkDLNgz",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:32Z",
-        "firstSeenAt": "2026-12-18T21:22:45.625Z",
+        "poolCreatedAt": "2026-12-18T21:36:44Z",
+        "firstSeenAt": "2026-12-18T21:37:48.807Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "6V5ut2LnFRVCr3hjdThhhRA9XhSnH7MxkKRX4qukpump",
-        "symbol": "AI",
+        "mint": "GUS9mm3ifwzLyJU8GbBMCco5UutS2TX8XWThL4tRpump",
+        "symbol": "$MEOW$",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "BmmFFvJzAzbywMbTZyyWygwsbuhjzjgfWkwfFr7Uoiu",
+        "discoveryPoolAddress": "2fWutr37rw636Ye3aARxumyXoXqtWxFna8hpdPTAYgEz",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:31Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:43Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "BGBmh9PJpFAjnfJG7puV7ovvF4eZFtYSid4GVCVapump",
-        "symbol": "GrenCAT",
+        "mint": "9sbfqGsk2F3GGJR4h9zHdLtoDdmFZeLHjY9XvVNkpump",
+        "symbol": "Edgent",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "GWtbwA2iEhzhwduoNVDWD8sZyaUX5k2ie72gf3HtE7kM",
+        "discoveryPoolAddress": "86JW37Nc9W5HCpMBL7zYYjTKqNJP3kxRtJzAhqdhqB9P",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:29Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:42Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "HYDke2kgm4ZGMduiQqFCDWNhDHqJYWrMSaeCMdN5pump",
-        "symbol": "OPENBAR",
+        "mint": "GumbANKiFeymMVtuTvNUv8ju9yVrx1bgtXyqsWfDpump",
+        "symbol": "$CAT",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "J91mGkMkoJoMSnnT57AowSEqPzFsNS57M27bbLXrxEsH",
+        "discoveryPoolAddress": "A3sMj8ogbtj8hMqMKXFsMsZrrumvzxTNbPobN8j7zLKv",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:29Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:42Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "CLhqEkTofCRVRD1CiVvJskmyBkWwcfqv21P97XJbpump",
-        "symbol": "SATINU",
+        "mint": "2EWEoqgHhRBgaZxAFP33ixy4QjrmnbhD3Wmj4ER181eG",
+        "symbol": "Align",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "FcVygdAUxn3WdCQKaP4ErjL9nRvZVRwcreE4y6RbQUfa",
+        "discoveryPoolAddress": "5ZhLfE51LHgcGwgsjehpvH88adxLwFS748NgPZrV83GY",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:27Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:41Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "5xScL64YZ8yY9YsztdYg57WAwtugD1tmbkQUDqBLpump",
-        "symbol": "vrl",
+        "mint": "JEHLrZvS5Z2rafvLaaXCRcChnR6qCs6BiEuRPvbKpump",
+        "symbol": "ROBLOX",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "G7VT7j16giYfvUsgFHSjgmvaK9yrKUrL7F6mHsL7E8Qb",
+        "discoveryPoolAddress": "FyiUKSz1Gav2UE3E3XoDwRXrBkH2jqwFQgmRSCP63ymF",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:26Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:41Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "azeKMW7oPxjnC7WcgfoBDwyDZeTtz3vmrJfe5Zupump",
-        "symbol": "mmrich",
+        "mint": "3qv4eaGZj7KRLekE8rkdtqWy9BTyKmzwYBwfs1fupump",
+        "symbol": "MGOAT",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "AX8RnReBoXT42Rwbwo8Vu79a8ANK7EnUK3niXhC1APtU",
+        "discoveryPoolAddress": "DHM5Dffpe5DKAEjAqTdNwQjQN97yKfkKuqCqVwv5E54z",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:25Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:40Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "8soHHxv3539JyAk3qLph1FkuSsXEuFGihTpqcMDXpump",
-        "symbol": "Claudius",
+        "mint": "CxmDkfqyFCA8teyqc9jUVgCuq3n8vNuBUS8FDaF8kDd4",
+        "symbol": "TikTok US",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "3UawXF2vUws7QePiaDs2XaEmnjDrDAgdT9mjkWS2Z8gu",
+        "discoveryPoolAddress": "2N9ZDHSyLihfCYW6pXuU2dzraJPzSUDduQ7aeDfiMgFh",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:22Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:39Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "ADeopqQJkzjgpjU2mAGtYA5rcv4voipPRN3TAMBFpump",
-        "symbol": "ANTS",
+        "mint": "4GPL5454rUv3qMn263dZ1ErekGweeFagw1SkWXrfpump",
+        "symbol": "$$$HHH",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "77QL2ArEMByceNymk1GBzQghAMZVkoNY92FTKonTYC8t",
+        "discoveryPoolAddress": "8NDBGmg2spdP5erTjR2GWoVqewYfymX3BBUvtz4ujHLo",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:22Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:38Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "7Upd5PMLaANo1jNbBfXk75rkiZCJ7hpaay6gdtstpump",
-        "symbol": "GrenCAT",
+        "mint": "5a19i94jFfP8YBHLQb6PcsbZAPv3vAByveCuqMNapump",
+        "symbol": "wind",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "9xCE5sUMp7c66EBCMdWb5NTk5NUBMsLXc7ZuMa5Efu89",
+        "discoveryPoolAddress": "3cfvhyLyjBt1hdeskuFQJRcDPvo7AoMLJYHJAHJJdk3V",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:17Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:38Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "9GKUtFf1zLkscFHLSKtbqRJUETsB7348ZCH8vwikpump",
-        "symbol": "AGI",
+        "mint": "A2PhrjZRwMStbc4Tn5rA8z936gn5g39RwJjvVvJWCmT3",
+        "symbol": "HUANG",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "BLHkuUtZruKD9sPKCZGoFW6TD6WuALrHF7CdiFsA5M9K",
+        "discoveryPoolAddress": "5WtQDSFyuzz29aEgb8bKyhn2XigX4xob6sLDdPkw9AL2",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:16Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:38Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "EvETVonRcd12ShXpe9L1SxtKhHHP6BXYZr45f1vbpump",
-        "symbol": "kfc",
+        "mint": "9LtS4ZaZDSDVpxkYhuong1y87YbYsVMosDwQ1mTNuVUy",
+        "symbol": "pixel",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "AD7SNaA1wJMuHzPEuU5xzxokiAjfhxPCCALXdWSMqXCa",
+        "discoveryPoolAddress": "42UCzCmNP7LyfnNXorf5UGYPRJ1DARDq741gxCyrfoQi",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:15Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:37Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "FNaiiVBBLnKxbZVWS2o69Pjtma2t22U7z9VeJF9apump",
-        "symbol": "AI",
+        "mint": "Aqaz6iMJHb5R6SptJfKFBm6uPf6jZSPU1KkwcM7bqnk5",
+        "symbol": "Luigi",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "54TQxdycENLvqSwUryAJgndrHXS7HSRTeVATg7ngS1sA",
+        "discoveryPoolAddress": "7zUmxzuc99zEPzL7UHM54wR7gQPqWHA2maxkt2JqJ8Bk",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:11Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:36Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "6qDzt2ZQP5s5o6QkBTWfYTB8AimwUzcXm4tFaqHmpump",
-        "symbol": "AI",
+        "mint": "Bos8EVHkmSBzTTbBP7QNjvQhwhA35xMwQVtsnoQ8bJMP",
+        "symbol": "BABYPEPE",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "HaHupWA5FGhm3SVH1eaW8vXi696SqF2cM3g65c4xK6Qi",
+        "discoveryPoolAddress": "9RmKfhzKnZZXwCQhVw43kMYqDrGKuZHTDBsPR4DQwpqR",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:10Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:36Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "4PTPZ8PBWj9bjLbwY918EBqQ9xFYhy5YPgRLrJFSpump",
-        "symbol": "AI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "GVctQjjQhPD6DAWATtBUAj53meBdk3gxxTUQKUR4rdGY",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:09Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "DnJQLwdBsnqHXEb2JbjKGmTtdt7SMv3evGyoZ8Fr2Lzu",
+        "mint": "HsgRo5z431BkrwJr9bQFcM4UxzEYW4suRj7ynZ51gtdN",
         "symbol": "SI",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "Cw3c9sAkn44b4zCRBFyifZgNEyMpo7eANCAzwbjQu29N",
+        "discoveryPoolAddress": "GCQFpLJMnkKeMB9yGe9PPBH6KJsNCX8ZbXMFZz7i6ReX",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:09Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:35Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "F6sLMHjHMmeEzuYaJvjPeoqWRyxp3BTFdMTPqMXKoDi3",
-        "symbol": "Bllllzz",
+        "mint": "CGhVVmaBXRMbPgmwyggE68hjBYdhzBQE6pLweRdrdqCE",
+        "symbol": "JIRO",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "9b5fbx4t71zL7dJ3dorcFGN9qv9zSx2sVLJxhJqsDy12",
+        "discoveryPoolAddress": "38nNhFGW9rXCUXPTbQG42jm8QUnaJwfrPWvXnNvnDpFZ",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:09Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:33Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "2VdqZcwTSxXEUiWS3pTWMwBdmZFgXkPaHQE9dur9pump",
-        "symbol": "DHOP",
+        "mint": "EZ7UwjhjGeyLs64tgHP6Ww7m7d75b9cgVRPmVQXYpump",
+        "symbol": "TJRC",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "EemYZf6oN4e1kJVqRunbLtgG1GvMkqRCEKbofZNyvs4R",
+        "discoveryPoolAddress": "6fExEq6wAdUnPHt3C8RuMsgCEtokkKGGGR55hhyaavZy",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:07Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:33Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "DB3GXWw54rCEjvXQVGfXb46rk3fhbvRxmKScESNbv93C",
-        "symbol": "column",
+        "mint": "HmVPs2pygtzcyDYviqC3ExaB4pvdk79qBF926MrJkV9A",
+        "symbol": "CALIB",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "9q4Zi6D4m9WQaSy2fZxNZCepYxa1QyBGv9Jd5YEUPnzm",
+        "discoveryPoolAddress": "7rAxnLZy7oViHDDvATEKPffbo1THF8c8X4iqhnvNciXM",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:03Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:32Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "Hh2XabujsZaYvivMJbTXyQNr21oGyQuf7WMqk3S6pump",
-        "symbol": "GrenCAT",
+        "mint": "3CRDe4Kq7PsEqByUmrThnWFxhGyVRPWmycwaWErMaHGD",
+        "symbol": "LIE",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "FvVbme6ej4CY1DauqU6618KSqfAG6gECpwvhkxurRqos",
+        "discoveryPoolAddress": "HLevkujKFMz2hfkAigCT5EnbpU2fCeuWegK6sULfZAbR",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:21:02Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:30Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "MqezrfZuk9fw4ZcPFbRhe3ASfsCZA7RBEpvzxJZpump",
+        "mint": "9cTRBxosniiQSqAmTRyTW1xiWWEPGiDXC87S5A67pump",
+        "symbol": "pipito",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "GmbGat3k4TkJnqcZzwcQEf3NBvXt51nGN5wgcAKftiHC",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:29Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "5YaYfCYcNQqhiVaNd8VxGxGm6KU84yfL8N3WDdmvKWYS",
+        "symbol": "figv",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "HFYrGsrT33jNk5UjY2pxPEUQNFsK3QSe8CaAzyCqieFm",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:28Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "DrxD4AjZuamuzGaHY6xVa3MuySqyJz7Jf9s9132Tpump",
+        "symbol": "DIEGO",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "JBtjPJVnWaQbcfWQchvQsc67hTXTQAtj8H8ZkD2qpVw9",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:25Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "4rFY6WYCQhRNvugXRysRUJW7vcVQZuewJxzjhbkZpump",
+        "symbol": "wind",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "GSAjuArtYcfr4GPH6zPQ51sCoNJM57Paz2DeTfW2Fq52",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:24Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "CFGYZW8ZNtfGB1cYy4h7dS9ndBKfBA2N67QPMy7vpump",
+        "symbol": "$CAT",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "3JrDu6xbfejGnrmxvRpNNEcyU2kPuqPqy8kAtzQ8A2jc",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:24Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "G46vjbXzytgzwMdDDuJikkaeHoPsJtGXB5qCnP26pump",
+        "symbol": "$FollowME",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "FcYenx9uCHNHxR2A9gaBF6hojsxqA3XpW84VDUXBEe4y",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:22Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "HNhPQnU1q2VfHP56xDeYAGtzHjwZS9RxRPGMUAGR5xXp",
         "symbol": "AGI",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "3fWZQc8KAsbMtQ9WjmfakUXqHruyEQkJVZEA3erKgDBd",
+        "discoveryPoolAddress": "7hmgWMoEsPutsUYpY5W3jpugrcn7SMkezArxLJRP1MWp",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:59Z",
-        "firstSeenAt": "2026-12-18T21:22:45.911Z",
+        "poolCreatedAt": "2026-12-18T21:36:22Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "6prDiQrAGMW3x2FetDVkkXTsDjD2bfQ7gW3Qd9PxQAQ",
-        "symbol": "AGI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "8n3ucgq58wfK7RXUhnpJgw3Tw1JnWwbTxMH9cLX1edkq",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:56Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "QxW1vZjNm2rR7vXN8hpmFpHu84umv5HjDacFMX9qePJ",
+        "mint": "3pxdns8SpV2wzcDNmFx9AYN51ftFiMCuAHB9ARHBbNNH",
         "symbol": "WALTER",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "7bsngKJJVbBf3r3whpmcEBiyKBYDLsWKFBnYJmT8wcDn",
+        "discoveryPoolAddress": "8GjdfmNH1VsR4wEhCo3DXV3GARzi7tgiTLPmRsEGSZxq",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:54Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:21Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "9p5zv181o1q6VHueGMVzTU6wFTme3VUkhfG2wJ1V3h4",
-        "symbol": "RMB",
+        "mint": "6odjcLf8VRdhFvXMSXyUewv1Rbkv31hvhfQTT7u5pump",
+        "symbol": "$CAT",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "CpTeo9Tk3VRqkxHXQXbfA3Ks4bSHsQdPAQPCaxqEmhoV",
+        "discoveryPoolAddress": "6Gy6RSySy3zdJP1jBddeoAoH55kU2crZjZ7sVTbrtLmP",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:53Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:21Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "EyKL2wAydse3rrbgYndjdt4sNMAAARELaxj27P9bpump",
-        "symbol": "RETRIEVER",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "opkofewKYEzkiDgtRqE4TEzdeV4ugAH21b2fiPVoPXV",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:53Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "HoWcg3tos4LoAHLdZKXYShkR1YU9bPQQXLqqXGBnpump",
-        "symbol": "RETRIEVER",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "14hLhMEW8MAZEDSvM9P7jrWkUjNsYbWt4ZUULf1HBvZE",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:53Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "63tPEXmmbAWGB3EqXfGGweksfQqUsCZf9b7G7jyhpump",
-        "symbol": "RETRIEVER",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "pKw1EhLr1bKjcdt9j8Fey6mviRwudzjWG75hxkRDLma",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:52Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "6jZi8jpkKtD22hE6hJmnQVknNZPNrhQkV39VxaDJpump",
-        "symbol": "DOOMINU",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "BtrTEyqeub97QC3XN2qf5h9BmrqqL116BG49e5MqjhwN",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:52Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "5yH9CBjJGzKY36N2BxW4itxzmYUDgWEL9UuWVEXmpump",
-        "symbol": "FIG",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "FRXGGfHfWNKg5iDGJ7pjphw2R6AFzxjXucet27mVC69v",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:51Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "9T3Jz6868GeQNXgwfctDinCzzBRB2Mw1q1qtxnVQCGZd",
-        "symbol": "VORT11",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "FfUhGFsbB4Czoqpwq8YLAN3hmcxhkrxVz1g8fWnjfk1B",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:47Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "7um7m9nDjcD2TkWaoSrH62Bc5cH4PMwvZpjh2t1Vpump",
+        "mint": "986kTrsuqs9NVfQEhQE1SJdBSEq9FfePBYt5WvxABAGS",
         "symbol": "AGI",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "7BAXaKoZCbsSao9zgdjw6GHdwL947QXwgNjt8yH5e3SW",
+        "discoveryPoolAddress": "AaEEJ1ci5rzhW2Ka7BtK5F7bRKTEdW9SpjKaWHcGnNLv",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:43Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:21Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "EivCvBuwi6GL5njWmDArs7nvqtQVVuPjHAG4BZd8pump",
-        "symbol": "Roulette",
+        "mint": "CCiHrKo21kWA4uptXJfPrNSEU5dpkKnd7GLuC4D7pump",
+        "symbol": "$MEOW$",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "19z2XWbi17vXbhJR37sRxr6LNkkY6BVFiH8tGbtKRJU",
+        "discoveryPoolAddress": "2ahLkWHg7S6crdNhoAexwGubeiHkxuhdF76Ra4u9QxSi",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:41Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:20Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "4NcqBnNqUirVH9sTvXfvTRD4bs1HU8TZVDoGVvH6LmsS",
-        "symbol": "$PIA",
+        "mint": "D92vG8c96LtxzAos6g9AzSi4z4vgRjWgSJX5wX31pump",
+        "symbol": "$LA BEAST",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "J3FSJC8suvLik891qarqkAa7U53CsogGgrKtMsbCaC64",
+        "discoveryPoolAddress": "AjfLpCxKSjSVqDRbHCoiQ57gQ5JrnufRVd5F12XjKM32",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:36Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:19Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "E9aKQJBmeTje7g14JzJLPmmDtcYvaMCsjNxmaZV3pump",
-        "symbol": "EVIL",
+        "mint": "GuCAqM8W8tMydHzoFvoRtXDuNBtN1qV19s11ckdWcrvT",
+        "symbol": "STEAK",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "DjcRXkChHzswE33ToEpUw2w3DeLvP9SRyHJmV9bjBgCV",
+        "discoveryPoolAddress": "Eiih7E87txFjUXyD6eswCzkX6qAvbNpvRxUwcsiUbti2",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:35Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:18Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "7cDsne8zWe1pSF5CW76PzWSAq2CWwHuiJMPgUaNvpump",
-        "symbol": "$CCOW",
+        "mint": "3jZUZrvizx5VT5mi9V6r9ZBZDbzZdxrDZPJmqB8apump",
+        "symbol": "BU",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "FuanK3VUQQnzDXw8q3WPaa7LpsmkDdsSjm45ubmPJcoG",
+        "discoveryPoolAddress": "E4tJojDvb6ietfLmhR33Y2RXK9cRxsKrjoKQ76cG1QS8",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:33Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:17Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "2Vy85MxhSRoNgAeJtmJ2oHEzA2eEPnHxNSmR3vm6pump",
-        "symbol": "HALH",
+        "mint": "EuYYVxPXLkS2tNtBYGEmYfbzWNENBT3VWNJbYxDipump",
+        "symbol": "mayhem",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "2gs9FTuwjGtyNY79R1oqFug2h31oik6kniuum1UMHVjT",
+        "discoveryPoolAddress": "88Qc3GewWWeJ7arcPniY6Rr3yY1i6niqvz5Rak8V6Knc",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:32Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:15Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "53aUSq62pTJPGNMGfFMLBtSvXYbBvMSZaCihme1Ypump",
-        "symbol": "A$$HAT",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "F46XVkWwAs8fVmgNzhuUAzkA9CsaugRpmUtgQHnxSiYL",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:32Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "9ZaHWhgPwR8RNAEvqGVWY58FrYiyo4gz9MKjG3gxpump",
-        "symbol": "GOOPER",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "8oLR1ubkBW7uMWBE3XD52gzY9T4UEwEeJ9r1iLniTFYj",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:32Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "66FbZh3g86sG7QTAoSGnVZSsZ1KCA76FgDh4iU71dChn",
+        "mint": "9Fi79L1WFqmVTmSUSDErdSu5HeR2CW8aFmtAewureq2y",
         "symbol": "AGI",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "oyaHyeCfES1nnpQCvL3pqjfZ4KddQFVQs5BrQwgRGEL",
+        "discoveryPoolAddress": "EXsuHE9oi4iQ5sWJLcQWNmqvNgqoLxxzTfM3HYTAmu9k",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:31Z",
-        "firstSeenAt": "2026-12-18T21:22:46.248Z",
+        "poolCreatedAt": "2026-12-18T21:36:13Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "BcEoEK2RLjbRcuDyyPGNR3cE8BGoPhRQg2qZ85zo4bNp",
-        "symbol": "AI",
+        "mint": "Ai8LwwFKbTv83khkLSrPPKM1cQH9YsvzBGs12gS3pump",
+        "symbol": "SOOTS",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "DmcNDvkr51FyPuVbsmdaUrLfQtFnXiirWegUQovMJYWU",
+        "discoveryPoolAddress": "6TDJDTnt48hzS9BDwsRjdSDp9ktPnE61GzvBUE2ZnRYT",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:27Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:36:12Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "4PtHCY1Xf2HyZ9QCWKpSDW9wpfXooSkeLKwqnPxJWQMd",
+        "mint": "CxmAmVJtZsPgd2T5P7VcfLp4diToT2Ud1L1DR2mBpump",
+        "symbol": "JUMP",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "5Q9oRtgZqT9TjUohLi2PMHUMKMuZMAwWUuAUD5zP3aXK",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:12Z",
+        "firstSeenAt": "2026-12-18T21:37:49.443Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "9b6V8FkjbT6UsothXXPJdVKYVhe51fdUzNXw6FUppump",
+        "symbol": "KMAS",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "2VY6mo4fz3dpM4iAZ3XCLxiQ2nZYr1DZz3xR4G1fcykd",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:10Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "Dcn9NVGbQHUHmvAyJtw2U7HC9MxEcvw9NVrsL9Hupump",
+        "symbol": "Lie",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "3jfV2SXRCFaGWf8C3rnppzc449U9tNNZmXndcXvNXdvK",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:10Z",
+        "firstSeenAt": "2026-12-18T21:37:49.090Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "Fd6cjxHqvjVtRD7uqsz9yKncxSQ2AHJcPgjkCs6db2nH",
+        "symbol": "TRD",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "HMyLjY9gx3TxZQmFQMhekcJenQn79dZuPqtNN6mmrDHB",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:10Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "6myz1Aa5QREwS9ajZTXUeRHfsZrmcr7wA6Ys4LzFpump",
+        "symbol": "$$$HHH",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "BPubwsUPEu8w3NUPa7HFMqGcQTKpcVrXAuMAGZFNERNL",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:09Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "2vkBivgxhM1fG3PGg7g4CGJY1sv2GM2dRS8SrjqX2bMX",
+        "symbol": "FROSTYAX",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "GcjTcqdLWX38XuDHiPjvL8ZzpZgyv9NwJAohnpgPpUoe",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:06Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "8WGP1zSNdNf6npznexC4q7Gvmer8ymbzLSuouEN1Wo4U",
+        "symbol": "DRARUS",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "2BqFaiTEcfhxzLYJz2oHftzgexAag9Ppm9tFkoCHqPzR",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:03Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "EeAHuFjGASFKifTzoV5wUGoLqxDdNLerxqKwXCQ4X9bK",
+        "symbol": "JENSEN",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "EuS8uKwNsj7NMBGWyYLvLGJQwJDBFoMoAmH1xfqRFmde",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:02Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "HxdDezuL1VBD4dzUKjfVNTPv5qkKiDcj9W36ygxLpump",
+        "symbol": "Lie",
+        "discoverySource": "new_pools",
+        "discoveryPoolAddress": "AtbztVAfWM2v6fjfNGx7JeNKBgjf6tQbECMyH9x3Pb2d",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-18T21:36:01Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "9YcYLKbNMMwgMo4UfPgVHrDFbouPBhrrHoCyztQ456z7",
         "symbol": "AGI",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "5gjwggWDAjqT8RZ4SDwuZcjhh53My2NixUurXhEeL8UK",
+        "discoveryPoolAddress": "6pejfHSwtyBN3KgkeU9wMghCXWYjUVnfyeAf3zS42A6G",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:26Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:36:00Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "ERfBAopnXJS15oNkhV1TzhofcpBBqyV7Txk8oVhu6UiM",
-        "symbol": "WILDCHAI",
+        "mint": "BvP9P4dHGKrhQiBZu48qdqF2wMjyxLeVkZdUUTp3pump",
+        "symbol": "TOAD",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "C9WFNfswpkTTkHWs3TDxh8PrBdXaXtpQEWM9dHJYe2Ba",
+        "discoveryPoolAddress": "EA2kikDJRq7ZZxx1DyEmrFm8fgYZ1DLv4hBpR1fcMWLh",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:24Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:36:00Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "28xZGVZvbLN67eoB8egbK8CxQs81tmGoX3ThpQuWpump",
-        "symbol": "Greedy",
+        "mint": "BWt5hzxYaxHiKNTembJkD5i7zwFMc3heEyoYzB45pump",
+        "symbol": "HOTDOG",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "2uFoejkf24AFsiHkTtjkU8uURzfvaAGJtjMqfrwW2pWs",
+        "discoveryPoolAddress": "EfFVL795dg5hZ2btms4Xza3ZeSmuJVTYuvV576k6eeKD",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:23Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:59Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "DTVBLAhtUK3wwASVUarzAAmc6GcPP4kLHXAP4uHzpump",
-        "symbol": "CLAUDE",
+        "mint": "DceUm2bw11Bhidd5hTxn7dMMTpUtCQ7zpsKYrZddpump",
+        "symbol": "$MFRG",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "3NWLbK9UoHNMvfPcxDfnSwdZwiC7rhXSuPT9FzGPfz9A",
+        "discoveryPoolAddress": "J7mb7PNUipxsgQdN9agac4Hy3CEzhQADHtUt6FgHZuve",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:21Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:59Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "HNLfZKVjhanT3HNF7efEcHVCXn75qejfaES85NRYpump",
-        "symbol": "BILLION",
+        "mint": "DNxTvgNM5VAQDKzKzFZSRZMZTGk16YfPsFBwy3kHpump",
+        "symbol": "LaMisery",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "2mQdUzttndR2tUZ4QRUdztUFsGfJKNJpmDrSCtq31T1U",
+        "discoveryPoolAddress": "8LjQSKEczpsZUjyxcCFeky9WPQZdoWGNNrvTxKcuNRK7",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:21Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:58Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "8FSaVDi3gGYSYMX8hvApgWv6bWk6xvSbmoQ3zZY2pump",
-        "symbol": "DICE",
+        "mint": "2MiELVY9CeYsijUq1w1UDu4bhEtffnZmvmzxoo1BEqXT",
+        "symbol": "jeeto",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "2XtbgbzzfJgKMb4TXMxDcQiFwaNpBQKHhAz1mMtPG26T",
+        "discoveryPoolAddress": "BoJHDX3tqWrHuiCX8shcTeTj2u8GGvm9A9fiZN15echN",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:20Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:57Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "98PU5snYtGQxMrhcRCUCuRfz91pLU2fzvXVZEzbHpump",
-        "symbol": "AGI",
+        "mint": "E2fPuSnsd8ywPwGJJY4NHUnmLtnyxcp3hACmgFp4tXFt",
+        "symbol": "drl",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "GtpsT4ta36NzjhQQTu3urnrAv832VenFHdUA3pH6vdqz",
+        "discoveryPoolAddress": "5Wi3oyoxe9nmAcxUtzcW3wpuXGdUsNUY5QZDq6FB9zVc",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:19Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:57Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "3sMSShzcoDPQiotVMKMZQB2ueWCTjJ7aGyu2sX6Fpump",
-        "symbol": "AICOIN",
+        "mint": "2929tij6HnfzYGS8NqkAza8DHK4MH4EdchJNoHZJpump",
+        "symbol": "altman",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "DvofhYdM1iX117NiJc2ko6tkBEHAmXXVXhYmF1JcFQS2",
+        "discoveryPoolAddress": "8yxQGfYum6eFuyG8geTsNr53XcVCFvPAdtFKYcCGquFG",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:18Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:56Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "3EoBUvEfxqMrEigitEu97r8hbnGQMa8Acw7Mw1HuhT8j",
-        "symbol": "AI",
+        "mint": "Hn6TCA5oap5MH46XLq4ufc3DMN1SrFWMnNBm9kyypump",
+        "symbol": "ACTAVA",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "EuLCW5gqDCqNSXqf1EMwyukTMAcwBo8Hfovn8pRL6XER",
+        "discoveryPoolAddress": "91mTZKdJLq8Px98GeDWMzCyc4pSHZioyG5LtEQrxKQsv",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:16Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:56Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "EVQgxRuC2Xonf7Tc6eivtbewCkEmYg4VHgLg3cr1pump",
-        "symbol": "OPENBAR",
+        "mint": "BrEZsFPkK4ZBwo2v7hzbbE5cgdkJfDauZywvEvpRpump",
+        "symbol": "meme",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "AWz9XdCXfnpbQh5YAzYtigs4LVx899SDo8bFSTjfTFAz",
+        "discoveryPoolAddress": "HjGZ9JxDNYYP2gVzCkYibhcmkcH959YScPLqQZ4JgAiH",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:14Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:55Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "CHexXydhvm3Ev5kjvEWwxJSzejqxwX8Z23BhMSrdpump",
-        "symbol": "AI",
+        "mint": "F1srXUm5itMAHQUFWaWoZzV3MLQ6xs2QLgq5bHGjpump",
+        "symbol": "LIFE",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "EdKKr6kiP47HYwBe3HriDDKiXjjcRe6frJgWarFMwEm1",
+        "discoveryPoolAddress": "FTEcUAu9omivtDxfik2JWzmniP8JxxgF1NXwDHs44uUQ",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:09Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:53Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "4v7f45E1ajob3VVthhN593iM1Z5pXLSYbMeXkY8wpump",
-        "symbol": "AI",
+        "mint": "HKQNNARuiQKrHXc48isC7xHzdHwBjhLyMK698Ad6pump",
+        "symbol": "Lie",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "44VqyC6axP3Qk5bf9557XDjTmHncMgdXTT1iqs3He7zi",
+        "discoveryPoolAddress": "7SgsCiTKQ7Nr5eptQz7zJAEqKLVewXn8Zg7boxFf1sQY",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:07Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:53Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
-        "mint": "6m9sha8CTgsgFjkxQ7ZofJw3YQVAxGk4AJ4JrbBUpump",
-        "symbol": "惊鸿客",
+        "mint": "E1hRUyM2TxJDoMkaCGxftgsDN1k9cnYQgHiRHNYwpump",
+        "symbol": "Daniel",
         "discoverySource": "new_pools",
-        "discoveryPoolAddress": "kmLA9rrBy3yxueDoCkQAXo9KYoWVst5PYDgzqyEsHjn",
+        "discoveryPoolAddress": "6QAyHacFagnbruDmaWWUM4ec7bosP838dwLkcRoh4r8C",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:07Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "7DYrxSS1QRshHn2eeHDFDA9muMU91dhxCZon8xtVpump",
-        "symbol": "AI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "HVuok9DCKouFYZLzpxC98fYB3aNX9CqMYTSjPqYgrAcb",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:07Z",
-        "firstSeenAt": "2026-12-18T21:22:45.311Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "AvhXa3sWx4jQJXSdyjBSvL8KNrA1iPeSydXxtAWLpump",
-        "symbol": "AI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "9asSVtvbnJQw8Dw7c4rTHJu9jF7uTg253uXk4FC4mHCi",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:07Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "CtfHvt59XLkoR8L1KeatDXDpVfAG12VQjUzcnFoHpump",
-        "symbol": "AI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "CCDv2edDztEeyghXoM9yxUYCQb2Air3PddzqHuiyFahD",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:07Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "2hHWGk6uLMJ7JkUbZHcBK9zL2NgWuH4mhuTtJzve8kdJ",
-        "symbol": "Kuromu",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "GNDsjev7rbMycxiYuArdPRctQA1FicnJjayNsj6duQrD",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:04Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "9PieeCChNfD2pybiQqSRWoCc9qSWasPHe7poNAZrgu6V",
-        "symbol": "AGI",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "CKkB4oiViWfXiHstBPRA6EWDiUUBVw5tEayuvzVRH9Zd",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:04Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "DTBomSxUpM2iGMXDY4yCGYZL31By4f4MvdCV8zxQYmwm",
-        "symbol": "DILDONFT",
-        "discoverySource": "new_pools",
-        "discoveryPoolAddress": "HbduSkkcQBpJ8QQt2TmrYRfyM2v9RNjiXvSjDoTprJ5t",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-18T21:20:03Z",
-        "firstSeenAt": "2026-12-18T21:22:46.535Z",
+        "poolCreatedAt": "2026-12-18T21:35:47Z",
+        "firstSeenAt": "2026-12-18T21:37:49.735Z",
         "reason": "slot-cap"
       },
       {
@@ -3353,16 +3352,6 @@
         "reason": "slot-cap"
       },
       {
-        "mint": "76rQ9eDLHyB2rfTnER9AcmNzQPna9toVXNLLXFwMpump",
-        "symbol": "KATAKANA",
-        "discoverySource": "trending_pools",
-        "discoveryPoolAddress": "5EK7Gf8sjuPFT1U3ZfbN5Q8boffmdJHU9rhdc6sDJLCr",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-17T21:32:04Z",
-        "firstSeenAt": "2026-12-18T07:21:40.801Z",
-        "reason": "slot-cap"
-      },
-      {
         "mint": "6d9fD5SxvN4DAG4SHQD8pebm8TM6XeSbYezPDjdapump",
         "symbol": "PINO",
         "discoverySource": "trending_pools",
@@ -3373,13 +3362,13 @@
         "reason": "slot-cap"
       },
       {
-        "mint": "2s9ycNwMgVCB4SWtXmTu14w1ospd88MVYZdHLVEHLdVC",
-        "symbol": "SKYNET",
+        "mint": "76rQ9eDLHyB2rfTnER9AcmNzQPna9toVXNLLXFwMpump",
+        "symbol": "KATAKANA",
         "discoverySource": "trending_pools",
-        "discoveryPoolAddress": "EWhJZaM3t89x8d8wUJ5WrP1TMW8CBFJuySF837EBD5Wo",
+        "discoveryPoolAddress": "5EK7Gf8sjuPFT1U3ZfbN5Q8boffmdJHU9rhdc6sDJLCr",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-14T23:02:00Z",
-        "firstSeenAt": "2026-12-14T17:15:15.274Z",
+        "poolCreatedAt": "2026-12-17T21:32:04Z",
+        "firstSeenAt": "2026-12-18T07:21:40.801Z",
         "reason": "slot-cap"
       },
       {
@@ -3390,6 +3379,16 @@
         "alsoInOtherSource": false,
         "poolCreatedAt": "2026-12-15T19:06:41Z",
         "firstSeenAt": "2026-12-15T22:27:20.625Z",
+        "reason": "slot-cap"
+      },
+      {
+        "mint": "2s9ycNwMgVCB4SWtXmTu14w1ospd88MVYZdHLVEHLdVC",
+        "symbol": "SKYNET",
+        "discoverySource": "trending_pools",
+        "discoveryPoolAddress": "EWhJZaM3t89x8d8wUJ5WrP1TMW8CBFJuySF837EBD5Wo",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-14T23:02:00Z",
+        "firstSeenAt": "2026-12-14T17:15:15.274Z",
         "reason": "slot-cap"
       },
       {
@@ -3445,13 +3444,13 @@
     ],
     "stats": {
       "discoveredPools": 120,
-      "distinctTokens": 117,
+      "distinctTokens": 118,
       "screenedOut": 0,
       "scored": 10,
       "apiCalls": 78,
       "discoveredPoolsTrending": 20,
       "discoveredPoolsNew": 100,
-      "droppedCandidates": 109,
+      "droppedCandidates": 110,
       "newPoolsCalls": 5,
       "discoverySources": [
         "trending_pools",
