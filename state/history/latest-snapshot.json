@@ -1,28 +1,28 @@
 {
-  "runId": "radar-2026-12-29T09:33:31.295Z-71e48f",
-  "generatedAt": "2026-12-29T09:33:31.295Z",
+  "runId": "radar-2026-12-29T09:48:38.268Z-87f120",
+  "generatedAt": "2026-12-29T09:48:38.268Z",
   "snapshot": {
     "version": 1,
-    "generatedAt": "2026-12-29T09:33:31.295Z",
+    "generatedAt": "2026-12-29T09:48:38.268Z",
     "source": "coingecko-pro",
     "mode": "live",
     "tokens": [
       {
-        "mint": "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2",
-        "symbol": "TROLL",
-        "name": "TROLL",
+        "mint": "Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk",
+        "symbol": "USELESS",
+        "name": "USELESS COIN",
         "lifecycle": "MATURE",
-        "primaryPool": "4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama",
-        "oldestPool": "4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama",
+        "primaryPool": "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp",
+        "oldestPool": "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp",
         "components": [
           {
             "key": "M",
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=1.793% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=11.755% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=0.135% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=4.098% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 70,
@@ -36,11 +36,248 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$1,984,022.284 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "market_cap=$29,398,492.376 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$2,721,736.573 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "market_cap=$111,297,908.122 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10",
-              "mc/liq ratio=14.8 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "mc/liq ratio=40.9 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 90,
+            "band": "L:reserve>200k",
+            "missing": []
+          },
+          {
+            "key": "O",
+            "name": "Organic Activity",
+            "weight": 15,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
+            ]
+          },
+          {
+            "key": "H",
+            "name": "Holder Distribution",
+            "weight": 20,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "top-10 holder share + holder trend unavailable (trending light: no holder fetch)"
+            ]
+          },
+          {
+            "key": "D",
+            "name": "Developer Risk",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
+            ]
+          },
+          {
+            "key": "A",
+            "name": "Trading Anomalies",
+            "weight": 10,
+            "status": "NOT_COMPUTABLE",
+            "score": null,
+            "band": null,
+            "evidence": [],
+            "missing": [
+              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
+            ]
+          }
+        ],
+        "composite": 81.4,
+        "coveragePct": 38.9,
+        "scoreStatus": "PROVISIONAL",
+        "confidencePct": 60,
+        "confidenceBand": "LOW_CONFIDENCE",
+        "advice": "HIGH_RISK",
+        "flags": [
+          "TRENDING_LIGHT",
+          "SINGLE_POOL"
+        ],
+        "missing": [
+          "Candle direction unavailable — top band capped at 70.",
+          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
+          "top-10 holder share + holder trend unavailable (trending light: no holder fetch)",
+          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
+          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
+          "light scoring: top_holders, holders_chart, pool trades and OHLCV not fetched (0 extra CoinGecko calls)",
+          "v0 screen would fail (pool age 242d > 90d) — scored anyway: trending rank 7 (trending-coverage rule)"
+        ],
+        "facts": {
+          "priceUsd": 0.11130454605962241,
+          "marketCapUsd": 111297908.121706,
+          "totalReserveUsd": 2721736.5731,
+          "volumeH24Usd": 721669.887475067,
+          "top10SumPct": null,
+          "top1Pct": null,
+          "holderCount": null,
+          "holderTrend7dPct": null,
+          "uniqueTradersH24": 489,
+          "poolCreatedAt": "2026-05-01T00:03:14Z",
+          "firstSeenAt": "2026-12-27T22:51:35.604Z",
+          "poolCount": 1,
+          "mcLiqRatio": 40.89224108670445
+        },
+        "fetchedAt": "2026-12-29T09:48:53.162Z",
+        "trendingRank": 7,
+        "scoring": "light",
+        "imageUrl": "https://coin-images.coingecko.com/coins/images/55684/large/coingeckoupdate.png?1755203747",
+        "market": {
+          "pool": "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp",
+          "chg5m": -0.447,
+          "chg1h": 0.135,
+          "chg24h": 4.098,
+          "buysM5": 3,
+          "sellsM5": 1,
+          "buysH1": 23,
+          "sellsH1": 10,
+          "buyersH1": 12,
+          "sellersH1": 9
+        },
+        "safety": {
+          "score": 64,
+          "confidence": 35,
+          "dangers": [],
+          "reasons": [
+            "Mint authority revoked",
+            "Freeze authority revoked",
+            "Capped at 90: no screen can prove a token safe",
+            "Capped at 64: only 35% of the checks ran"
+          ],
+          "unavailable": [
+            "top holder share",
+            "top-10 holder share",
+            "LP lock/burn state",
+            "holder count",
+            "honeypot flag",
+            "developer holding"
+          ],
+          "screen": "screen-v1",
+          "raw": {
+            "score": 100,
+            "confidence": 50
+          },
+          "caps": [
+            "Capped at 90: no screen can prove a token safe",
+            "Capped at 64: only 35% of the checks ran"
+          ]
+        },
+        "opportunity": {
+          "score": 34.2,
+          "confidence": 40,
+          "components": [
+            {
+              "key": "age",
+              "score": 10,
+              "weight": 15,
+              "reason": "pool age 5817.8h"
+            },
+            {
+              "key": "holderGrowth",
+              "score": null,
+              "weight": 20,
+              "reason": "holder growth unknown — data unavailable"
+            },
+            {
+              "key": "uniqueBuyers",
+              "score": null,
+              "weight": 15,
+              "reason": "buyer wallets unknown — data unavailable"
+            },
+            {
+              "key": "volumeTrend",
+              "score": null,
+              "weight": 15,
+              "reason": "volume trend unknown — data unavailable"
+            },
+            {
+              "key": "txTrend",
+              "score": null,
+              "weight": 10,
+              "reason": "tx trend unknown — data unavailable"
+            },
+            {
+              "key": "buySellRatio",
+              "score": 30.8,
+              "weight": 10,
+              "reason": "buy share 44.2%"
+            },
+            {
+              "key": "liquidityTrend",
+              "score": 40.8,
+              "weight": 10,
+              "reason": "liquidity +0.4%"
+            },
+            {
+              "key": "trending",
+              "score": 100,
+              "weight": 5,
+              "reason": "in trending_pools"
+            }
+          ],
+          "fading": false,
+          "reasons": [
+            "age: 10 (pool age 5817.8h)",
+            "buySellRatio: 30.8 (buy share 44.2%)",
+            "liquidityTrend: 40.8 (liquidity +0.4%)",
+            "trending: 100 (in trending_pools)"
+          ],
+          "unavailable": [
+            "holderGrowth",
+            "uniqueBuyers",
+            "volumeTrend",
+            "txTrend"
+          ]
+        },
+        "tradeVolumeUsd": null,
+        "tradeCount": null
+      },
+      {
+        "mint": "5UUH9RTDiSpq6HKS6bp4NdU9PNJpXRXuiw6ShBTBhgH2",
+        "symbol": "TROLL",
+        "name": "TROLL",
+        "lifecycle": "MATURE",
+        "primaryPool": "4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama",
+        "oldestPool": "4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama",
+        "components": [
+          {
+            "key": "M",
+            "name": "Momentum",
+            "weight": 15,
+            "evidence": [
+              "price_change h1=2.108% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=14.169% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
+            ],
+            "status": "COMPUTABLE",
+            "score": 70,
+            "band": "M:both-positive-candle-capped",
+            "missing": [
+              "Candle direction unavailable — top band capped at 70."
+            ]
+          },
+          {
+            "key": "L",
+            "name": "Liquidity Quality",
+            "weight": 20,
+            "evidence": [
+              "total_reserve=$1,988,528.288 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "market_cap=$29,563,032.423 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "single-pool penalty −10",
+              "mc/liq ratio=14.9 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 90,
@@ -116,35 +353,35 @@
           "v0 screen would fail (pool age 618d > 90d) — scored anyway: trending rank 3 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.02943551884497732,
-          "marketCapUsd": 29398492.3755828,
-          "totalReserveUsd": 1984022.2837,
-          "volumeH24Usd": 910520.626972596,
+          "priceUsd": 0.0296002661239688,
+          "marketCapUsd": 29563032.4226363,
+          "totalReserveUsd": 1988528.2879,
+          "volumeH24Usd": 899942.706577536,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 1368,
+          "uniqueTradersH24": 1366,
           "poolCreatedAt": "2025-04-20T18:30:26Z",
           "firstSeenAt": "2026-12-27T21:30:19.148Z",
           "poolCount": 1,
-          "mcLiqRatio": 14.817622068617897
+          "mcLiqRatio": 14.866789978560757
         },
-        "fetchedAt": "2026-12-29T09:33:39.871Z",
+        "fetchedAt": "2026-12-29T09:48:47.038Z",
         "trendingRank": 3,
         "scoring": "light",
         "imageUrl": "https://coin-images.coingecko.com/coins/images/55282/large/Untitled_design.png?1777015928",
         "market": {
           "pool": "4w2cysotX6czaUGmmWg13hDpY4QEMG2CzeKYEQyK9Ama",
-          "chg5m": 0.155,
-          "chg1h": 1.793,
-          "chg24h": 11.755,
-          "buysM5": 6,
-          "sellsM5": 2,
-          "buysH1": 39,
-          "sellsH1": 17,
-          "buyersH1": 28,
-          "sellersH1": 14
+          "chg5m": 0.123,
+          "chg1h": 2.108,
+          "chg24h": 14.169,
+          "buysM5": 5,
+          "sellsM5": 0,
+          "buysH1": 43,
+          "sellsH1": 11,
+          "buyersH1": 27,
+          "sellersH1": 9
         },
         "safety": {
           "score": 64,
@@ -175,14 +412,14 @@
           ]
         },
         "opportunity": {
-          "score": 41.9,
+          "score": 41.5,
           "confidence": 40,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 14823.1h"
+              "reason": "pool age 14823.3h"
             },
             {
               "key": "holderGrowth",
@@ -210,15 +447,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 61.4,
+              "score": 60.6,
               "weight": 10,
-              "reason": "buy share 53.4%"
+              "reason": "buy share 53.2%"
             },
             {
               "key": "liquidityTrend",
-              "score": 41.1,
+              "score": 40.5,
               "weight": 10,
-              "reason": "liquidity +0.6%"
+              "reason": "liquidity +0.2%"
             },
             {
               "key": "trending",
@@ -229,9 +466,9 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 10 (pool age 14823.1h)",
-            "buySellRatio: 61.4 (buy share 53.4%)",
-            "liquidityTrend: 41.1 (liquidity +0.6%)",
+            "age: 10 (pool age 14823.3h)",
+            "buySellRatio: 60.6 (buy share 53.2%)",
+            "liquidityTrend: 40.5 (liquidity +0.2%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -257,9 +494,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=8.533% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=30.657% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=8.308% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=27.799% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 70,
@@ -273,11 +510,11 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$455,807.928 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "market_cap=$6,359,064.378 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$460,596.615 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "market_cap=$6,510,919.062 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10",
-              "mc/liq ratio=14.0 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "mc/liq ratio=14.1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 90,
@@ -353,35 +590,35 @@
           "v0 screen would fail (pool age 111d > 90d) — scored anyway: trending rank 4 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.006374921477705392,
-          "marketCapUsd": 6359064.37758117,
-          "totalReserveUsd": 455807.9278,
-          "volumeH24Usd": 523897.389064119,
+          "priceUsd": 0.006519491372506617,
+          "marketCapUsd": 6510919.0618857,
+          "totalReserveUsd": 460596.6148,
+          "volumeH24Usd": 515611.881735801,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 1078,
+          "uniqueTradersH24": 1064,
           "poolCreatedAt": "2026-09-09T20:32:15Z",
           "firstSeenAt": "2026-12-28T16:58:50.913Z",
           "poolCount": 1,
-          "mcLiqRatio": 13.951193012973237
+          "mcLiqRatio": 14.135837851767251
         },
-        "fetchedAt": "2026-12-29T09:33:40.471Z",
+        "fetchedAt": "2026-12-29T09:48:47.637Z",
         "trendingRank": 4,
         "scoring": "light",
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102176969/large/cruezthsf8l5npu4bmml31amfsyk.?1789111033",
         "market": {
           "pool": "Cb7ZRgPLhji3Th7htXyKEqbXvNjPpeTvckXuWakBUhXu",
-          "chg5m": 0,
-          "chg1h": 8.533,
-          "chg24h": 30.657,
+          "chg5m": 0.294,
+          "chg1h": 8.308,
+          "chg24h": 27.799,
           "buysM5": 0,
-          "sellsM5": 1,
-          "buysH1": 21,
-          "sellsH1": 39,
-          "buyersH1": 17,
-          "sellersH1": 33
+          "sellsM5": 2,
+          "buysH1": 31,
+          "sellsH1": 56,
+          "buyersH1": 24,
+          "sellersH1": 46
         },
         "safety": {
           "score": 68.6,
@@ -412,14 +649,14 @@
           ]
         },
         "opportunity": {
-          "score": 44.5,
+          "score": 44.4,
           "confidence": 40,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 2653h"
+              "reason": "pool age 2653.3h"
             },
             {
               "key": "holderGrowth",
@@ -447,15 +684,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 69.6,
+              "score": 70.3,
               "weight": 10,
-              "reason": "buy share 55.9%"
+              "reason": "buy share 56.1%"
             },
             {
               "key": "liquidityTrend",
-              "score": 43.3,
+              "score": 42.1,
               "weight": 10,
-              "reason": "liquidity +1.7%"
+              "reason": "liquidity +1.1%"
             },
             {
               "key": "trending",
@@ -466,243 +703,9 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 10 (pool age 2653h)",
-            "buySellRatio: 69.6 (buy share 55.9%)",
-            "liquidityTrend: 43.3 (liquidity +1.7%)",
-            "trending: 100 (in trending_pools)"
-          ],
-          "unavailable": [
-            "holderGrowth",
-            "uniqueBuyers",
-            "volumeTrend",
-            "txTrend"
-          ]
-        },
-        "tradeVolumeUsd": null,
-        "tradeCount": null
-      },
-      {
-        "mint": "Dz9mQ9NzkBcCsuGPFJ3r1bS4wgqKMHBPiVuniW8Mbonk",
-        "symbol": "USELESS",
-        "name": "USELESS COIN",
-        "lifecycle": "MATURE",
-        "primaryPool": "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp",
-        "oldestPool": "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp",
-        "components": [
-          {
-            "key": "M",
-            "name": "Momentum",
-            "weight": 15,
-            "evidence": [
-              "price_change h1=-0.112% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=3.432% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 55,
-            "band": "M:one-positive",
-            "missing": []
-          },
-          {
-            "key": "L",
-            "name": "Liquidity Quality",
-            "weight": 20,
-            "evidence": [
-              "total_reserve=$2,710,952.41 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "market_cap=$111,063,211.319 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "single-pool penalty −10",
-              "mc/liq ratio=41.0 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
-            ],
-            "status": "COMPUTABLE",
-            "score": 90,
-            "band": "L:reserve>200k",
-            "missing": []
-          },
-          {
-            "key": "O",
-            "name": "Organic Activity",
-            "weight": 15,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4)."
-            ]
-          },
-          {
-            "key": "H",
-            "name": "Holder Distribution",
-            "weight": 20,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "top-10 holder share + holder trend unavailable (trending light: no holder fetch)"
-            ]
-          },
-          {
-            "key": "D",
-            "name": "Developer Risk",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx)."
-            ]
-          },
-          {
-            "key": "A",
-            "name": "Trading Anomalies",
-            "weight": 10,
-            "status": "NOT_COMPUTABLE",
-            "score": null,
-            "band": null,
-            "evidence": [],
-            "missing": [
-              "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
-            ]
-          }
-        ],
-        "composite": 75,
-        "coveragePct": 38.9,
-        "scoreStatus": "PROVISIONAL",
-        "confidencePct": 60,
-        "confidenceBand": "LOW_CONFIDENCE",
-        "advice": "HIGH_RISK",
-        "flags": [
-          "TRENDING_LIGHT",
-          "SINGLE_POOL"
-        ],
-        "missing": [
-          "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
-          "top-10 holder share + holder trend unavailable (trending light: no holder fetch)",
-          "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
-          "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
-          "light scoring: top_holders, holders_chart, pool trades and OHLCV not fetched (0 extra CoinGecko calls)",
-          "v0 screen would fail (pool age 242d > 90d) — scored anyway: trending rank 7 (trending-coverage rule)"
-        ],
-        "facts": {
-          "priceUsd": 0.11106983532637091,
-          "marketCapUsd": 111063211.319384,
-          "totalReserveUsd": 2710952.4104,
-          "volumeH24Usd": 721684.432476159,
-          "top10SumPct": null,
-          "top1Pct": null,
-          "holderCount": null,
-          "holderTrend7dPct": null,
-          "uniqueTradersH24": 487,
-          "poolCreatedAt": "2026-05-01T00:03:14Z",
-          "firstSeenAt": "2026-12-27T22:51:35.604Z",
-          "poolCount": 1,
-          "mcLiqRatio": 40.9683367709862
-        },
-        "fetchedAt": "2026-12-29T09:33:45.791Z",
-        "trendingRank": 7,
-        "scoring": "light",
-        "imageUrl": "https://coin-images.coingecko.com/coins/images/55684/large/coingeckoupdate.png?1755203747",
-        "market": {
-          "pool": "Q2sPHPdUWFMg7M7wwrQKLrn619cAucfRsmhVJffodSp",
-          "chg5m": -0.099,
-          "chg1h": -0.112,
-          "chg24h": 3.432,
-          "buysM5": 0,
-          "sellsM5": 4,
-          "buysH1": 14,
-          "sellsH1": 8,
-          "buyersH1": 6,
-          "sellersH1": 6
-        },
-        "safety": {
-          "score": 64,
-          "confidence": 35,
-          "dangers": [],
-          "reasons": [
-            "Mint authority revoked",
-            "Freeze authority revoked",
-            "Capped at 90: no screen can prove a token safe",
-            "Capped at 64: only 35% of the checks ran"
-          ],
-          "unavailable": [
-            "top holder share",
-            "top-10 holder share",
-            "LP lock/burn state",
-            "holder count",
-            "honeypot flag",
-            "developer holding"
-          ],
-          "screen": "screen-v1",
-          "raw": {
-            "score": 100,
-            "confidence": 50
-          },
-          "caps": [
-            "Capped at 90: no screen can prove a token safe",
-            "Capped at 64: only 35% of the checks ran"
-          ]
-        },
-        "opportunity": {
-          "score": 33.5,
-          "confidence": 40,
-          "components": [
-            {
-              "key": "age",
-              "score": 10,
-              "weight": 15,
-              "reason": "pool age 5817.5h"
-            },
-            {
-              "key": "holderGrowth",
-              "score": null,
-              "weight": 20,
-              "reason": "holder growth unknown — data unavailable"
-            },
-            {
-              "key": "uniqueBuyers",
-              "score": null,
-              "weight": 15,
-              "reason": "buyer wallets unknown — data unavailable"
-            },
-            {
-              "key": "volumeTrend",
-              "score": null,
-              "weight": 15,
-              "reason": "volume trend unknown — data unavailable"
-            },
-            {
-              "key": "txTrend",
-              "score": null,
-              "weight": 10,
-              "reason": "tx trend unknown — data unavailable"
-            },
-            {
-              "key": "buySellRatio",
-              "score": 29.8,
-              "weight": 10,
-              "reason": "buy share 43.9%"
-            },
-            {
-              "key": "liquidityTrend",
-              "score": 39.2,
-              "weight": 10,
-              "reason": "liquidity -0.4%"
-            },
-            {
-              "key": "trending",
-              "score": 100,
-              "weight": 5,
-              "reason": "in trending_pools"
-            }
-          ],
-          "fading": false,
-          "reasons": [
-            "age: 10 (pool age 5817.5h)",
-            "buySellRatio: 29.8 (buy share 43.9%)",
-            "liquidityTrend: 39.2 (liquidity -0.4%)",
+            "age: 10 (pool age 2653.3h)",
+            "buySellRatio: 70.3 (buy share 56.1%)",
+            "liquidityTrend: 42.1 (liquidity +1.1%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -728,9 +731,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-0.05% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=7.104% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=-0.514% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=7.329% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 55,
@@ -742,11 +745,11 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$409,168.655 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "market_cap=$6,671,851.296 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$407,253.189 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "market_cap=$6,655,908.998 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10",
-              "mc/liq ratio=16.3 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "mc/liq ratio=16.3 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 90,
@@ -820,35 +823,35 @@
           "light scoring: top_holders, holders_chart, pool trades and OHLCV not fetched (0 extra CoinGecko calls)"
         ],
         "facts": {
-          "priceUsd": 0.007058590433082958,
-          "marketCapUsd": 6671851.29612904,
-          "totalReserveUsd": 409168.6545,
-          "volumeH24Usd": 223333.680116144,
+          "priceUsd": 0.007048470982386221,
+          "marketCapUsd": 6655908.99804555,
+          "totalReserveUsd": 407253.1894,
+          "volumeH24Usd": 222604.583050778,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 1062,
+          "uniqueTradersH24": 1056,
           "poolCreatedAt": "2026-10-07T01:44:30Z",
           "firstSeenAt": "2026-12-21T09:02:52.347Z",
           "poolCount": 1,
-          "mcLiqRatio": 16.30587099659913
+          "mcLiqRatio": 16.34341773443592
         },
-        "fetchedAt": "2026-12-29T09:33:46.993Z",
+        "fetchedAt": "2026-12-29T09:48:54.366Z",
         "trendingRank": 9,
         "scoring": "light",
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102179377/large/claudia.png?1795766808",
         "market": {
           "pool": "Fe7bpDYCs74GqiCUF14HwgUMToPKV1d9mDYVX5BTohFr",
-          "chg5m": 0.288,
-          "chg1h": -0.05,
-          "chg24h": 7.104,
-          "buysM5": 4,
-          "sellsM5": 2,
-          "buysH1": 43,
-          "sellsH1": 11,
-          "buyersH1": 27,
-          "sellersH1": 10
+          "chg5m": 0.553,
+          "chg1h": -0.514,
+          "chg24h": 7.329,
+          "buysM5": 1,
+          "sellsM5": 1,
+          "buysH1": 35,
+          "sellsH1": 13,
+          "buyersH1": 24,
+          "sellersH1": 12
         },
         "safety": {
           "score": 64,
@@ -879,14 +882,14 @@
           ]
         },
         "opportunity": {
-          "score": 38.7,
+          "score": 38.6,
           "confidence": 40,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 1999.8h"
+              "reason": "pool age 2000.1h"
             },
             {
               "key": "holderGrowth",
@@ -914,15 +917,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 49.8,
+              "score": 50.4,
               "weight": 10,
-              "reason": "buy share 49.9%"
+              "reason": "buy share 50.1%"
             },
             {
               "key": "liquidityTrend",
-              "score": 40.1,
+              "score": 39.1,
               "weight": 10,
-              "reason": "liquidity +0.1%"
+              "reason": "liquidity -0.5%"
             },
             {
               "key": "trending",
@@ -933,9 +936,9 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 10 (pool age 1999.8h)",
-            "buySellRatio: 49.8 (buy share 49.9%)",
-            "liquidityTrend: 40.1 (liquidity +0.1%)",
+            "age: 10 (pool age 2000.1h)",
+            "buySellRatio: 50.4 (buy share 50.1%)",
+            "liquidityTrend: 39.1 (liquidity -0.5%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -961,30 +964,28 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=2.759% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=61.966% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=-3.588% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=53.657% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 70,
-            "band": "M:both-positive-candle-capped",
-            "missing": [
-              "Candle direction unavailable — top band capped at 70."
-            ]
+            "score": 55,
+            "band": "M:one-positive",
+            "missing": []
           },
           {
             "key": "L",
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$231,414.364 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "market_cap=$964,164.477 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$225,898.381 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "market_cap=$922,302.504 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10",
-              "mc/liq ratio=4.2 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "mc/liq ratio=4.1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 66.3,
+            "score": 65.2,
             "band": "L:reserve>200k",
             "missing": []
           },
@@ -1037,7 +1038,7 @@
             ]
           }
         ],
-        "composite": 67.9,
+        "composite": 60.8,
         "coveragePct": 38.9,
         "scoreStatus": "PROVISIONAL",
         "confidencePct": 60,
@@ -1048,7 +1049,6 @@
           "SINGLE_POOL"
         ],
         "missing": [
-          "Candle direction unavailable — top band capped at 70.",
           "Organic Activity: buy/sell balance rule needs a defined aggregation across the token's pools — not defined in v0 (S4).",
           "top-10 holder share + holder trend unavailable (trending light: no holder fetch)",
           "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
@@ -1057,34 +1057,34 @@
           "v0 screen would fail (pool age 327d > 90d) — scored anyway: trending rank 6 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.000964498757589973,
-          "marketCapUsd": 964164.476902989,
-          "totalReserveUsd": 231414.3642,
-          "volumeH24Usd": 325696.269411238,
+          "priceUsd": 0.0009226222707297367,
+          "marketCapUsd": 922302.503760647,
+          "totalReserveUsd": 225898.3813,
+          "volumeH24Usd": 328280.277489447,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 849,
+          "uniqueTradersH24": 851,
           "poolCreatedAt": "2026-02-05T09:01:05Z",
           "firstSeenAt": "2026-12-28T12:12:49.617Z",
           "poolCount": 1,
-          "mcLiqRatio": 4.166398573554877
+          "mcLiqRatio": 4.082820330331632
         },
-        "fetchedAt": "2026-12-29T09:33:41.671Z",
+        "fetchedAt": "2026-12-29T09:48:48.839Z",
         "trendingRank": 6,
         "scoring": "light",
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102171922/large/resized-custom_%281%29.jpg?1770780738",
         "market": {
           "pool": "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq",
-          "chg5m": 0,
-          "chg1h": 2.759,
-          "chg24h": 61.966,
+          "chg5m": 0.005,
+          "chg1h": -3.588,
+          "chg24h": 53.657,
           "buysM5": 0,
-          "sellsM5": 1,
-          "buysH1": 24,
-          "sellsH1": 12,
-          "buyersH1": 14,
+          "sellsM5": 4,
+          "buysH1": 29,
+          "sellsH1": 11,
+          "buyersH1": 20,
           "sellersH1": 11
         },
         "safety": {
@@ -1116,14 +1116,14 @@
           ]
         },
         "opportunity": {
-          "score": 47.3,
+          "score": 46.5,
           "confidence": 40,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 7848.5h"
+              "reason": "pool age 7848.8h"
             },
             {
               "key": "holderGrowth",
@@ -1151,15 +1151,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 85.2,
+              "score": 85.6,
               "weight": 10,
-              "reason": "buy share 60.6%"
+              "reason": "buy share 60.7%"
             },
             {
               "key": "liquidityTrend",
-              "score": 39,
+              "score": 35.2,
               "weight": 10,
-              "reason": "liquidity -0.5%"
+              "reason": "liquidity -2.4%"
             },
             {
               "key": "trending",
@@ -1170,9 +1170,9 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 10 (pool age 7848.5h)",
-            "buySellRatio: 85.2 (buy share 60.6%)",
-            "liquidityTrend: 39 (liquidity -0.5%)",
+            "age: 10 (pool age 7848.8h)",
+            "buySellRatio: 85.6 (buy share 60.7%)",
+            "liquidityTrend: 35.2 (liquidity -2.4%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -1198,9 +1198,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-1.26% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/pools, 2026-12-29T09:33:33.215Z)",
-              "price_change h24=94.3% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/pools, 2026-12-29T09:33:33.215Z)",
-              "candle close>open=false (/onchain/networks/solana/pools/GT1cci1w3HEAFriVJEQcDdaS4hckc5VZcBKZAtqkCdfp/ohlcv/day, 2026-12-29T09:33:33.215Z)"
+              "price_change h1=-2.6% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/pools, 2026-12-29T09:48:40.059Z)",
+              "price_change h24=96.29% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/pools, 2026-12-29T09:48:40.059Z)",
+              "candle close>open=false (/onchain/networks/solana/pools/GT1cci1w3HEAFriVJEQcDdaS4hckc5VZcBKZAtqkCdfp/ohlcv/day, 2026-12-29T09:48:40.059Z)"
             ],
             "status": "COMPUTABLE",
             "score": 55,
@@ -1212,13 +1212,13 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$43,391.681 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:33:33.123Z)",
-              "pool_count=20 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:33:33.123Z)",
-              "market_cap=$290,669.006 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:33:33.123Z)",
-              "mc/liq ratio=6.7 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:33:33.123Z)"
+              "total_reserve=$42,034.488 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:48:40.004Z)",
+              "pool_count=20 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:48:40.004Z)",
+              "market_cap=$273,251.036 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:48:40.004Z)",
+              "mc/liq ratio=6.5 (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump, 2026-12-29T09:48:40.004Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 36.7,
+            "score": 36,
             "band": "L:reserve 10k-50k",
             "missing": []
           },
@@ -1239,9 +1239,9 @@
             "name": "Holder Distribution",
             "weight": 20,
             "evidence": [
-              "top10_sum=28.0679% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/top_holders, 2026-12-29T09:33:33.146Z)",
-              "top1_pct=7.4313% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/top_holders, 2026-12-29T09:33:33.146Z)",
-              "holder_trend_7d=17.8% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/holders_chart, 2026-12-29T09:33:33.158Z)"
+              "top10_sum=28.0679% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/top_holders, 2026-12-29T09:48:39.957Z)",
+              "top1_pct=7.4313% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/top_holders, 2026-12-29T09:48:39.957Z)",
+              "holder_trend_7d=18.3% (/onchain/networks/solana/tokens/5kaXfQUep7LDEueG5emg2EwFyD6PaBCh2PRq3vcTpump/holders_chart, 2026-12-29T09:48:40.012Z)"
             ],
             "status": "COMPUTABLE",
             "score": 67.9,
@@ -1273,7 +1273,7 @@
             ]
           }
         ],
-        "composite": 53,
+        "composite": 52.8,
         "coveragePct": 61.1,
         "scoreStatus": "PROVISIONAL",
         "confidencePct": 100,
@@ -1289,36 +1289,36 @@
           "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4)."
         ],
         "facts": {
-          "priceUsd": 0.0002992098377,
-          "tokenPriceUsd": 0.000294492214,
-          "marketCapUsd": 290669.006252685,
-          "totalReserveUsd": 43391.6811,
-          "volumeH24Usd": 1870956.00855509,
+          "priceUsd": 0.0002767094531,
+          "tokenPriceUsd": 0.0002768451429,
+          "marketCapUsd": 273251.035973975,
+          "totalReserveUsd": 42034.4878,
+          "volumeH24Usd": 1872388.18516039,
           "top10SumPct": 28.0679,
           "top10PctOf20": 21.3966,
           "top1Pct": 7.4313,
-          "holderCount": 2537,
-          "holderTrend7dPct": 17.8,
-          "uniqueTradersH24": 6555,
+          "holderCount": 2546,
+          "holderTrend7dPct": 18.3,
+          "uniqueTradersH24": 6542,
           "poolCreatedAt": "2026-12-28T01:08:26Z",
           "firstSeenAt": "2026-12-28T04:13:57.512Z",
           "poolCount": 20,
-          "mcLiqRatio": 6.698726550437452
+          "mcLiqRatio": 6.500639124570824
         },
-        "fetchedAt": "2026-12-29T09:33:33.629Z",
+        "fetchedAt": "2026-12-29T09:48:40.525Z",
         "trendingRank": 2,
         "imageUrl": "https://coin-images.coingecko.com/coins/images/102180831/large/43e3i25of99ojec4nz4a631vebny.?1798465812",
         "market": {
           "pool": "GT1cci1w3HEAFriVJEQcDdaS4hckc5VZcBKZAtqkCdfp",
-          "chg5m": -2.66,
-          "chg1h": -1.26,
-          "chg24h": 94.3,
-          "buysM5": 8,
-          "sellsM5": 8,
-          "buysH1": 243,
-          "sellsH1": 163,
-          "buyersH1": 103,
-          "sellersH1": 93
+          "chg5m": -6.91,
+          "chg1h": -2.6,
+          "chg24h": 96.29,
+          "buysM5": 6,
+          "sellsM5": 11,
+          "buysH1": 256,
+          "sellsH1": 178,
+          "buyersH1": 109,
+          "sellersH1": 111
         },
         "phase": "migrated",
         "graduationPct": 100,
@@ -1330,7 +1330,7 @@
             "Mint authority revoked",
             "Freeze authority revoked",
             "LP burned/locked or not creator-held",
-            "Shallow liquidity $43K (-5)",
+            "Shallow liquidity $42K (-5)",
             "Capped at 90: no screen can prove a token safe",
             "Capped at 82: only 80% of the checks ran"
           ],
@@ -1349,32 +1349,32 @@
           ]
         },
         "opportunity": {
-          "score": 53,
+          "score": 52.2,
           "confidence": 100,
           "components": [
             {
               "key": "age",
-              "score": 80.7,
+              "score": 80.6,
               "weight": 15,
-              "reason": "pool age 32.4h"
+              "reason": "pool age 32.7h"
             },
             {
               "key": "holderGrowth",
-              "score": 91.2,
+              "score": 93.2,
               "weight": 20,
-              "reason": "holders +17.8%"
+              "reason": "holders +18.3%"
             },
             {
               "key": "uniqueBuyers",
-              "score": 46.4,
+              "score": 53.6,
               "weight": 15,
-              "reason": "75 distinct buyers"
+              "reason": "85 distinct buyers"
             },
             {
               "key": "volumeTrend",
-              "score": 66.8,
+              "score": 61.8,
               "weight": 15,
-              "reason": "volume +23.5%"
+              "reason": "volume +19.5%"
             },
             {
               "key": "txTrend",
@@ -1384,15 +1384,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 81.1,
+              "score": 70,
               "weight": 10,
-              "reason": "buy share 59.3%"
+              "reason": "buy share 56%"
             },
             {
               "key": "liquidityTrend",
-              "score": 38.6,
+              "score": 33.7,
               "weight": 10,
-              "reason": "liquidity -0.7%"
+              "reason": "liquidity -3.1%"
             },
             {
               "key": "trending",
@@ -1403,19 +1403,19 @@
           ],
           "fading": true,
           "reasons": [
-            "Liquidity -31% below peak (-15)",
-            "age: 80.7 (pool age 32.4h)",
-            "holderGrowth: 91.2 (holders +17.8%)",
-            "uniqueBuyers: 46.4 (75 distinct buyers)",
-            "volumeTrend: 66.8 (volume +23.5%)",
+            "Liquidity -33.2% below peak (-15)",
+            "age: 80.6 (pool age 32.7h)",
+            "holderGrowth: 93.2 (holders +18.3%)",
+            "uniqueBuyers: 53.6 (85 distinct buyers)",
+            "volumeTrend: 61.8 (volume +19.5%)",
             "txTrend: 37.5 (tx count +0%)",
-            "buySellRatio: 81.1 (buy share 59.3%)",
-            "liquidityTrend: 38.6 (liquidity -0.7%)",
+            "buySellRatio: 70 (buy share 56%)",
+            "liquidityTrend: 33.7 (liquidity -3.1%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": []
         },
-        "tradeVolumeUsd": 11263.6,
+        "tradeVolumeUsd": 13457.7,
         "tradeCount": 300
       },
       {
@@ -1431,9 +1431,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=5.565% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=404.182% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=4.714% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=393.039% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 70,
@@ -1447,12 +1447,12 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$96,089.505 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$96,906.353 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10"
             ],
             "status": "COMPUTABLE",
-            "score": 39.2,
+            "score": 39.4,
             "band": "L:reserve 50k-200k",
             "missing": [
               "market_cap_usd missing — mc/liq penalty not applied."
@@ -1507,7 +1507,7 @@
             ]
           }
         ],
-        "composite": 52.4,
+        "composite": 52.5,
         "coveragePct": 38.9,
         "scoreStatus": "PROVISIONAL",
         "confidencePct": 50,
@@ -1528,35 +1528,35 @@
           "v0 screen would fail (market cap unknown) — scored anyway: trending rank 1 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.0014077457714239032,
+          "priceUsd": 0.001431425114104048,
           "marketCapUsd": null,
-          "totalReserveUsd": 96089.5046,
-          "volumeH24Usd": 5016702.05118975,
+          "totalReserveUsd": 96906.3531,
+          "volumeH24Usd": 5008639.30937223,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 18485,
+          "uniqueTradersH24": 18463,
           "poolCreatedAt": "2026-12-28T03:43:48Z",
           "firstSeenAt": "2026-12-28T06:44:28.969Z",
           "poolCount": 1,
           "mcLiqRatio": null
         },
-        "fetchedAt": "2026-12-29T09:33:39.271Z",
+        "fetchedAt": "2026-12-29T09:48:46.437Z",
         "trendingRank": 1,
         "scoring": "light",
         "imageUrl": "https://assets.geckoterminal.com/d7it0ukpugamzn2aww7743yrhmvq",
         "market": {
           "pool": "Rd3cUubAvp1V43QhGGsqunFbpSDnBU8a7iykyVM5CDN",
-          "chg5m": -5.126,
-          "chg1h": 5.565,
-          "chg24h": 404.182,
-          "buysM5": 51,
-          "sellsM5": 30,
-          "buysH1": 1002,
-          "sellsH1": 505,
-          "buyersH1": 378,
-          "sellersH1": 303
+          "chg5m": 0.921,
+          "chg1h": 4.714,
+          "chg24h": 393.039,
+          "buysM5": 33,
+          "sellsM5": 24,
+          "buysH1": 1073,
+          "sellsH1": 525,
+          "buyersH1": 403,
+          "sellersH1": 293
         },
         "safety": {
           "score": 64,
@@ -1587,14 +1587,14 @@
           ]
         },
         "opportunity": {
-          "score": 77.2,
+          "score": 78.7,
           "confidence": 40,
           "components": [
             {
               "key": "age",
-              "score": 82.2,
+              "score": 82.1,
               "weight": 15,
-              "reason": "pool age 29.8h"
+              "reason": "pool age 30.1h"
             },
             {
               "key": "holderGrowth",
@@ -1628,9 +1628,9 @@
             },
             {
               "key": "liquidityTrend",
-              "score": 35.4,
+              "score": 41.7,
               "weight": 10,
-              "reason": "liquidity -2.3%"
+              "reason": "liquidity +0.9%"
             },
             {
               "key": "trending",
@@ -1641,9 +1641,9 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 82.2 (pool age 29.8h)",
+            "age: 82.1 (pool age 30.1h)",
             "buySellRatio: 100 (buy share 65.8%)",
-            "liquidityTrend: 35.4 (liquidity -2.3%)",
+            "liquidityTrend: 41.7 (liquidity +0.9%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -1669,9 +1669,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-2.976% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=-5.755% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=-1.742% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=-6.109% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 10,
@@ -1683,14 +1683,14 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$284,459.063 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "market_cap=$888,634.922 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$283,993.972 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "market_cap=$887,718.373 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10",
-              "mc/liq ratio=3.1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "mc/liq ratio=3.1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
-            "score": 76.9,
+            "score": 76.8,
             "band": "L:reserve>200k",
             "missing": []
           },
@@ -1762,35 +1762,35 @@
           "v0 screen would fail (pool age 765d > 90d) — scored anyway: trending rank 5 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.0008886892686823624,
-          "marketCapUsd": 888634.92211639,
-          "totalReserveUsd": 284459.0627,
-          "volumeH24Usd": 194610.35775716,
+          "priceUsd": 0.0008877726635296065,
+          "marketCapUsd": 887718.372970134,
+          "totalReserveUsd": 283993.9718,
+          "volumeH24Usd": 191774.939367787,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 1145,
+          "uniqueTradersH24": 1134,
           "poolCreatedAt": "2024-11-24T12:44:07Z",
           "firstSeenAt": "2026-12-26T12:24:57.851Z",
           "poolCount": 1,
-          "mcLiqRatio": 3.1239466012498744
+          "mcLiqRatio": 3.125835268064426
         },
-        "fetchedAt": "2026-12-29T09:33:41.069Z",
+        "fetchedAt": "2026-12-29T09:48:48.238Z",
         "trendingRank": 5,
         "scoring": "light",
         "imageUrl": "https://coin-images.coingecko.com/coins/images/52145/large/1_Logo_200x200.jpg?1732652309",
         "market": {
           "pool": "HzLxx6SoViXoqB2KYDGT1gWEckZ9ooRnv8n3xN6uvfez",
-          "chg5m": -0.864,
-          "chg1h": -2.976,
-          "chg24h": -5.755,
-          "buysM5": 2,
-          "sellsM5": 3,
-          "buysH1": 84,
-          "sellsH1": 40,
-          "buyersH1": 42,
-          "sellersH1": 30
+          "chg5m": -0.537,
+          "chg1h": -1.742,
+          "chg24h": -6.109,
+          "buysM5": 5,
+          "sellsM5": 4,
+          "buysH1": 69,
+          "sellsH1": 35,
+          "buyersH1": 36,
+          "sellersH1": 26
         },
         "safety": {
           "score": 64,
@@ -1821,14 +1821,14 @@
           ]
         },
         "opportunity": {
-          "score": 37.4,
+          "score": 37.5,
           "confidence": 40,
           "components": [
             {
               "key": "age",
               "score": 10,
               "weight": 15,
-              "reason": "pool age 18356.8h"
+              "reason": "pool age 18357.1h"
             },
             {
               "key": "holderGrowth",
@@ -1862,9 +1862,9 @@
             },
             {
               "key": "liquidityTrend",
-              "score": 39.5,
+              "score": 39.7,
               "weight": 10,
-              "reason": "liquidity -0.3%"
+              "reason": "liquidity -0.2%"
             },
             {
               "key": "trending",
@@ -1875,9 +1875,9 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 10 (pool age 18356.8h)",
+            "age: 10 (pool age 18357.1h)",
             "buySellRatio: 45.1 (buy share 48.5%)",
-            "liquidityTrend: 39.5 (liquidity -0.3%)",
+            "liquidityTrend: 39.7 (liquidity -0.2%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -1903,9 +1903,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-13.764% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=-21.598% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=-27.133% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=-31.3% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 10,
@@ -1917,12 +1917,12 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$82,679.371 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$77,380.799 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10"
             ],
             "status": "COMPUTABLE",
-            "score": 36.5,
+            "score": 35.5,
             "band": "L:reserve 50k-200k",
             "missing": [
               "market_cap_usd missing — mc/liq penalty not applied."
@@ -1977,7 +1977,7 @@
             ]
           }
         ],
-        "composite": 25.1,
+        "composite": 24.6,
         "coveragePct": 38.9,
         "scoreStatus": "PROVISIONAL",
         "confidencePct": 50,
@@ -1998,35 +1998,35 @@
           "v0 screen would fail (market cap unknown) — scored anyway: trending rank 10 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.0013617701567562718,
+          "priceUsd": 0.0011702603280607936,
           "marketCapUsd": null,
-          "totalReserveUsd": 82679.3711,
-          "volumeH24Usd": 2368192.60686917,
+          "totalReserveUsd": 77380.799,
+          "volumeH24Usd": 2362663.98606857,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 14452,
+          "uniqueTradersH24": 14528,
           "poolCreatedAt": "2026-12-27T19:35:09Z",
           "firstSeenAt": "2026-12-28T13:43:10.696Z",
           "poolCount": 1,
           "mcLiqRatio": null
         },
-        "fetchedAt": "2026-12-29T09:33:47.594Z",
+        "fetchedAt": "2026-12-29T09:48:54.967Z",
         "trendingRank": 10,
         "scoring": "light",
         "imageUrl": "https://assets.geckoterminal.com/5z231twvr7d4h5fncu34uolgdg22",
         "market": {
           "pool": "CX6rBZrxjmy7WUEnXzyUq9StqDnAFEBr4RUAmPDrrLyF",
-          "chg5m": 4.153,
-          "chg1h": -13.764,
-          "chg24h": -21.598,
-          "buysM5": 405,
-          "sellsM5": 203,
-          "buysH1": 4853,
-          "sellsH1": 2445,
-          "buyersH1": 2162,
-          "sellersH1": 1437
+          "chg5m": -2.812,
+          "chg1h": -27.133,
+          "chg24h": -31.3,
+          "buysM5": 476,
+          "sellsM5": 196,
+          "buysH1": 6129,
+          "sellsH1": 3017,
+          "buyersH1": 2443,
+          "sellersH1": 1712
         },
         "safety": {
           "score": 68.6,
@@ -2057,14 +2057,14 @@
           ]
         },
         "opportunity": {
-          "score": 52.7,
+          "score": 32.2,
           "confidence": 40,
           "components": [
             {
               "key": "age",
-              "score": 77.4,
+              "score": 77.2,
               "weight": 15,
-              "reason": "pool age 38h"
+              "reason": "pool age 38.2h"
             },
             {
               "key": "holderGrowth",
@@ -2092,15 +2092,15 @@
             },
             {
               "key": "buySellRatio",
-              "score": 75.3,
+              "score": 75.8,
               "weight": 10,
-              "reason": "buy share 57.6%"
+              "reason": "buy share 57.7%"
             },
             {
               "key": "liquidityTrend",
-              "score": 29.2,
+              "score": 27.2,
               "weight": 10,
-              "reason": "liquidity -5.4%"
+              "reason": "liquidity -6.4%"
             },
             {
               "key": "trending",
@@ -2111,10 +2111,11 @@
           ],
           "fading": true,
           "reasons": [
-            "Liquidity -42.2% below peak (-15)",
-            "age: 77.4 (pool age 38h)",
-            "buySellRatio: 75.3 (buy share 57.6%)",
-            "liquidityTrend: 29.2 (liquidity -5.4%)",
+            "Price -71.4% below peak (-20)",
+            "Liquidity -45.9% below peak (-15)",
+            "age: 77.2 (pool age 38.2h)",
+            "buySellRatio: 75.8 (buy share 57.7%)",
+            "liquidityTrend: 27.2 (liquidity -6.4%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -2140,9 +2141,9 @@
             "name": "Momentum",
             "weight": 15,
             "evidence": [
-              "price_change h1=-2.296% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "price_change h24=-44.644% (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)"
+              "price_change h1=-7.42% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "price_change h24=-47.807% (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "candle close>open=unknown (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)"
             ],
             "status": "COMPUTABLE",
             "score": 10,
@@ -2154,8 +2155,8 @@
             "name": "Liquidity Quality",
             "weight": 20,
             "evidence": [
-              "total_reserve=$7,548.512 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
-              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:33:32.958Z)",
+              "total_reserve=$7,265.758 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
+              "pool_count=1 (/onchain/networks/solana/trending_pools, 2026-12-29T09:48:39.736Z)",
               "single-pool penalty −10"
             ],
             "status": "COMPUTABLE",
@@ -2231,38 +2232,38 @@
           "Developer Risk: developer address unknown — no dev identification in v0 (needs RPC mint-creation tx).",
           "Trading Anomalies: wash-pattern battery requires a trades/range sample + cross-cycle history — not fetched in v0 (S4).",
           "light scoring: top_holders, holders_chart, pool trades and OHLCV not fetched (0 extra CoinGecko calls)",
-          "v0 screen would fail (reserve $7,549 < $10,000; market cap unknown) — scored anyway: trending rank 8 (trending-coverage rule)"
+          "v0 screen would fail (reserve $7,266 < $10,000; market cap unknown) — scored anyway: trending rank 8 (trending-coverage rule)"
         ],
         "facts": {
-          "priceUsd": 0.000013627165654967601,
+          "priceUsd": 0.000012887231981803644,
           "marketCapUsd": null,
-          "totalReserveUsd": 7548.5122,
-          "volumeH24Usd": 1341863.57092144,
+          "totalReserveUsd": 7265.7579,
+          "volumeH24Usd": 1342119.76282199,
           "top10SumPct": null,
           "top1Pct": null,
           "holderCount": null,
           "holderTrend7dPct": null,
-          "uniqueTradersH24": 6822,
+          "uniqueTradersH24": 6824,
           "poolCreatedAt": "2026-12-28T13:57:08Z",
           "firstSeenAt": "2026-12-28T20:44:40.394Z",
           "poolCount": 1,
           "mcLiqRatio": null
         },
-        "fetchedAt": "2026-12-29T09:33:46.393Z",
+        "fetchedAt": "2026-12-29T09:48:53.764Z",
         "trendingRank": 8,
         "scoring": "light",
         "imageUrl": "https://assets.geckoterminal.com/60adb92j9jutxk7ezrpcnfdx7kxq",
         "market": {
           "pool": "7GuSoRcrL5Td7iZKkyaGCj9hUvACQB3cVEEJYtB8Yb6Y",
-          "chg5m": -0.288,
-          "chg1h": -2.296,
-          "chg24h": -44.644,
-          "buysM5": 1,
-          "sellsM5": 3,
-          "buysH1": 23,
-          "sellsH1": 29,
-          "buyersH1": 22,
-          "sellersH1": 29
+          "chg5m": 2.348,
+          "chg1h": -7.42,
+          "chg24h": -47.807,
+          "buysM5": 5,
+          "sellsM5": 0,
+          "buysH1": 20,
+          "sellsH1": 36,
+          "buyersH1": 19,
+          "sellersH1": 36
         },
         "safety": {
           "score": 68.6,
@@ -2271,7 +2272,7 @@
           "reasons": [
             "Mint authority revoked",
             "Freeze authority revoked",
-            "Thin liquidity $7549 (-15)",
+            "Thin liquidity $7266 (-15)",
             "LP burned/locked or not creator-held",
             "Capped at 68.6: only 47% of the checks ran"
           ],
@@ -2292,14 +2293,14 @@
           ]
         },
         "opportunity": {
-          "score": 73.4,
+          "score": 71,
           "confidence": 40,
           "components": [
             {
               "key": "age",
-              "score": 88.3,
+              "score": 88.2,
               "weight": 15,
-              "reason": "pool age 19.6h"
+              "reason": "pool age 19.9h"
             },
             {
               "key": "holderGrowth",
@@ -2333,9 +2334,9 @@
             },
             {
               "key": "liquidityTrend",
-              "score": 41.8,
+              "score": 32.5,
               "weight": 10,
-              "reason": "liquidity +0.9%"
+              "reason": "liquidity -3.7%"
             },
             {
               "key": "trending",
@@ -2346,9 +2347,9 @@
           ],
           "fading": false,
           "reasons": [
-            "age: 88.3 (pool age 19.6h)",
+            "age: 88.2 (pool age 19.9h)",
             "buySellRatio: 69.2 (buy share 55.8%)",
-            "liquidityTrend: 41.8 (liquidity +0.9%)",
+            "liquidityTrend: 32.5 (liquidity -3.7%)",
             "trending: 100 (in trending_pools)"
           ],
           "unavailable": [
@@ -2435,6 +2436,16 @@
         "reason": "slot-cap"
       },
       {
+        "mint": "HpLedmdnNi46RUGN4EfSDYfVZzDTfcEPSAsujuFvpump",
+        "symbol": "NIFE",
+        "discoverySource": "trending_pools",
+        "discoveryPoolAddress": "Dof7Jc8Ms4tLZyUquoDnZUjzvfCJJcoZ9m8gDH3a2wHZ",
+        "alsoInOtherSource": false,
+        "poolCreatedAt": "2026-12-28T18:38:08Z",
+        "firstSeenAt": "2026-12-29T09:33:32.958Z",
+        "reason": "slot-cap"
+      },
+      {
         "mint": "9tVxVhKDmWLsG29CcfsAhLfgcZEkvemjB8TUDb4Wpump",
         "symbol": "486",
         "discoverySource": "trending_pools",
@@ -2455,13 +2466,13 @@
         "reason": "slot-cap"
       },
       {
-        "mint": "6n4ev4EuFt4E782kJm4kg4D1ENVJmPCzwSA9WiqaGrHh",
-        "symbol": "Max",
+        "mint": "6cRne8Uz2BaSkks1af4U7FMZCB9VjHNRmbbeENxxpump",
+        "symbol": "MOLLOP",
         "discoverySource": "trending_pools",
-        "discoveryPoolAddress": "3MuAdn4XziMwHBuj3eheBrZPuKUpAmPF14SK1zwzDJoJ",
+        "discoveryPoolAddress": "4iTWi67fjbkFhqeYBFfCH5rgxyNc8c48YEzQM9ADk9C1",
         "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-27T20:17:35Z",
-        "firstSeenAt": "2026-12-28T19:14:37.114Z",
+        "poolCreatedAt": "2026-12-29T04:18:03Z",
+        "firstSeenAt": "2026-12-29T09:48:39.736Z",
         "reason": "slot-cap"
       },
       {
@@ -2472,16 +2483,6 @@
         "alsoInOtherSource": false,
         "poolCreatedAt": "2026-05-01T00:01:27Z",
         "firstSeenAt": "2026-12-29T06:02:51.215Z",
-        "reason": "slot-cap"
-      },
-      {
-        "mint": "HpLedmdnNi46RUGN4EfSDYfVZzDTfcEPSAsujuFvpump",
-        "symbol": "NIFE",
-        "discoverySource": "trending_pools",
-        "discoveryPoolAddress": "Dof7Jc8Ms4tLZyUquoDnZUjzvfCJJcoZ9m8gDH3a2wHZ",
-        "alsoInOtherSource": false,
-        "poolCreatedAt": "2026-12-28T18:38:08Z",
-        "firstSeenAt": "2026-12-29T09:33:32.958Z",
         "reason": "slot-cap"
       }
     ],
@@ -2499,7 +2500,7 @@
         "trending_pools"
       ],
       "discoveryWarnings": [
-        "discovery-quota-guard-tripped: cache-only (key) used 487628/500000"
+        "discovery-quota-guard-tripped: cache-only (key) used 487697/500000"
       ],
       "firstSeenUnpersisted": []
     }
